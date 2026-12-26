@@ -5,7 +5,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
 /**
@@ -39,27 +38,30 @@ enum class StudyTrackerTypographyPairing(val displayName: String) {
 /**
  * Optical `sp` typography scale for Nibanus's Study Tracker (03-design-system-ux.md §2.1).
  *
- * All sizes strictly use `sp` units to respect Android system font scaling.
+ * All `fontSize`, `lineHeight`, and `letterSpacing` tokens strictly use `sp` units (never `em`)
+ * so Android system font scaling is respected and Material3 [androidx.compose.ui.text.lerp]
+ * transitions (such as `OutlinedTextField` floating labels between `bodyLarge` and `bodySmall`)
+ * never throw `IllegalArgumentException: Cannot perform operation for Em and Sp`.
  * Every timer and metric style enforces [TABULAR_NUMERALS_FEATURE] and optical display tracking.
  */
 @Immutable
 data class StudyTrackerTypography(
-    /** Landscape desk-clock hero chronometer (`84sp`, tight `-0.03em` tracking, tabular). */
+    /** Landscape desk-clock hero chronometer (`84sp`, tight `-2.52sp` tracking, tabular). */
     val deskHeroTimer: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Light,
         fontSize = 84.sp,
         lineHeight = 88.sp,
-        letterSpacing = (-0.030).em,
+        letterSpacing = (-2.52).sp,
         fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
     ),
-    /** Active Focus Mode portrait hero chronometer (`60sp`, tight `-0.025em` tracking, tabular). */
+    /** Active Focus Mode portrait hero chronometer (`60sp`, tight `-1.5sp` tracking, tabular). */
     val focusHeroTimer: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 60.sp,
         lineHeight = 64.sp,
-        letterSpacing = (-0.025).em,
+        letterSpacing = (-1.5).sp,
         fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
     ),
     /** Secondary focus clock readout (today total / Pomodoro remaining, `22sp`, tabular). */
@@ -68,16 +70,16 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.Medium,
         fontSize = 22.sp,
         lineHeight = 28.sp,
-        letterSpacing = (-0.015).em,
+        letterSpacing = (-0.33).sp,
         fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
     ),
-    /** Today Home daily cumulative hero readout (`40sp`, tight `-0.020em` tracking, tabular). */
+    /** Today Home daily cumulative hero readout (`40sp`, tight `-0.8sp` tracking, tabular). */
     val todayHeroTimer: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 40.sp,
         lineHeight = 44.sp,
-        letterSpacing = (-0.020).em,
+        letterSpacing = (-0.8).sp,
         fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
     ),
     /** Living Chronometer Capsule & subject row compact duration (`16sp`, tabular). */
@@ -86,7 +88,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 20.sp,
-        letterSpacing = 0.em,
+        letterSpacing = 0.sp,
         fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
     ),
     /** Insights headline KPI metrics (`28sp`, tabular). */
@@ -95,7 +97,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 28.sp,
         lineHeight = 32.sp,
-        letterSpacing = (-0.015).em,
+        letterSpacing = (-0.42).sp,
         fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
     ),
     /** Top App Bar screen title (`Today`, `Timeline`, `Insights`, `Studio`). */
@@ -104,7 +106,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 24.sp,
         lineHeight = 30.sp,
-        letterSpacing = (-0.015).em,
+        letterSpacing = (-0.36).sp,
     ),
     /** Section header inside scroll views. */
     val title: TextStyle = TextStyle(
@@ -112,7 +114,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 17.sp,
         lineHeight = 22.sp,
-        letterSpacing = (-0.008).em,
+        letterSpacing = (-0.136).sp,
     ),
     /** Subject row names, sheet headers, and task titles. */
     val sectionLabel: TextStyle = TextStyle(
@@ -120,7 +122,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp,
-        letterSpacing = (-0.004).em,
+        letterSpacing = (-0.064).sp,
     ),
     /** Primary body copy, session notes, and settings descriptions. */
     val body: TextStyle = TextStyle(
@@ -128,7 +130,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
-        letterSpacing = 0.em,
+        letterSpacing = 0.sp,
     ),
     /** Compact metadata, timestamps, sub-topic labels (`tnum, lnum` ready for numeric spans). */
     val bodyCompact: TextStyle = TextStyle(
@@ -136,7 +138,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 18.sp,
-        letterSpacing = 0.005.em,
+        letterSpacing = 0.065.sp,
         fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
     ),
     /** Buttons, segmented controls, tabs, and chips. */
@@ -145,7 +147,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 18.sp,
-        letterSpacing = 0.005.em,
+        letterSpacing = 0.07.sp,
     ),
     /** Bottom navigation bar & navigation rail item labels. */
     val navLabel: TextStyle = TextStyle(
@@ -153,7 +155,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.015.em,
+        letterSpacing = 0.18.sp,
     ),
     /** Chart axes, heatmap day ticks, and micro telemetry badges (`tnum, lnum`). */
     val caption: TextStyle = TextStyle(
@@ -161,7 +163,7 @@ data class StudyTrackerTypography(
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.025.em,
+        letterSpacing = 0.275.sp,
         fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
     ),
 ) {
@@ -186,10 +188,25 @@ data class StudyTrackerTypography(
         displaySmall = focusSecondaryTimer,
         headlineLarge = metric,
         headlineMedium = headline,
+        headlineSmall = headline.copy(
+            fontSize = 20.sp,
+            lineHeight = 26.sp,
+            letterSpacing = (-0.2).sp,
+        ),
         titleLarge = title,
         titleMedium = sectionLabel,
+        titleSmall = sectionLabel.copy(
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            letterSpacing = 0.07.sp,
+        ),
         bodyLarge = body,
         bodyMedium = bodyCompact,
+        bodySmall = bodyCompact.copy(
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            letterSpacing = 0.18.sp,
+        ),
         labelLarge = label,
         labelMedium = navLabel,
         labelSmall = caption,
@@ -256,7 +273,7 @@ fun studyTrackerTypographyForPairing(
             headline = base.headline.copy(
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Medium,
-                letterSpacing = (-0.010).em,
+                letterSpacing = (-0.24).sp,
             ),
             title = base.title.copy(
                 fontFamily = FontFamily.Serif,
@@ -270,13 +287,13 @@ fun studyTrackerTypographyForPairing(
             deskHeroTimer = base.deskHeroTimer.copy(
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Light,
-                letterSpacing = (-0.040).em,
+                letterSpacing = (-3.36).sp,
                 fontFeatureSettings = numFeature,
             ),
             focusHeroTimer = base.focusHeroTimer.copy(
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Normal,
-                letterSpacing = (-0.035).em,
+                letterSpacing = (-2.1).sp,
                 fontFeatureSettings = numFeature,
             ),
             focusSecondaryTimer = base.focusSecondaryTimer.copy(
@@ -285,7 +302,7 @@ fun studyTrackerTypographyForPairing(
             ),
             todayHeroTimer = base.todayHeroTimer.copy(
                 fontFamily = FontFamily.Monospace,
-                letterSpacing = (-0.030).em,
+                letterSpacing = (-1.2).sp,
                 fontFeatureSettings = numFeature,
             ),
             capsuleTimer = base.capsuleTimer.copy(
@@ -306,18 +323,18 @@ fun studyTrackerTypographyForPairing(
         StudyTrackerTypographyPairing.ROUNDED_CLEAN -> base.copy(
             deskHeroTimer = base.deskHeroTimer.copy(
                 fontWeight = FontWeight.Normal,
-                letterSpacing = (-0.015).em,
+                letterSpacing = (-1.26).sp,
                 fontFeatureSettings = numFeature,
             ),
             focusHeroTimer = base.focusHeroTimer.copy(
                 fontWeight = FontWeight.Normal,
-                letterSpacing = (-0.012).em,
+                letterSpacing = (-0.72).sp,
                 fontFeatureSettings = numFeature,
             ),
             focusSecondaryTimer = base.focusSecondaryTimer.copy(fontFeatureSettings = numFeature),
             todayHeroTimer = base.todayHeroTimer.copy(
                 fontWeight = FontWeight.Medium,
-                letterSpacing = (-0.010).em,
+                letterSpacing = (-0.4).sp,
                 fontFeatureSettings = numFeature,
             ),
             capsuleTimer = base.capsuleTimer.copy(fontFeatureSettings = numFeature),
@@ -327,7 +344,7 @@ fun studyTrackerTypographyForPairing(
             ),
             headline = base.headline.copy(
                 fontWeight = FontWeight.Medium,
-                letterSpacing = (-0.005).em,
+                letterSpacing = (-0.12).sp,
             ),
             bodyCompact = base.bodyCompact.copy(fontFeatureSettings = numFeature),
             caption = base.caption.copy(fontFeatureSettings = numFeature),
