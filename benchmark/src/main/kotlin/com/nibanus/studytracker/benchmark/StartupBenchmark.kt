@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 
 /**
  * Cold and warm startup macrobenchmarks verifying the `<300ms` cold-start TTID budget for
- * **Nibanus's Study Tracker** (`com.nibanus.studytracker`).
+ * **Yet Another Study Tracker (YAST)** (`com.nibanus.studytracker`).
  *
  * Run on a connected physical Android 12+ device:
  * ```

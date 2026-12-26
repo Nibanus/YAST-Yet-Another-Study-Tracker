@@ -36,7 +36,7 @@ enum class StudyTrackerTypographyPairing(val displayName: String) {
 }
 
 /**
- * Optical `sp` typography scale for Nibanus's Study Tracker (03-design-system-ux.md §2.1).
+ * Optical `sp` typography scale for Yet Another Study Tracker (YAST) (03-design-system-ux.md §2.1).
  *
  * All `fontSize`, `lineHeight`, and `letterSpacing` tokens strictly use `sp` units (never `em`)
  * so Android system font scaling is respected and Material3 [androidx.compose.ui.text.lerp]

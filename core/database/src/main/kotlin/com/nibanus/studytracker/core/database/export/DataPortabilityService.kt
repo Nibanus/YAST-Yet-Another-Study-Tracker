@@ -447,7 +447,7 @@ class DataPortabilityService @Inject constructor(
             val missingTables = DataPortabilityCodec.REQUIRED_SQLITE_TABLES - presentTables
             if (missingTables.isNotEmpty()) {
                 return SqliteValidationResult.Invalid(
-                    reason = "Database is missing required Study Tracker tables: ${missingTables.sorted().joinToString()}.",
+                    reason = "Database is missing required YAST tables: ${missingTables.sorted().joinToString()}.",
                     code = RestoreErrorCode.MISSING_REQUIRED_TABLES,
                 )
             }

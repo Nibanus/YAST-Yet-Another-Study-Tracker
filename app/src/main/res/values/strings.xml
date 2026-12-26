@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Nibanus\'s Study Tracker</string>
-    <string name="widget_compact_pill_label">Compact Timer Pill</string>
-    <string name="widget_compact_pill_description">1-tap play, pause, stop, and live status for your study timer.</string>
-    <string name="widget_today_command_label">Today Command Center</string>
+    <string name="app_name">YAST</string>
+    <string name="widget_compact_pill_label">YAST · Quick Timer</string>
+    <string name="widget_compact_pill_description">1-tap play, pause, stop, and live status for your YAST study timer.</string>
+    <string name="widget_today_command_label">YAST · Today</string>
     <string name="widget_today_command_description">Today\'s study total, multi-subject progress bar, pinned D-Day, and 4 quick-start subjects.</string>
 </resources>

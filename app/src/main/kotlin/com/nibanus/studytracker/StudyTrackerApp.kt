@@ -12,7 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Application entry point for **Nibanus's Study Tracker**.
+ * Application entry point for **Yet Another Study Tracker (YAST)**.
  *
  * Cold-start rule (02-architecture-android.md §7.2): ZERO main-thread I/O in [onCreate].
  * Starter subject seeding, crash/reboot timer recovery, and reactive Glance widget sync

@@ -101,7 +101,7 @@ object OemBatteryGuideResolver {
                 summary = "One UI can pause timers after extended screen-off unless set to Unrestricted.",
                 steps = listOf(
                     "Open App Info below, tap Battery, and select Unrestricted.",
-                    "In Settings > Battery > Background usage limits, add Study Tracker to Never auto sleeping apps.",
+                    "In Settings > Battery > Background usage limits, add YAST to Never auto sleeping apps.",
                 ),
             )
 
@@ -121,7 +121,7 @@ object OemBatteryGuideResolver {
                 summary = "OxygenOS and ColorOS optimize background foreground timers aggressively.",
                 steps = listOf(
                     "Open App Info below, tap Battery usage, and enable Allow background activity.",
-                    "Enable Allow auto launch if shown, or set Study Tracker to Don't optimize in Battery Optimization Settings.",
+                    "Enable Allow auto launch if shown, or set YAST to Don't optimize in Battery Optimization Settings.",
                 ),
             )
 
@@ -131,7 +131,7 @@ object OemBatteryGuideResolver {
                 summary = "OriginOS / Funtouch OS limits background battery consumption by default.",
                 steps = listOf(
                     "Open App Info below, tap Battery, and switch to High background power consumption or Unrestricted.",
-                    "Confirm Study Tracker is excluded in All Battery Optimization Settings.",
+                    "Confirm YAST is excluded in All Battery Optimization Settings.",
                 ),
             )
 
@@ -379,7 +379,7 @@ fun OemBatteryReliabilitySheet(
                         launchFallbackMessage = if (opened) {
                             null
                         } else {
-                            "Open Android Settings > Apps > Nibanus's Study Tracker > Battery."
+                            "Open Android Settings > Apps > YAST > Battery."
                         }
                     },
                     modifier = Modifier

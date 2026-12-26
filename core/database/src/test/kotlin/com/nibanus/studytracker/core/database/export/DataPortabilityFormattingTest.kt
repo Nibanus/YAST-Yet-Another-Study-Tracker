@@ -236,7 +236,7 @@ class DataPortabilityFormattingTest {
 
         val decoded = DataPortabilityCodec.readFullJson(ByteArrayInputStream(out.toByteArray()))
         assertThat(decoded).isEqualTo(payload)
-        assertThat(decoded.appName).isEqualTo("Nibanus's Study Tracker")
+        assertThat(decoded.appName).isEqualTo("Yet Another Study Tracker (YAST)")
     }
 
     @Test

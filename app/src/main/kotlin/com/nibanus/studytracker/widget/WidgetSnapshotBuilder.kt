@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
  */
 object WidgetSnapshotBuilder {
 
-    const val APP_FALLBACK_TITLE: String = "Nibanus's Study Tracker"
+    const val APP_FALLBACK_TITLE: String = "YAST"
     const val MAX_QUICK_START_SUBJECTS: Int = 4
     const val MAX_PROGRESS_SEGMENTS: Int = 5
     const val PROGRESS_BAR_SLOT_COUNT: Int = 10

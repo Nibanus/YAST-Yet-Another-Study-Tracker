@@ -443,7 +443,7 @@ class ThreeYearScaleStressTest {
             exportedAtUtcMs = data.nowUtcMs,
         )
 
-        val backupZip = tempFolder.newFile("nibanus_3yr.motbackup")
+        val backupZip = tempFolder.newFile("yast_3yr.motbackup")
         val stageOk = tempFolder.newFolder("stage_3yr_ok")
         val backupRoundTripNs = measureNanoTime {
             FileOutputStream(backupZip).use { out ->

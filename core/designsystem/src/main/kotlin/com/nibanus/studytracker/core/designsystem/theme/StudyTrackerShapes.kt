@@ -30,7 +30,7 @@ private const val CORNER_SMOOTHING_MEDIUM: Int = 67
 private const val CORNER_SMOOTHING_SMALL: Int = 55
 
 /**
- * Geometric corner personality profiles for Nibanus's Study Tracker.
+ * Geometric corner personality profiles for Yet Another Study Tracker (YAST).
  *
  * Kept self-contained inside `:core:designsystem` so `:app`'s `ThemeResolver` can map
  * persisted `ThemeSpecV1.geometry.cornerProfile` cleanly without module cycles.
@@ -84,7 +84,7 @@ enum class StudyTrackerDensity(
 
 /**
  * Hardware-accelerated analytic [RoundedCornerShape] scale (`Outline.Rounded`) across every
- * surface slot in Nibanus's Study Tracker.
+ * surface slot in Yet Another Study Tracker (YAST).
  *
  * Uses native Skia OpenGL analytic rounded-rectangle outlines rather than generic Bezier `Path`
  * outlines (`Outline.Generic`), completely eliminating MSAA stencil clip attachments and software

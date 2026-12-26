@@ -23,7 +23,7 @@ import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
 /**
- * 100% deterministic, zero-AI, pure-JVM analytics calculation engine for Nibanus's Study Tracker.
+ * 100% deterministic, zero-AI, pure-JVM analytics calculation engine for Yet Another Study Tracker (YAST).
  *
  * Implements `docs/plan/04-analytics-themes.md` §1.1–§1.4:
  * - Hamilton Largest-Remainder share apportionment (exact sum to 100% / 100.0%)

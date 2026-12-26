@@ -1,7 +1,7 @@
-# 00 — Master Plan: Nibanus's Study Tracker (`com.nibanus.studytracker`)
+# 00 — Master Plan: Yet Another Study Tracker (YAST) (`com.nibanus.studytracker`)
 
-> **Status:** Locked & Approved — Ready for Phase 0 Build *(App Blocking Permanently Cut; All 6 Decisions Locked)*  
-> **App Identity:** `Nibanus's Study Tracker` · `applicationId = "com.nibanus.studytracker"`  
+> **Status:** Locked & Approved — 100% Personal Offline-Only Solo Instrument *(App Blocking, Server Sync, Cloud Backend & Social Rooms Permanently Cut; All 6 Decisions Locked)*  
+> **App Identity:** `Yet Another Study Tracker` (**`YAST`**) · `applicationId = "com.nibanus.studytracker"` *(retained unchanged for seamless in-place local DB updates)*  
 > **Workspace:** `d:\MyOwnTimer`  
 > **Target Platform:** 100% Native Android (`compileSdk = 36`, `targetSdk = 36`, **`minSdk = 31`** / Android 12+ · Kotlin + Jetpack Compose + Room SQLite WAL + Jetpack Glance — Single Clean Build Variant)  
 > **Companion Specifications (Audited, Reconciled & Locked):**
@@ -15,7 +15,7 @@
 ## 1. Executive Vision & Non-Negotiable Principles
 
 ### 1.1 Product Vision
-Build a **flagship native Android study-timer and analytics instrument** (**Nibanus's Study Tracker**) that preserves everything that made YPT (Yeolpumta) indispensable—subject-level timing, 24-hour / 10-minute visual timelines, calm distraction-free Focus Mode, deep study analytics, and shareable aesthetic themes—while ruthlessly eliminating ads, AI bloat, invasive OS app-blocking permissions, sync stalls, background timer kills, and sluggish navigation.
+Build a **flagship native Android study-timer and analytics instrument** (**Yet Another Study Tracker**, or **YAST**) that preserves everything that made YPT (Yeolpumta) indispensable—subject-level timing, 24-hour / 10-minute visual timelines, calm distraction-free Focus Mode, deep study analytics, and shareable aesthetic themes—while ruthlessly eliminating ads, AI bloat, cloud/server dependency, social rooms and leaderboards, invasive OS app-blocking permissions, sync stalls, background timer kills, and sluggish navigation.
 
 The bar is **Apple-caliber physical craft translated authentically onto native Android**: instant cold launch, locked 120Hz interruptible spring physics, frame-synced `VibrationEffect.Composition` haptics, optical tabular typography (`tnum`), smear-free OLED surfaces, and mathematically incorruptible offline-first time tracking.
 
@@ -27,13 +27,13 @@ The bar is **Apple-caliber physical craft translated authentically onto native A
 | **120Hz Rendering Budget** | **`<= 8.33 ms`** P99 frame time (UI thread `< 4.0 ms`) | `FrameTimingMetric` during subject fling, capsule morph & 5s chart scrub |
 | **Analytics Cold Open (3+ yrs)** | **`< 50 ms`** (`~25–38 ms` budget on `11,000` sessions / `25,000` segments) | Seeded 3-year Room + Compose `drawWithCache` benchmark |
 | **Timer Integrity** | **Zero** lost seconds across Doze/OEM kills/DST; **zero** phantom overnight logs | 72-hour physical-device soak test + reboot & day-reset split tests |
-| **Offline Autonomy & Privacy (v1.0)** | **Zero `INTERNET` permission** & **zero invasive special-access permissions** | Automated CI merged `AndroidManifest.xml` guard (`verifyManifestPermissions`) |
+| **Offline Autonomy & Privacy (Permanent)** | **Zero `INTERNET` permission forever**, zero cloud/server backend, & **zero invasive special-access permissions** | Automated CI merged `AndroidManifest.xml` guard (`verifyManifestPermissions`) |
 | **Release APK Size (v1.0)** | **`< 12 MB`** (`arm64-v8a` split, R8 Full Mode) | Gradle APK Analyzer |
 
 ### 1.3 Strict Anti-Bloat & Craft-Floor Manifesto (Permanent Non-Goals)
 1. **Zero AI / LLM Bullshit:** No AI study coaches, motivational blurbs, auto-planners, chat assistants, bundled ML weights, or sparkle (`✨`) icons. Every insight and forecast is **100% deterministic, auditable math**.
 2. **Zero Ads, Virtual Currencies, or Guilt Loops:** 100% Free / Personal / Open-Source — no billing SDKs, no startup ads, no "Flames" / coin grinding, no paywalled themes or data exports, no punishing unbroken-streak popups (Humane Rest Days are first-class).
-3. **Zero Mandatory Accounts or Blocking Network Calls:** Launch straight into usable subjects on Frame 1; local SQLite WAL is permanently the sole source of truth.
+3. **100% Personal, Offline-Only Forever (Zero Servers / Zero Cloud Sync / Zero Social Rooms):** Launch straight into usable subjects on Frame 1; local SQLite WAL is permanently the sole source of truth with **zero `INTERNET` permission forever**. No accounts, no server sync, no cloud backends, no social study rooms, and no leaderboards—data portability is handled exclusively via local files (CSV, JSON, `.motbackup`, raw `.sqlite`) over Android SAF.
 4. **Zero App Blocking / Zero Invasive Babysitting Permissions:** YPT's "Allowed Apps" / OS-level app blocking is **permanently cut** — pure timer, analytics, and themes with a single clean build variant and zero Accessibility, Usage Access, Display-Over-Apps, or installed-app-scanning permissions.
 5. **Zero Visual Slop:** No fake iOS skinning (authentic Material 3 structure + Predictive Back + edge-to-edge insets), no eyebrows above headings, no nested cards, no one-sided accent stripes on rounded rows, and **no backdrop blur inside scrolling lists or modal bottom sheets**.
 
@@ -75,8 +75,8 @@ flowchart LR
   - Runs in `TimerForegroundService` (`foregroundServiceType="specialUse"`, defensive `onTimeout()`, zero-polling native chronometer notification; Android 16 `setRequestPromotedOngoing(true)` using `setColor()` with NO `setColorized(true)` and NO custom `RemoteViews`).
   - `BootRecoveryReceiver` strictly updates Room and posts a standard recovery notification — **never** calls `startForegroundService()` from `BOOT_COMPLETED`.
 - **Zero Invasive Permissions Policy ([02 §6](file:///d:/MyOwnTimer/docs/plan/02-architecture-android.md)):**
-  - Minimal auditable v1.0 manifest: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS` (API 33+ opt-in), `POST_PROMOTED_NOTIFICATIONS` (API 36+), `RECEIVE_BOOT_COMPLETED`, `VIBRATE`, and `SCHEDULE_EXACT_ALARM` (graceful `setAndAllowWhileIdle` fallback on API 31+ if revoked).
-  - **CI-Guarded Prohibitions (`verifyManifestPermissions`):** Zero `INTERNET` (v1.0), zero `USE_EXACT_ALARM`, zero storage permissions (exports use Android SAF), and **permanently zero** invasive babysitting/surveillance hooks (`AccessibilityService`, `PACKAGE_USAGE_STATS`, `SYSTEM_ALERT_WINDOW`, `QUERY_ALL_PACKAGES`, `<queries>` app scanning).
+  - Minimal auditable manifest: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS` (API 33+ opt-in), `POST_PROMOTED_NOTIFICATIONS` (API 36+), `RECEIVE_BOOT_COMPLETED`, `VIBRATE`, and `SCHEDULE_EXACT_ALARM` (graceful `setAndAllowWhileIdle` fallback on API 31+ if revoked).
+  - **CI-Guarded Prohibitions (`verifyManifestPermissions`):** **Permanently zero `INTERNET`**, zero `USE_EXACT_ALARM`, zero storage permissions (exports use Android SAF), and **permanently zero** invasive babysitting/surveillance hooks (`AccessibilityService`, `PACKAGE_USAGE_STATS`, `SYSTEM_ALERT_WINDOW`, `QUERY_ALL_PACKAGES`, `<queries>` app scanning).
 
 ### 2.3 Design System, Signature Motion, Analytics & Theme Engine
 - **Navigation & Signature Interaction ([03 §3](file:///d:/MyOwnTimer/docs/plan/03-design-system-ux.md)):** 4 top-level tabs (**`Today`**, **`Timeline`**, **`Insights`**, **`Studio`**) adapting seamlessly across `WindowSizeClass` (NavBar → NavRail → 2-pane tablet + Foldable Tabletop Focus Mode). Anchored by the **Living Chronometer Capsule** floating `10dp` above the bottom bar that morphs 1:1 via `SharedTransitionLayout` into **Active Focus Mode** with velocity-seeded interruptible springs (`SpringPress` through `SpringExitFast`), Predictive Back, and `graphicsLayer`-only Track Phase.
@@ -101,8 +101,7 @@ flowchart LR
     P1 --> P2["Phase 2<br/>YPT Parity:<br/>Timeline, Planner & Widgets"]
     P2 --> P3["Phase 3<br/>Deterministic Analytics<br/>+ Theme Studio + Export"]
     P3 --> P4["Phase 4<br/>120Hz Polish, Profiles<br/>& 72h Device Soak"]
-    P4 --> V15["v1.5 Power<br/>Flowmodoro, Circadian,<br/>Wallpapers, QR"]
-    V15 --> V20["v2.0 Optional<br/>Offline-First Sync &<br/>Private Study Rooms"]
+    P4 --> V15["v1.5 Power (Offline Solo)<br/>Flowmodoro, Circadian,<br/>Wallpapers, QR, SAF Auto-Backup"]
 ```
 
 ### Phase 0 — Windows Android Toolchain Bootstrap & Clean Scaffold
@@ -159,12 +158,13 @@ flowchart LR
 
 ---
 
-### Post-v1.0 Roadmap (Strictly Phased & Additive)
+### Post-v1.0 Roadmap (Strictly Phased, 100% Offline Solo)
 
 | Release | Scope Highlights | Architectural Readiness Baked Into v1.0 |
 |---|---|---|
-| **v1.5 — Power Mastery** | • **Flowmodoro** mode (proportional earned breaks)<br>• **Advanced Analytics:** `24×7` Circadian Peak-Focus Matrix, full **D-Day Burn-Up Envelope Forecast Chart**, 7-bin **Session-Length Histogram**, **Subject Balance & Drift**, Shareable Minimalist Summary Cards<br>• **Theme Studio Power:** *Mechanical Split-Flap* & *Editorial Vertical* faces, Gallery Wallpaper + 3-zone Smart Legibility Scrim + OKLab Accent Extraction, scannable QR code theme share/scan, CVD-safe chart hatching<br>• **Workflow & System:** Planned-vs-Actual timeline overlay, planned weekly rest-day schedules, `4×2`/`4×3` Heatmap widget, Quick Settings Tile, CSV/YPT Historical Data Importer, Scheduled SAF Auto-Backup | All rollup tables (`hourly_activity_rollups`, `daily_duration_buckets`), `ThemeSpecV1` wallpaper/face fields, `dday_goals` pacing columns, and `Flowmodoro` enum hooks already exist in v1.0 schema — **zero breaking DB rewrite required**. |
-| **v2.0 — Optional Sync & Private Rooms** | • Strictly opt-in **Offline-First Multi-Device Sync** (CRDT/delta, E2EE or self-hosted WebDAV/S3; disabled by default, zero offline slowdown)<br>• **Private Invite-Only Study Rooms** (ambient live status + shared daily goal; zero global leaderboards/public feeds)<br>• Enhanced Tablet/Foldable dual-pane workflows & optional Wear OS companion *(stretch)* | UUIDv7 PKs, `updated_at_ms`, and `deleted_at_ms` soft-delete tombstones are already baked into v1.0 tables; v2.0 adds only an isolated `:core:sync` module + `sync_outbox` migration. |
+| **v1.5 — Power Mastery (100% Offline Solo)** | • **Flowmodoro** mode (proportional earned breaks)<br>• **Advanced Analytics:** `24×7` Circadian Peak-Focus Matrix, full **D-Day Burn-Up Envelope Forecast Chart**, 7-bin **Session-Length Histogram**, **Subject Balance & Drift**, Shareable Minimalist Summary Cards<br>• **Theme Studio Power:** *Mechanical Split-Flap* & *Editorial Vertical* faces, Gallery Wallpaper + 3-zone Smart Legibility Scrim + OKLab Accent Extraction, scannable QR code theme share/scan, CVD-safe chart hatching<br>• **Workflow & System:** Planned-vs-Actual timeline overlay, planned weekly rest-day schedules, `4×2`/`4×3` Heatmap widget, Quick Settings Tile, CSV/YPT Historical Data Importer, Scheduled Local SAF Auto-Backup | All rollup tables (`hourly_activity_rollups`, `daily_duration_buckets`), `ThemeSpecV1` wallpaper/face fields, `dday_goals` pacing columns, and `Flowmodoro` enum hooks already exist in v1.0 schema — **zero breaking DB rewrite required**. |
+
+> **Permanently Cut Scope (No v2.0 Cloud / Social Track):** Server sync, cloud backends, user accounts, social study rooms, and leaderboards are **permanently removed**. YAST is locked as a **100% personal, offline-only solo study instrument forever** with **zero `INTERNET` permission** enforced by CI (`verifyManifestPermissions`). Moving data across devices happens strictly via user-controlled local `.motbackup` / `.sqlite` / JSON / CSV files over Android SAF.
 
 ---
 
@@ -188,9 +188,9 @@ All 6 planning decisions are **approved and locked** across `00`–`04`:
 
 | # | Decision | Locked Value | Architectural / UX Impact |
 |---|---|---|---|
-| **1** | **App Display Name & `applicationId`** | **`Nibanus's Study Tracker`** / **`com.nibanus.studytracker`** | Locked from Phase 0 scaffold so personal-device installs never require package-ID migration. |
+| **1** | **App Display Name & `applicationId`** | **`Yet Another Study Tracker` (`YAST`)** / **`com.nibanus.studytracker`** | Concise **`YAST`** on launcher icon, widget labels (`YAST · Quick Timer`, `YAST · Today`), and notification channels; full name in exports, starter themes, and docs. `applicationId` & Kotlin packages remain `com.nibanus.studytracker` permanently so personal-device installs & local SQLite DB update seamlessly in-place with zero data loss. |
 | **2** | **Minimum Android Version (`minSdk`)** | **`minSdk = 31` (Android 12+ only)** | Drops all API 26–30 compat branches. Native GPU `RenderEffect` blur, `VibratorManager`/`VibrationEffect.Composition` (still checking `areAllPrimitivesSupported()` for motor capability), Material You Dynamic Color, and Android 12+ `SplashScreen` are baseline on 100% of supported devices (keeping Reduce Transparency/Power Save/Low-RAM blur fallback, `POST_NOTIFICATIONS` API 33+, `POST_PROMOTED_NOTIFICATIONS` API 36+, and `SCHEDULE_EXACT_ALARM` check on API 31+). |
 | **3** | **Default Day-Reset Hour** | **`00:00` midnight (`day_reset_minutes = 0`)** | Configurable `00:00–06:00` (`0..360`) in 30-min steps for late-night studiers; changing later prompts *Apply going forward* vs. *Recompute past history*. |
 | **4** | **Flowmodoro Timing** | **v1.5** *(v1.0 = Stopwatch + Pomodoro w/ Overtime + Countdown)* | Keeps v1.0 razor-lean; `FLOWMODORO` enum & schema hooks stay ready for additive v1.5 delivery. |
-| **5** | **License / Monetization Posture** | **100% Free / Personal / Open-Source** | Zero billing SDKs, zero ads, zero `INTERNET` permission in v1.0, smallest possible APK (`< 12 MB`). |
+| **5** | **License, Privacy & Offline Posture** | **100% Free / Personal / Offline-Only Forever** | Zero billing SDKs, zero ads, **permanently zero `INTERNET` permission**, zero server sync / cloud backend, zero social study rooms or leaderboards, smallest possible APK (`< 12 MB`). |
 | **6** | **Phase 0 Test Target** | **Physical 120Hz Android phone via USB / Wireless ADB** | Real 120Hz HWUI profiling, genuine linear-motor haptic tuning, true OLED smear/dim validation, and zero VBS/RAM contention on the 15.8 GB Windows 11 host. |

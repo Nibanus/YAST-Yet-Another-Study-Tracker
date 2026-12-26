@@ -35,7 +35,7 @@ data class StudyTrackerExportV1(
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION: Int = 1
-        const val APP_NAME: String = "Nibanus's Study Tracker"
+        const val APP_NAME: String = "Yet Another Study Tracker (YAST)"
     }
 }
 

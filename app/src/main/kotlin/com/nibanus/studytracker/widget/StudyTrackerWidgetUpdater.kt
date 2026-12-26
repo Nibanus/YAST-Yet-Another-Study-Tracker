@@ -101,7 +101,7 @@ class StudyTrackerWidgetUpdater @Inject constructor(
     }
 
     /**
-     * Updates any placed Study Tracker Glance widgets. Safely no-ops if no widgets are placed
+     * Updates any placed YAST Glance widgets. Safely no-ops if no widgets are placed
      * or if a launcher IPC error occurs.
      */
     suspend fun updateAllWidgets() {

@@ -178,7 +178,7 @@ fun StudioScreen(
                                 onCopyShareCode = {
                                     val code = viewModel.exportShareCode()
                                     val cm = context.getSystemService(ClipboardManager::class.java)
-                                    cm?.setPrimaryClip(ClipData.newPlainText("Study Tracker Theme", code))
+                                    cm?.setPrimaryClip(ClipData.newPlainText("YAST Theme", code))
                                     copiedFeedback = true
                                 },
                                 onOpenPasteDialog = {
@@ -419,7 +419,7 @@ fun StudioScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Built-in starter presets stay pristine. Save your customized theme to apply it across Study Tracker.",
+                        text = "Built-in starter presets stay pristine. Save your customized theme to apply it across YAST.",
                         style = typography.bodyCompact,
                         color = palette.inkSecondary,
                     )

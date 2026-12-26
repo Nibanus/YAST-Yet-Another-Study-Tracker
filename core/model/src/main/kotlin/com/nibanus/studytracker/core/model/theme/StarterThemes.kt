@@ -4,7 +4,7 @@ import com.nibanus.studytracker.core.model.DynamicColorMode
 import com.nibanus.studytracker.core.model.TimerFaceId
 
 /**
- * The 6 canonical curated starter themes for **Nibanus's Study Tracker**
+ * The 6 canonical curated starter themes for **Yet Another Study Tracker (YAST)**
  * (`docs/plan/04-analytics-themes.md` §2.5), aligned with `core/designsystem` palettes.
  *
  * Every starter theme is pre-verified WCAG 2.1 AA (`>= 4.5:1` text & `onAccent`, `>= 3.0:1` accent &
@@ -12,7 +12,7 @@ import com.nibanus.studytracker.core.model.TimerFaceId
  */
 object StarterThemes {
 
-    private const val BUILTIN_AUTHOR = "Nibanus's Study Tracker"
+    private const val BUILTIN_AUTHOR = "Yet Another Study Tracker"
 
     /** 12 OKLCH-balanced subject slots calibrated for dark grounds (`#090A0D`..`#121B24`). */
     val DEFAULT_DARK_SUBJECT_SLOTS: List<String> = listOf(

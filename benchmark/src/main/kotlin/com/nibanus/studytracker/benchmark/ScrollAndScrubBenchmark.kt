@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 
 /**
  * 120Hz frame-timing macrobenchmarks validating jank-free scrolling, canvas rendering, and
- * frosted-dock tab switching across the primary surfaces of **Nibanus's Study Tracker**.
+ * frosted-dock tab switching across the primary surfaces of **Yet Another Study Tracker (YAST)**.
  *
  * Run on a connected physical Android 12+ device:
  * ```

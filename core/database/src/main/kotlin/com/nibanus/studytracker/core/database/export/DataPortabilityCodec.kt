@@ -73,7 +73,7 @@ object DataPortabilityCodec {
     /** Standard 4-byte ZIP local file header (`PK\x03\x04`). */
     val ZIP_MAGIC_HEADER: ByteArray = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
-    /** Required core tables every valid Study Tracker backup database must contain. */
+    /** Required core tables every valid YAST backup database must contain. */
     val REQUIRED_SQLITE_TABLES: Set<String> = setOf(
         "subjects",
         "study_sessions",

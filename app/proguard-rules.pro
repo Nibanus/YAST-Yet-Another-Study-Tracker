@@ -1,4 +1,4 @@
-# R8 Full Mode rules for Nibanus's Study Tracker
+# R8 Full Mode rules for Yet Another Study Tracker (YAST)
 # Keep line numbers & source file names for clear local stack traces
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

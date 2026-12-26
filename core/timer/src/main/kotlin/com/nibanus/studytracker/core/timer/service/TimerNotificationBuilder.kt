@@ -40,7 +40,7 @@ class TimerNotificationBuilder @Inject constructor(
 
         val liveChannel = NotificationChannel(
             LIVE_CHANNEL_ID,
-            "Active Study Timer",
+            "YAST · Active Timer",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             description = "Ongoing chronometer and Pomodoro timer status"
@@ -52,7 +52,7 @@ class TimerNotificationBuilder @Inject constructor(
 
         val recoveryChannel = NotificationChannel(
             RECOVERY_CHANNEL_ID,
-            "Timer Recovery & Alerts",
+            "YAST · Timer Recovery & Alerts",
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
             description = "Session recovery notices after device restart"
@@ -147,7 +147,7 @@ class TimerNotificationBuilder @Inject constructor(
     fun buildTransientShutdownNotification(): Notification =
         NotificationCompat.Builder(context, LIVE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_timer_notification)
-            .setContentTitle("Finishing study timer")
+            .setContentTitle("Finishing YAST timer")
             .setSilent(true)
             .setOngoing(false)
             .build()
@@ -160,7 +160,7 @@ class TimerNotificationBuilder @Inject constructor(
         } else {
             "Recovered $subjectLabel after restart"
         }
-        val body = "Saved $durationText cleanly up to your last checkpoint. Tap to open Study Tracker."
+        val body = "Saved $durationText cleanly up to your last checkpoint. Tap to open YAST."
 
         val builder = NotificationCompat.Builder(context, RECOVERY_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_timer_notification)

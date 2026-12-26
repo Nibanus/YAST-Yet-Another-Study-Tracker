@@ -1,7 +1,7 @@
 package com.nibanus.studytracker.core.model
 
 /**
- * Canonical Phase 0+ timer, display, and analytics defaults locked for Nibanus's Study Tracker.
+ * Canonical Phase 0+ timer, display, and analytics defaults locked for Yet Another Study Tracker (YAST).
  */
 object TimerDefaults {
     /** Default logical day-reset boundary: 00:00 midnight (configurable 0..360 in 30m steps). */

@@ -30,7 +30,7 @@ import com.nibanus.studytracker.core.database.entity.ThemeEntity
 import com.nibanus.studytracker.core.database.entity.TodoEntity
 
 /**
- * Local-first SQLite WAL database for Nibanus's Study Tracker (18 physical v1 tables).
+ * Local-first SQLite WAL database for Yet Another Study Tracker (YAST) (18 physical v1 tables).
  * Schema exports to `core/database/schemas/` via the `androidx.room` Gradle plugin.
  */
 @Database(

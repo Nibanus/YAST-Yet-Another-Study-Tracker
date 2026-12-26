@@ -227,7 +227,7 @@ private fun StudyTrackerPalette.toMaterial3ColorScheme(
     }
 
 /**
- * Root Compose theme provider for **Nibanus's Study Tracker**.
+ * Root Compose theme provider for **Yet Another Study Tracker (YAST)**.
  *
  * - Runs natively on `minSdk = 31` (Android 12+ baseline): Material You Dynamic Color
  *   (`dynamicDarkColorScheme` / `dynamicLightColorScheme`) is always available with zero

@@ -8,7 +8,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * On-device ART Baseline Profile & Startup Profile generator for **Nibanus's Study Tracker**.
+ * On-device ART Baseline Profile & Startup Profile generator for **Yet Another Study Tracker (YAST)**.
  *
  * The app ships a curated baseline profile in `app/src/main/baseline-prof.txt` so release APKs
  * always bundle `assets/dexopt/baseline.prof`. When a physical Android 13+ device (or rooted /

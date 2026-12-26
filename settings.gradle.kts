@@ -22,7 +22,7 @@ dependencyResolutionManagement {
 
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
-rootProject.name = "NibanusStudyTracker"
+rootProject.name = "YetAnotherStudyTracker"
 
 include(":app")
 include(":core:model")

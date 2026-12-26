@@ -1,8 +1,8 @@
-# 01 — Product Specification: Nibanus's Study Tracker
+# 01 — Product Specification: Yet Another Study Tracker (YAST)
 
-> **Status:** Locked v1.0 (Approved for Implementation)  
-> **App Name & Package ID:** `Nibanus's Study Tracker` (`com.nibanus.studytracker`)  
-> **Platform:** Android 12+ (`minSdk = 31`, `targetSdk = 36`, Native-first, Offline-first)  
+> **Status:** Locked v1.0 (100% Personal Offline-Only Solo Scope)  
+> **App Name & Package ID:** `Yet Another Study Tracker` (**`YAST`**) · `com.nibanus.studytracker` *(package ID permanently preserved for seamless in-place updates)*  
+> **Platform:** Android 12+ (`minSdk = 31`, `targetSdk = 36`, Native-first, **100% Offline-Only Forever**)  
 > **Companion Plans:** `02-architecture-android.md` (Systems & Data), `03-design-system-ux.md` (Visuals, Motion & Haptics), `04-analytics-themes.md` (Deterministic Analytics & Theme Engine)
 
 ---
@@ -21,7 +21,7 @@ The app must feel like a flagship hardware-calibrated utility: **instant launch,
 | **Motion & Rendering** | Locked **120Hz** (`8.3ms` frame budget) on high-refresh Android; zero dropped frames scrolling 3+ years of logs |
 | **Analytics Open Latency** | **< 50ms** from tab tap to rendered charts over 3+ years of local history |
 | **Timer Integrity** | **Zero** phantom overnight hours, **zero** silently lost sessions on OEM battery kills/reboots, **zero** duplicated tasks across day rollovers |
-| **Offline Autonomy** | **100% feature parity offline** for v1.0 & v1.5; local SQLite is permanently the sole source of truth |
+| **Offline Autonomy** | **100% personal offline-only forever** — permanently zero `INTERNET` permission, zero servers; local SQLite is the sole source of truth |
 
 ### 1.3 Strict Anti-Bloat / Zero-AI Manifesto (Explicit Non-Goals)
 Every proposed feature must survive this filter. The following are **permanent non-goals**:
@@ -32,10 +32,11 @@ Every proposed feature must survive this filter. The following are **permanent n
    - Every insight, forecast, and metric is **100% deterministic, auditable math**.
 2. **Zero Ads, Virtual Currencies, or Dark Patterns:**
    - No startup interstitials, no banner ads, no "Flames" / coins / rewarded-ad loops, no streak-shaming push spam, no paywalling basic themes or user data exports.
-3. **Zero Mandatory Accounts or Blocking Network Calls:**
-   - First launch goes directly to usable subjects and timer—no sign-up wall, no cloud handshake, no sync spinner blocking timer start/stop or analytics.
-4. **Zero Social Feed / Marketplace Clutter:**
-   - No public global rankings, no toxic leaderboard grinding, no cosmetic sticker shop, no bloated social tabs competing with core focus workflows.
+3. **Zero Accounts, Zero Servers, Zero Cloud Sync (Offline-Only Forever):**
+   - Permanently **zero `INTERNET` permission**, zero cloud backend, zero multi-device sync servers, and zero login walls.
+   - First launch goes directly to usable subjects and timer—local SQLite WAL is permanently the sole source of truth, backed up exclusively via user-controlled local SAF files.
+4. **Zero Social Features, Study Rooms, or Leaderboards:**
+   - Permanently personal and solo: no social study rooms, no live presence sharing, no public or private leaderboards, no social feeds, and no cosmetic sticker shops competing with calm personal focus.
 5. **Zero Unnecessary Background Overhead:**
    - No third-party ad/analytics tracking SDKs, no wake-locks when no timer is running.
 6. **Zero App Blocking / Invasive Babysitting Permissions:**
@@ -58,7 +59,7 @@ Grounded in real YPT strengths and recurring Android user complaints (`r/yeolpum
 | **Analytics** | Contribution calendar heatmap; Daily/Weekly/Monthly subject breakdowns; daily target rings | Sync-gated stats loading; superficial averages; screenshot-only "export" | **Deterministic Deep Stats**: Focus Quality (`Median`, `Longest`, `Pauses/hr`, `DWR >=25m/45m`) & 7d/30d Momentum *(v1.0)*; `24×7` Circadian Matrix, D-Day Burn-Up Forecast, Histogram & Subject Drift *(v1.5)*; 120Hz haptic-scrubbed charts |
 | **Themes & UI** | High visual customization; dark mode; shareable aesthetic setups | AI-generated theme slop; sticker shops; cluttered multi-tab chrome; laggy transitions | **Tokenized JSON Theme Studio** (`.mottheme.json` & `MOT1:` text-code sharing in v1.0; QR in v1.5 — 100% free), smear-free dark ground + Pure OLED toggle, bounded glass/blur depth, 5 Timer Faces (*Swiss Minimalist*, *Chronometer Ring*, *Calm OLED Dim* [v1.0]; *Mechanical Split-Flap*, *Editorial Vertical* [v1.5]), tabular numerals (`tnum`), Apple-caliber spring morphs |
 | **Goals & D-Day** | Exam D-Day countdowns on home & widgets | Guilt-inducing unbreakable streak counters | Multiple D-Days with **total-hour targets, simple daily-pace readout *(v1.0)*, & full Burn-Up forecast *(v1.5)***; humane **Rest Day** marking |
-| **Data & Sync** | Multi-device continuity (for users who want it) | Mandatory login; unstable cloud sync stalls; zero CSV/SQLite export | **Open Data First** (1-tap CSV, JSON, `.motbackup` / raw `.sqlite` backup/restore in v1.0 + scheduled local SAF auto-backups & CSV/YPT importer in v1.5); strictly opt-in v2.0 offline-first sync & private invite-only rooms |
+| **Data & Portability** | Reliable personal study history across device upgrades | Mandatory login; unstable cloud sync stalls; proprietary servers; zero CSV/SQLite export | **100% Offline Open Data First** (1-tap CSV, JSON, `.motbackup` / raw `.sqlite` backup & restore via Android SAF in v1.0 + scheduled local SAF auto-backups & CSV/YPT importer in v1.5) — zero servers and zero `INTERNET` permission forever |
 | **Monetization & Feel** | Lightweight utility ethos of early YPT | Forced startup ads, "Flames" grinding economy, infinite ad-load freezes | **Zero ads, zero trackers, zero virtual currencies**; native Android performance + calibrated haptics |
 
 ---
@@ -131,7 +132,7 @@ Grounded in real YPT strengths and recurring Android user complaints (`r/yeolpum
 
 ### 3.8 Widgets, Quick Settings & Ongoing Notification
 - **Home Screen Widgets (Jetpack Glance):**
-  - *v1.0:* **`2×1` Quick-Start Pill** (1-tap start/pause last or pinned subject without opening full UI) and **`4×2` Today Command Center** (daily total, progress ring, pinned D-Day, quick subject launchers).
+  - *v1.0:* **`2×1` Quick-Start Pill (`YAST · Quick Timer`)** (1-tap start/pause last or pinned subject without opening full UI) and **`4×2` Today Command Center (`YAST · Today`)** (daily total, progress ring, pinned D-Day, quick subject launchers).
   - *v1.5:* **`4×2` / `4×3` Heatmap Widget** (contribution calendar consistency view).
 - **Live Ongoing Notification:** Always-accurate chronometer (Android 16 Promoted Live Update compatible), subject color accent, quick actions (`Pause/Resume`, `Switch Subject`, `Stop`).
 - **Quick Settings Tile *(v1.5)*:** Start last active subject or pause current session from the Android notification shade.
@@ -145,20 +146,19 @@ Grounded in real YPT strengths and recurring Android user complaints (`r/yeolpum
   - **Scheduled Local Auto-Backup:** Nightly/weekly backup to any user-chosen Android SAF directory (pairs cleanly with Syncthing, Google Drive sync apps, or local storage—zero proprietary server lock-in).
   - **CSV / YPT Historical Data Importer:** Guided import for migrating students.
 
-### 3.10 Optional Future Sync & Private Study Rooms *(v2.0 Only)*
-- **Strict Isolation Rule:** Completely disabled by default with **zero UI clutter and zero network calls** unless explicitly turned on.
-- **Offline-First Sync:** Append-only delta/CRDT sync via user-selected backend (self-hosted WebDAV/S3/Docker server or optional lightweight E2EE relay). Local SQLite writes commit instantaneously; sync drains opportunistically in the background.
-- **Private Invite-Only Study Rooms:** Small rooms (friends/study group, invite code only) showing ambient live presence (*Studying [Subject] · 42m*, *On Break*, *Idle*) and optional shared daily goal. No global leaderboards, no public discovery feed, no noisy group chat.
+### 3.10 Permanently Excluded Scope (100% Personal & Offline-Only Forever)
+- **Zero Server Sync / Zero Cloud Backend:** Multi-device cloud sync, remote sync relays, user accounts, and WebDAV/S3 network clients are **permanently cut**. YAST declares **zero `INTERNET` permission forever** (enforced on every build by `verifyManifestPermissions`).
+- **Zero Social Study Rooms & Leaderboards:** Social study rooms, ambient live presence sharing, public/private rankings, and leaderboards are **permanently cut**. YAST is strictly a calm, personal solo study instrument.
+- **User-Owned Local Portability:** Moving data across devices relies purely on open, verifiable local files (`.motbackup`, raw `.sqlite`, JSON, CSV) written/restored through Android SAF with zero network code inside the app.
 
 ---
 
 ## 4. Phased Scope & Release Milestones
 
-| Phase | Goal | Included Scope | Explicit Deferrals |
+| Phase | Goal | Included Scope | Explicit Deferrals & Permanent Cuts |
 |---|---|---|---|
-| **v1.0 MVP** *(Daily Driver)* | Beat YPT on speed, reliability, core focus workflow, and feel | • Core Timer Engine: Stopwatch, Pomodoro (w/ Overtime), Countdown<br>• Bulletproof Foreground Service, monotonic anchor, reboot recovery, Live Notification, OEM Battery-Optimization Guide<br>• Subjects + Sub-topics + Tags + 1-tap mid-session switching + Manual add/edit/split/delete<br>• Custom Day-Reset Hour (`00:00–06:00`, default `00:00` midnight) w/ boundary splitting<br>• Core UI/UX: Today/Timer Home, Persistent Active-Timer Pill → Full-Screen Focus Mode (w/ Calm OLED Dim), 120Hz springs & haptics<br>• 24h Timeline + 10-Minute Grid + Subject-linked Todos (weekday recurrence + clean rollover) + ad-hoc Rest Day toggle<br>• D-Day Counter + Daily/Subject Targets + simple D-Day daily-pace readout<br>• Core & Quality Analytics: Daily/Weekly/Monthly/Yearly views, Contribution Heatmap, Progress Rings, Focus Quality (`Median`, `Longest`, `Pauses/hr`, `DWR >=25m/45m`), Rolling 7d/30d Momentum<br>• Themes v1: 6 Canonical Starter Themes (*Obsidian Studio*, *Alabaster Paper*, *Kyoto Washi*, *Braun 1968*, *Midnight Library*, *Nordic Frost*), Core Live Theme Studio (surfaces/colors/type/3 v1.0 faces: *Swiss Minimalist*, *Chronometer Ring*, *Calm OLED Dim*), Material You opt-in, `.mottheme.json` + `MOT1:` text-code sharing<br>• Glance Widgets: `2×1` Quick-Start Pill + `4×2` Today Command Center (w/ D-Day)<br>• Manual CSV, JSON, `.motbackup` ZIP & raw `.sqlite` Export/Restore | Flowmodoro, `24×7` Circadian Matrix, full D-Day Burn-Up Forecast chart, Session-Length Histogram, Subject Balance/Drift, Shareable Cards, *Mechanical Split-Flap* & *Editorial Vertical* faces, Custom Photo Wallpaper + Smart Scrim + OKLab Extraction, QR sharing, CVD hatching, Planned-vs-Actual overlay, `4×2`/`4×3` Heatmap widget, Quick Settings Tile, CSV/YPT importer, Scheduled SAF Auto-Backup, Sync/Study Rooms *(app blocking permanently cut)* |
-| **v1.5 Power Features** *(Mastery)* | Unmatched analytics depth, theme studio craft, and workflow automation | • **Flowmodoro** mode (proportional break calculator)<br>• **Advanced Analytics**: `24×7` Circadian Peak-Focus Matrix, full D-Day Burn-Up Forecast chart, Session-Length Distribution Histogram, Subject Balance & Drift, Shareable Study Summary Cards<br>• **Theme Studio Power**: *Mechanical Split-Flap* & *Editorial Vertical* faces, Custom Photo Wallpaper + Smart Scrim + OKLab Accent Extraction, QR code sharing, CVD-safe hatching mode<br>• **Planner Power**: Planned vs. Actual timeline overlay, planned weekly rest-day schedules<br>• **System & Migration**: `4×2`/`4×3` Heatmap widget, Quick Settings Tile, CSV/YPT Historical Data Importer, Scheduled SAF Auto-Backup | Cloud sync, multi-device accounts, Study Rooms, Wear OS |
-| **v2.0 Optional Sync & Social** | Opt-in multi-device sync & calm private accountability | • Strictly opt-in Offline-First Multi-Device Sync (CRDT/delta, E2EE or self-hosted WebDAV/S3)<br>• Private Invite-Only Study Rooms (ambient live status, shared daily target — zero global leaderboards)<br>• Tablet / Foldable adaptive dual-pane layout<br>• Optional Wear OS companion *(stretch)* | Public social feeds, global rankings, ads, AI features, OS-level app blocking *(permanently rejected)* |
+| **v1.0 MVP** *(Daily Driver)* | Beat YPT on speed, reliability, core focus workflow, and feel | • Core Timer Engine: Stopwatch, Pomodoro (w/ Overtime), Countdown<br>• Bulletproof Foreground Service, monotonic anchor, reboot recovery, Live Notification, OEM Battery-Optimization Guide<br>• Subjects + Sub-topics + Tags + 1-tap mid-session switching + Manual add/edit/split/delete<br>• Custom Day-Reset Hour (`00:00–06:00`, default `00:00` midnight) w/ boundary splitting<br>• Core UI/UX: Today/Timer Home, Persistent Active-Timer Pill → Full-Screen Focus Mode (w/ Calm OLED Dim), 120Hz springs & haptics<br>• 24h Timeline + 10-Minute Grid + Subject-linked Todos (weekday recurrence + clean rollover) + ad-hoc Rest Day toggle<br>• D-Day Counter + Daily/Subject Targets + simple D-Day daily-pace readout<br>• Core & Quality Analytics: Daily/Weekly/Monthly/Yearly views, Contribution Heatmap, Progress Rings, Focus Quality (`Median`, `Longest`, `Pauses/hr`, `DWR >=25m/45m`), Rolling 7d/30d Momentum<br>• Themes v1: 6 Canonical Starter Themes (*Obsidian Studio*, *Alabaster Paper*, *Kyoto Washi*, *Braun 1968*, *Midnight Library*, *Nordic Frost*), Core Live Theme Studio (surfaces/colors/type/3 v1.0 faces: *Swiss Minimalist*, *Chronometer Ring*, *Calm OLED Dim*), Material You opt-in, `.mottheme.json` + `MOT1:` text-code sharing<br>• Glance Widgets: `2×1` `YAST · Quick Timer` + `4×2` `YAST · Today` (w/ D-Day)<br>• Manual CSV, JSON, `.motbackup` ZIP & raw `.sqlite` Export/Restore | Flowmodoro, `24×7` Circadian Matrix, full D-Day Burn-Up Forecast chart, Session-Length Histogram, Subject Balance/Drift, Shareable Cards, *Mechanical Split-Flap* & *Editorial Vertical* faces, Custom Photo Wallpaper + Smart Scrim + OKLab Extraction, QR sharing, CVD hatching, Planned-vs-Actual overlay, `4×2`/`4×3` Heatmap widget, Quick Settings Tile, CSV/YPT importer, Scheduled SAF Auto-Backup *(app blocking, server sync, cloud backend, social study rooms & leaderboards permanently cut)* |
+| **v1.5 Power Features** *(Offline Solo Mastery)* | Unmatched analytics depth, theme studio craft, and workflow automation | • **Flowmodoro** mode (proportional break calculator)<br>• **Advanced Analytics**: `24×7` Circadian Peak-Focus Matrix, full D-Day Burn-Up Forecast chart, Session-Length Distribution Histogram, Subject Balance & Drift, Shareable Study Summary Cards<br>• **Theme Studio Power**: *Mechanical Split-Flap* & *Editorial Vertical* faces, Custom Photo Wallpaper + Smart Scrim + OKLab Accent Extraction, QR code sharing, CVD-safe hatching mode<br>• **Planner Power**: Planned vs. Actual timeline overlay, planned weekly rest-day schedules<br>• **System & Migration**: `4×2`/`4×3` Heatmap widget, Quick Settings Tile, CSV/YPT Historical Data Importer, Scheduled Local SAF Auto-Backup | Server sync, cloud backend, accounts, social study rooms, leaderboards, ads, AI features, OS-level app blocking *(all permanently rejected — zero `INTERNET` permission forever)* |
 
 ### v1.0 Exit Criteria (Definition of Done)
 1. Cold start to interactive Today screen `< 300ms`; cold start + tap to active timer `< 1.0s` measured on a mid-range Android test device.
@@ -209,9 +209,9 @@ All 6 pre-implementation decisions have been **approved and locked** by the user
 
 | # | Decision | Status | Locked Specification |
 |---|---|---|---|
-| **1** | **App Name & `applicationId`** | **Approved & Locked** | **`Nibanus's Study Tracker`** / **`com.nibanus.studytracker`** |
+| **1** | **App Name & `applicationId`** | **Approved & Locked** | **`Yet Another Study Tracker` (`YAST`)** / **`com.nibanus.studytracker`** *(launcher icon, widgets & notification channels use `YAST`; package ID unchanged for zero-loss in-place device updates)* |
 | **2** | **Minimum Android API Level (`minSdk`)** | **Approved & Locked** | **`minSdk = 31` (Android 12+ only)** — drops API 26–30 legacy compat branches. Native `RenderEffect` blur, `VibratorManager`/`VibrationEffect.Composition` (with motor capability check), Material You Dynamic Color, and Android 12+ SplashScreen are baseline on 100% of devices (retaining Reduce Transparency / Power Save / Low-RAM blur fallbacks, `POST_NOTIFICATIONS` on API 33+, `POST_PROMOTED_NOTIFICATIONS` on API 36+, and `SCHEDULE_EXACT_ALARM` fallback on API 31+) |
 | **3** | **Default Day-Reset Hour** | **Approved & Locked** | **`00:00` midnight (`day_reset_minutes = 0`)** — configurable `00:00–06:00` in 30m steps for late-night studiers; changing prompts *"Apply from tomorrow"* vs. *"Recompute historical days"* |
 | **4** | **Flowmodoro Timing** | **Approved & Locked** | **v1.5** (v1.0 ships Stopwatch + Pomodoro w/ Overtime + Countdown) |
-| **5** | **Licensing & Privacy Posture** | **Approved & Locked** | **100% Free / Personal / Open-Source** (zero billing SDKs, zero `INTERNET` permission in v1.0, single clean Gradle variant, zero invasive permissions) |
+| **5** | **Licensing, Privacy & Offline Posture** | **Approved & Locked** | **100% Free / Personal / Offline-Only Forever** (zero billing SDKs, **permanently zero `INTERNET` permission**, zero server sync / cloud backend, zero social rooms or leaderboards, single clean Gradle variant, zero invasive permissions) |
 | **6** | **Phase 0 Test Target** | **Approved & Locked** | **Physical 120Hz Android phone via USB / Wireless ADB** |

@@ -1,4 +1,4 @@
-# Curated ART Baseline Profile for Nibanus's Study Tracker (com.nibanus.studytracker)
+# Curated ART Baseline Profile for Yet Another Study Tracker (YAST) (com.nibanus.studytracker)
 # Compiled by AGP compileReleaseArtProfile into assets/dexopt/baseline.prof inside release APKs.
 # Re-generate on a physical Android 13+ device via :benchmark BaselineProfileGenerator.
 

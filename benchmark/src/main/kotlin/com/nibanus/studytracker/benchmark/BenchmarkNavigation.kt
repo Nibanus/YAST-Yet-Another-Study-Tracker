@@ -10,7 +10,7 @@ internal const val TARGET_PACKAGE = "com.nibanus.studytracker"
 internal const val DEFAULT_UI_TIMEOUT_MS = 5_000L
 
 /**
- * Waits until the Study Tracker root `MainAppShell` navigation dock or rail is visible and idle.
+ * Waits until the YAST root `MainAppShell` navigation dock or rail is visible and idle.
  */
 internal fun MacrobenchmarkScope.waitForAppShell(timeoutMs: Long = DEFAULT_UI_TIMEOUT_MS) {
     device.wait(Until.hasObject(By.pkg(TARGET_PACKAGE).depth(0)), timeoutMs)
