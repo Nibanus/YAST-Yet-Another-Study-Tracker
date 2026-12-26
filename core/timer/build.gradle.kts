@@ -31,6 +31,10 @@ dependencies {
     implementation(projects.core.model)
     implementation(projects.core.database)
 
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+
     implementation(libs.hilt.android)
     ksp(libs.hilt.android.compiler)
 

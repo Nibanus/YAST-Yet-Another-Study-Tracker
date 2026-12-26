@@ -37,8 +37,6 @@ composeCompiler {
 }
 
 dependencies {
-    implementation(projects.core.model)
-
     implementation(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)
     api(libs.androidx.compose.ui.graphics)
@@ -48,6 +46,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
-    implementation(libs.haze)
+    api(libs.haze)
     implementation(libs.haze.materials)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.truth)
 }
