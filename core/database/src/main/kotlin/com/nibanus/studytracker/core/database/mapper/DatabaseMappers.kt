@@ -1,22 +1,31 @@
 package com.nibanus.studytracker.core.database.mapper
 
+import com.nibanus.studytracker.core.database.dao.DDayGoalWithSubjects
+import com.nibanus.studytracker.core.database.dao.StudySessionWithPausesAndTags
 import com.nibanus.studytracker.core.database.entity.ActiveSegmentEntity
 import com.nibanus.studytracker.core.database.entity.ActiveTimerStateEntity
+import com.nibanus.studytracker.core.database.entity.DDayGoalEntity
 import com.nibanus.studytracker.core.database.entity.DailyDurationBucketEntity
 import com.nibanus.studytracker.core.database.entity.DailySubjectRollupEntity
 import com.nibanus.studytracker.core.database.entity.HourlyActivityRollupEntity
+import com.nibanus.studytracker.core.database.entity.RestDayEntity
 import com.nibanus.studytracker.core.database.entity.SessionPauseEntity
 import com.nibanus.studytracker.core.database.entity.StudySessionEntity
 import com.nibanus.studytracker.core.database.entity.SubTopicEntity
 import com.nibanus.studytracker.core.database.entity.SubjectEntity
 import com.nibanus.studytracker.core.database.entity.TagEntity
+import com.nibanus.studytracker.core.database.entity.TodoEntity
 import com.nibanus.studytracker.core.model.ActiveSegment
 import com.nibanus.studytracker.core.model.ActiveTimerState
+import com.nibanus.studytracker.core.model.DDayGoal
 import com.nibanus.studytracker.core.model.DailyDurationBucket
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.PauseReason
+import com.nibanus.studytracker.core.model.RecurrenceMask
+import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.SessionPause
+import com.nibanus.studytracker.core.model.SessionWithDetails
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.StudySession
 import com.nibanus.studytracker.core.model.SubTopic
@@ -24,6 +33,8 @@ import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.Tag
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.TimerStatus
+import com.nibanus.studytracker.core.model.Todo
+import kotlin.math.roundToInt
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -301,4 +312,101 @@ fun DailyDurationBucketEntity.toModel(): DailyDurationBucket = DailyDurationBuck
     bucketIdx = bucketIdx,
     blockCount = blockCount,
     totalMs = totalMs,
+)
+
+fun TodoEntity.toModel(): Todo = Todo(
+    id = id,
+    subjectId = subjectId,
+    subTopicId = subTopicId,
+    title = title,
+    targetDayKey = studyDayKey?.let(::StudyDayKey),
+    isCompleted = isCompleted,
+    completedAtUtcMs = completedAtMs,
+    recurrenceMask = RecurrenceMask.normalize(recurrenceMask),
+    sortOrder = sortOrder,
+    createdAtUtcMs = createdAtMs,
+    updatedAtUtcMs = updatedAtMs,
+    notes = notes,
+    priority = priority,
+    estimatedMin = estimatedMin,
+    deletedAtUtcMs = deletedAtMs,
+)
+
+fun Todo.toEntity(): TodoEntity = TodoEntity(
+    id = id,
+    subjectId = subjectId,
+    subTopicId = subTopicId,
+    title = title,
+    notes = notes,
+    studyDayKey = targetDayKey?.value,
+    recurrenceMask = RecurrenceMask.normalize(recurrenceMask),
+    isCompleted = isCompleted,
+    completedAtMs = completedAtUtcMs,
+    priority = priority,
+    estimatedMin = estimatedMin,
+    sortOrder = sortOrder,
+    createdAtMs = createdAtUtcMs,
+    updatedAtMs = updatedAtUtcMs,
+    deletedAtMs = deletedAtUtcMs,
+)
+
+/**
+ * Maps a joined `dday_goals` + `dday_goal_subjects` Room relation to [DDayGoal].
+ * Note: Room v1 `dday_goals` does not persist an `is_completed` column, so `isCompleted` defaults
+ * to `false` (callers may derive completion from progress or `daysRemainingFrom(todayKey) < 0`).
+ */
+fun DDayGoalWithSubjects.toModel(): DDayGoal = DDayGoal(
+    id = goal.id,
+    title = goal.title,
+    targetDayKey = StudyDayKey(goal.targetDateKey),
+    startDayKey = StudyDayKey(goal.startDateKey),
+    targetTotalHours = goal.targetTotalSec?.let { it.toDouble() / 3_600.0 },
+    linkedSubjectIds = subjectIds.toSet(),
+    isPinned = goal.isPinned,
+    isCompleted = false,
+    plannedRestWeekdaysMask = RecurrenceMask.normalize(goal.plannedRestWeekdaysMask),
+    paceWindowDays = goal.paceWindowDays,
+    createdAtUtcMs = goal.createdAtMs,
+    updatedAtUtcMs = goal.updatedAtMs,
+    colorHex = goal.colorHex,
+    sortOrder = goal.sortOrder,
+    deletedAtUtcMs = goal.deletedAtMs,
+)
+
+fun DDayGoal.toEntity(): DDayGoalEntity = DDayGoalEntity(
+    id = id,
+    title = title,
+    startDateKey = startDayKey.value,
+    targetDateKey = targetDayKey.value,
+    targetTotalSec = targetTotalHours?.let { hours ->
+        (hours * 3_600.0).roundToInt().coerceAtLeast(0)
+    },
+    plannedRestWeekdaysMask = RecurrenceMask.normalize(plannedRestWeekdaysMask),
+    paceWindowDays = paceWindowDays.coerceAtLeast(1),
+    colorHex = colorHex,
+    isPinned = isPinned,
+    sortOrder = sortOrder,
+    createdAtMs = createdAtUtcMs,
+    updatedAtMs = updatedAtUtcMs,
+    deletedAtMs = deletedAtUtcMs,
+)
+
+fun RestDayEntity.toModel(): RestDay = RestDay(
+    studyDayKey = StudyDayKey(studyDayKey),
+    note = note,
+    createdAtUtcMs = createdAtMs,
+)
+
+fun RestDay.toEntity(): RestDayEntity = RestDayEntity(
+    studyDayKey = studyDayKey.value,
+    note = note,
+    createdAtMs = createdAtUtcMs,
+)
+
+fun StudySessionWithPausesAndTags.toModel(): SessionWithDetails = SessionWithDetails(
+    session = session.toModel(),
+    pauses = pauses
+        .sortedBy { it.pauseStartUtcMs }
+        .map { it.toModel() },
+    tagIds = tagIds.distinct(),
 )

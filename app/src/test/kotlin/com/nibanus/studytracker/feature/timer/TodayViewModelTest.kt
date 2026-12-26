@@ -2,17 +2,25 @@ package com.nibanus.studytracker.feature.timer
 
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
+import com.nibanus.studytracker.core.model.ActiveSegment
 import com.nibanus.studytracker.core.model.ActiveTimerState
+import com.nibanus.studytracker.core.model.DDayGoal
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.RecurrenceMask
+import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.SessionPause
+import com.nibanus.studytracker.core.model.SessionWithDetails
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.StudySession
+import com.nibanus.studytracker.core.model.SubTopic
 import com.nibanus.studytracker.core.model.Subject
+import com.nibanus.studytracker.core.model.Tag
 import com.nibanus.studytracker.core.model.ThemeAppearanceMode
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.TimerStatus
+import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.UuidV7
 import com.nibanus.studytracker.core.timer.ActivePauseRecord
@@ -29,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -49,6 +58,7 @@ class TodayViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
 
     private val utcZone = ZoneId.of("UTC")
+    // Saturday, Dec 26, 2026 at 10:00 UTC (ISO weekday = 6)
     private val initialWallUtcMs = LocalDate.of(2026, 12, 26)
         .atTime(10, 0)
         .atZone(utcZone)
@@ -95,6 +105,7 @@ class TodayViewModelTest {
         )
         val store = InMemoryStudyStore(
             initialSubjects = listOf(mathSubject, csSubject),
+            clock = clock,
         )
         val timerEngine = TimerEngine(
             clock = clock,
@@ -346,6 +357,371 @@ class TodayViewModelTest {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Phase 2 Taxonomy, Planner, Todos, Rollover, D-Day & Rest Day Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun subjectEditReorderArchiveAndRestore_updatesUiStateAndPreservesRollups() = runTest(testDispatcher) {
+        val f = createFixture()
+        val todayKey = StudyDayKey.fromInstant(initialWallUtcMs, utcZone, 0)
+        f.store.seedRollup(sampleRollup(todayKey, mathSubject.id, totalActiveMs = 3_600_000L, nowMs = initialWallUtcMs))
+
+        f.viewModel.uiState.test {
+            var state = awaitItem()
+            if (!state.isLoaded) state = awaitItem()
+
+            // Create subject with weekly goal + initial sub-topics
+            f.viewModel.createSubject(
+                name = "Physics",
+                colorSlotIndex = 1,
+                dailyGoalMinutes = 60,
+                weeklyGoalMinutes = 600,
+                initialSubTopicNames = listOf("Mechanics", "Electromagnetism"),
+            )
+            runCurrent()
+            state = expectMostRecentItem()
+            val physics = state.subjectProgressList.first { it.subject.name == "Physics" }.subject
+            assertThat(physics.weeklyGoalSec).isEqualTo(36_000)
+            assertThat(state.subTopicsBySubject[physics.id]?.map { it.name })
+                .containsExactly("Mechanics", "Electromagnetism")
+                .inOrder()
+
+            // Edit subject name, color slot, daily & weekly goals
+            f.viewModel.updateSubject(
+                subjectId = physics.id,
+                name = "Classical Physics",
+                colorSlotIndex = 5,
+                dailyGoalMinutes = 90,
+                weeklyGoalMinutes = 750,
+            )
+            runCurrent()
+            state = expectMostRecentItem()
+            val updatedPhysics = state.subjectProgressList.first { it.subject.id == physics.id }.subject
+            assertThat(updatedPhysics.name).isEqualTo("Classical Physics")
+            assertThat(updatedPhysics.colorSlotIndex).isEqualTo(5)
+            assertThat(updatedPhysics.dailyGoalSec).isEqualTo(5_400)
+            assertThat(updatedPhysics.weeklyGoalSec).isEqualTo(45_000)
+
+            // Reorder active subjects: Physics -> CS -> Math
+            f.viewModel.reorderSubjects(listOf(physics.id, csSubject.id, mathSubject.id))
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.subjectProgressList.map { it.subject.id })
+                .containsExactly(physics.id, csSubject.id, mathSubject.id)
+                .inOrder()
+
+            // Archive Mathematics -> leaves active list, enters archivedSubjects, preserves todayCommittedTotalMs
+            f.viewModel.archiveSubject(mathSubject.id, archived = true)
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.subjectProgressList.map { it.subject.id })
+                .containsExactly(physics.id, csSubject.id)
+            assertThat(state.archivedSubjects.map { it.id }).containsExactly(mathSubject.id)
+            assertThat(state.todayCommittedTotalMs).isEqualTo(3_600_000L)
+
+            // Restore Mathematics -> returns to active subjects with rollup intact
+            f.viewModel.archiveSubject(mathSubject.id, archived = false)
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.archivedSubjects).isEmpty()
+            val restoredMath = state.subjectProgressList.first { it.subject.id == mathSubject.id }
+            assertThat(restoredMath.todayActiveMs).isEqualTo(3_600_000L)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun subTopicAndTagCrud_andScopedSessionStart_appliesSubTopicAndTags() = runTest(testDispatcher) {
+        val f = createFixture()
+
+        f.viewModel.uiState.test {
+            var state = awaitItem()
+            if (!state.isLoaded) state = awaitItem()
+
+            // SubTopic CRUD: add -> rename -> archive
+            f.viewModel.addSubTopic(mathSubject.id, "Linear Algebra")
+            runCurrent()
+            state = expectMostRecentItem()
+            val subTopic = state.subTopicsBySubject[mathSubject.id]!!.single()
+            assertThat(subTopic.name).isEqualTo("Linear Algebra")
+
+            f.viewModel.renameSubTopic(subTopic, "Vector Spaces")
+            runCurrent()
+            state = expectMostRecentItem()
+            val renamedSubTopic = state.subTopicsBySubject[mathSubject.id]!!.single()
+            assertThat(renamedSubTopic.name).isEqualTo("Vector Spaces")
+
+            // Tag CRUD: add (with '#' prefix stripping + case-insensitive dedup) -> rename -> delete
+            f.viewModel.addTag("#past-paper")
+            f.viewModel.addTag("PAST-PAPER") // duplicate ignored
+            f.viewModel.addTag("lecture")
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.tags.map { it.name }).containsExactly("past-paper", "lecture").inOrder()
+
+            val pastPaperTag = state.tags.first { it.name == "past-paper" }
+            f.viewModel.renameTag(pastPaperTag, "#mock-exam")
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.tags.map { it.name }).containsExactly("mock-exam", "lecture").inOrder()
+
+            // Start scoped session with sub-topic + tags
+            val mockExamTag = state.tags.first { it.name == "mock-exam" }
+            f.viewModel.startScopedSession(
+                subjectId = mathSubject.id,
+                subTopicId = renamedSubTopic.id,
+                tagIds = listOf(mockExamTag.id),
+            )
+            runCurrent()
+
+            val live = f.viewModel.liveTimerState.value
+            assertThat(live.status).isEqualTo(TimerStatus.RUNNING)
+            assertThat(live.subjectId).isEqualTo(mathSubject.id)
+            assertThat(live.subTopicId).isEqualTo(renamedSubTopic.id)
+            assertThat(f.store.activeTagIds()).containsExactly(mockExamTag.id)
+
+            // Archive sub-topic & delete tag
+            f.viewModel.archiveSubTopic(renamedSubTopic.id, archived = true)
+            f.viewModel.deleteTag(mockExamTag.id)
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.subTopicsBySubject[mathSubject.id]).isNull()
+            assertThat(state.tags.map { it.name }).containsExactly("lecture")
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun todoCreationRecurringProjectionAndOneTapTimerStart_linksTodoAndDoesNotBreakTomorrow() =
+        runTest(testDispatcher) {
+            val f = createFixture() // Saturday Dec 26, 2026 (ISO weekday 6)
+            val satKey = StudyDayKey(20261226)
+            val sunKey = StudyDayKey(20261227)
+
+            f.viewModel.addSubTopic(mathSubject.id, "Eigenvalues")
+            runCurrent()
+
+            f.viewModel.uiState.test {
+                var state = awaitItem()
+                if (!state.isLoaded) state = awaitItem()
+                val subTopic = state.subTopicsBySubject[mathSubject.id]!!.single()
+
+                // Create recurring Sat+Sun todo linked to Math + Eigenvalues
+                val weekendMask = RecurrenceMask.SATURDAY or RecurrenceMask.SUNDAY
+                f.viewModel.saveTodo(
+                    title = "Solve 5 eigenvalue proofs",
+                    subjectId = mathSubject.id,
+                    subTopicId = subTopic.id,
+                    recurrenceMask = weekendMask,
+                    notes = "Ch. 6 exercises",
+                )
+                runCurrent()
+                state = expectMostRecentItem()
+
+                assertThat(state.todayTodos).hasSize(1)
+                val createdTodo = state.todayTodos.single()
+                assertThat(createdTodo.isRecurring).isTrue()
+                assertThat(createdTodo.isCompleted).isFalse()
+                assertThat(createdTodo.subjectId).isEqualTo(mathSubject.id)
+                assertThat(createdTodo.subTopicId).isEqualTo(subTopic.id)
+
+                // 1-tap Play from Todo launches TimerEngine with subjectId + subTopicId + todoId
+                f.viewModel.startTimerForTodo(createdTodo)
+                runCurrent()
+                val live = f.viewModel.liveTimerState.value
+                assertThat(live.status).isEqualTo(TimerStatus.RUNNING)
+                assertThat(live.subjectId).isEqualTo(mathSubject.id)
+                assertThat(live.subTopicId).isEqualTo(subTopic.id)
+                assertThat(live.todoId).isEqualTo(createdTodo.id)
+
+                // Complete recurring todo on Saturday -> completed on Saturday
+                f.viewModel.toggleTodoCompleted(createdTodo.id, completed = true)
+                runCurrent()
+                state = expectMostRecentItem()
+                assertThat(state.todayTodos.single().isCompleted).isTrue()
+
+                // Verify single row in store (no duplication) and Sunday projection is uncompleted!
+                assertThat(f.store.allRawTodos()).hasSize(1)
+                val projectedForSunday = f.store.allRawTodos().single()
+                    .projectedForDay(sunKey, utcZone, dayResetMinutes = 0)
+                assertThat(projectedForSunday.isScheduledForDay(sunKey)).isTrue()
+                assertThat(projectedForSunday.isCompleted).isFalse()
+                assertThat(f.store.allRawTodos().single().isCompletedForDay(satKey, utcZone, 0)).isTrue()
+
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun yesterdayUnfinishedTray_moveToTodayUpdatesInPlaceWithoutDuplication_andDismissRemoves() =
+        runTest(testDispatcher) {
+            val f = createFixture()
+            val todayKey = StudyDayKey(20261226)
+            val yesterdayKey = StudyDayKey(20261225)
+
+            val unfinishedOne = Todo(
+                id = UuidV7.generate(),
+                subjectId = mathSubject.id,
+                title = "Review calculus notes",
+                targetDayKey = yesterdayKey,
+                isCompleted = false,
+                recurrenceMask = RecurrenceMask.NONE,
+                createdAtUtcMs = initialWallUtcMs - 86_400_000L,
+                updatedAtUtcMs = initialWallUtcMs - 86_400_000L,
+            )
+            val unfinishedTwo = Todo(
+                id = UuidV7.generate(),
+                subjectId = csSubject.id,
+                title = "Implement Dijkstra",
+                targetDayKey = yesterdayKey,
+                isCompleted = false,
+                recurrenceMask = RecurrenceMask.NONE,
+                createdAtUtcMs = initialWallUtcMs - 80_000_000L,
+                updatedAtUtcMs = initialWallUtcMs - 80_000_000L,
+            )
+            // Recurring & completed items from yesterday must NOT appear in Yesterday's Unfinished
+            val completedYesterday = Todo(
+                id = UuidV7.generate(),
+                subjectId = mathSubject.id,
+                title = "Already done yesterday",
+                targetDayKey = yesterdayKey,
+                isCompleted = true,
+                recurrenceMask = RecurrenceMask.NONE,
+                createdAtUtcMs = initialWallUtcMs - 90_000_000L,
+                updatedAtUtcMs = initialWallUtcMs - 90_000_000L,
+            )
+            f.store.seedTodos(listOf(unfinishedOne, unfinishedTwo, completedYesterday))
+
+            f.viewModel.uiState.test {
+                var state = awaitItem()
+                if (!state.isLoaded) state = awaitItem()
+
+                assertThat(state.yesterdayUnfinishedTodos.map { it.id })
+                    .containsExactly(unfinishedOne.id, unfinishedTwo.id)
+                assertThat(state.todayTodos).isEmpty()
+
+                // Move unfinishedOne to Today -> in-place update, ZERO duplication!
+                f.viewModel.moveYesterdayTodosToToday(listOf(unfinishedOne.id))
+                runCurrent()
+                state = expectMostRecentItem()
+
+                assertThat(state.todayTodos.map { it.id }).containsExactly(unfinishedOne.id)
+                assertThat(state.todayTodos.single().targetDayKey).isEqualTo(todayKey)
+                assertThat(state.yesterdayUnfinishedTodos.map { it.id }).containsExactly(unfinishedTwo.id)
+                assertThat(f.store.allRawTodos().count { it.id == unfinishedOne.id }).isEqualTo(1)
+                assertThat(f.store.allRawTodos()).hasSize(3) // Total rows never grew!
+
+                // Dismiss remaining unfinishedTwo -> soft-deleted & tray becomes empty
+                f.viewModel.dismissYesterdayTodos()
+                runCurrent()
+                state = expectMostRecentItem()
+
+                assertThat(state.yesterdayUnfinishedTodos).isEmpty()
+                assertThat(state.todayTodos.map { it.id }).containsExactly(unfinishedOne.id)
+
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun dDayGoalCreationMultiSubjectLinkAndPinning_updatesPinnedGoalExclusively() = runTest(testDispatcher) {
+        val f = createFixture()
+        val todayKey = StudyDayKey(20261226)
+        val barExamTarget = todayKey.plusDays(42)
+        val finalsTarget = todayKey.plusDays(14)
+
+        f.viewModel.uiState.test {
+            var state = awaitItem()
+            if (!state.isLoaded) state = awaitItem()
+            assertThat(state.pinnedDDayGoal).isNull()
+
+            // Create first goal pinned with 250h target + linked subjects
+            f.viewModel.saveDDayGoal(
+                title = "Bar Exam",
+                targetDayKey = barExamTarget,
+                targetTotalHours = 250.0,
+                linkedSubjectIds = setOf(mathSubject.id, csSubject.id),
+                isPinned = true,
+                colorHex = "#6BA3FF",
+            )
+            runCurrent()
+            state = expectMostRecentItem()
+
+            assertThat(state.activeDDayGoals).hasSize(1)
+            val barExam = state.pinnedDDayGoal!!
+            assertThat(barExam.title).isEqualTo("Bar Exam")
+            assertThat(barExam.formatCountdownLabel(todayKey)).isEqualTo("D-42")
+            assertThat(barExam.targetTotalHours).isEqualTo(250.0)
+            assertThat(barExam.linkedSubjectIds).containsExactly(mathSubject.id, csSubject.id)
+
+            // Create second goal unpinned, then pin it -> exclusively unpins Bar Exam
+            f.viewModel.saveDDayGoal(
+                title = "Midterms",
+                targetDayKey = finalsTarget,
+                targetTotalHours = null,
+                linkedSubjectIds = emptySet(),
+                isPinned = false,
+                colorHex = "#4FD1A5",
+            )
+            runCurrent()
+            state = expectMostRecentItem()
+            val midterms = state.activeDDayGoals.first { it.title == "Midterms" }
+            assertThat(state.pinnedDDayGoal?.id).isEqualTo(barExam.id)
+
+            f.viewModel.setPinnedDDayGoal(midterms.id, pinned = true)
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.pinnedDDayGoal?.id).isEqualTo(midterms.id)
+            assertThat(state.pinnedDDayGoal?.formatCountdownLabel(todayKey)).isEqualTo("D-14")
+            assertThat(state.activeDDayGoals.first { it.id == barExam.id }.isPinned).isFalse()
+
+            // Unpin Midterms -> no pinned goal
+            f.viewModel.setPinnedDDayGoal(midterms.id, pinned = false)
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.pinnedDDayGoal).isNull()
+
+            // Delete Bar Exam -> only Midterms remains
+            f.viewModel.deleteDDayGoal(barExam.id)
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.activeDDayGoals.map { it.id }).containsExactly(midterms.id)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun toggleTodayRestDay_marksAndClearsRestDayOnCurrentStudyDay() = runTest(testDispatcher) {
+        val f = createFixture()
+        val todayKey = StudyDayKey(20261226)
+
+        f.viewModel.uiState.test {
+            var state = awaitItem()
+            if (!state.isLoaded) state = awaitItem()
+            assertThat(state.isRestDay).isFalse()
+            assertThat(state.todayRestDay).isNull()
+
+            f.viewModel.toggleTodayRestDay(note = "Recovery Sunday")
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.isRestDay).isTrue()
+            assertThat(state.todayRestDay?.studyDayKey).isEqualTo(todayKey)
+            assertThat(state.todayRestDay?.note).isEqualTo("Recovery Sunday")
+
+            f.viewModel.toggleTodayRestDay()
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.isRestDay).isFalse()
+            assertThat(state.todayRestDay).isNull()
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     private fun sampleRollup(
         dayKey: StudyDayKey,
         subjectId: String,
@@ -389,10 +765,16 @@ private class FakeMonotonicClock(
 
 private class InMemoryStudyStore(
     initialSubjects: List<Subject>,
+    private val clock: MonotonicClock,
 ) : StudyTrackerRepository, TimerPersistencePort {
 
     private val _preferences = MutableStateFlow(UserPreferences())
     private val _subjects = MutableStateFlow(initialSubjects)
+    private val _subTopics = MutableStateFlow<List<SubTopic>>(emptyList())
+    private val _tags = MutableStateFlow<List<Tag>>(emptyList())
+    private val _todos = MutableStateFlow<List<Todo>>(emptyList())
+    private val _dDayGoals = MutableStateFlow<List<DDayGoal>>(emptyList())
+    private val _restDays = MutableStateFlow<Map<Int, RestDay>>(emptyMap())
     private val _sessions = MutableStateFlow<List<StudySession>>(emptyList())
     private val _rollups = MutableStateFlow<List<DailySubjectRollup>>(emptyList())
     private var activeSnapshot: ActiveTimerSnapshot? = null
@@ -400,6 +782,10 @@ private class InMemoryStudyStore(
     override val preferences: Flow<UserPreferences> = _preferences
 
     fun currentSubjects(): List<Subject> = _subjects.value
+
+    fun allRawTodos(): List<Todo> = _todos.value
+
+    fun activeTagIds(): List<String> = activeSnapshot?.state?.tagIds.orEmpty()
 
     fun savedSessionsFor(subjectId: String): List<StudySession> =
         _sessions.value.filter { it.subjectId == subjectId && it.deletedAtMs == null }
@@ -412,7 +798,14 @@ private class InMemoryStudyStore(
         }
     }
 
-    // StudyTrackerRepository
+    fun seedTodos(todos: List<Todo>) {
+        _todos.update { existing ->
+            val newIds = todos.map { it.id }.toSet()
+            existing.filterNot { it.id in newIds } + todos
+        }
+    }
+
+    // StudyTrackerRepository — Subjects, Sub-Topics & Tags
 
     override fun observeActiveSubjects(): Flow<List<Subject>> =
         _subjects.map { list ->
@@ -420,7 +813,11 @@ private class InMemoryStudyStore(
                 .sortedWith(compareBy({ it.sortOrder }, { it.createdAtMs }))
         }
 
-    override fun observeAllSubjects(): Flow<List<Subject>> = _subjects
+    override fun observeAllSubjects(): Flow<List<Subject>> =
+        _subjects.map { list ->
+            list.filter { it.deletedAtMs == null }
+                .sortedWith(compareBy({ it.isArchived }, { it.sortOrder }, { it.createdAtMs }))
+        }
 
     override fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>> =
         _rollups.map { list -> list.filter { it.studyDayKey == dayKey } }
@@ -436,8 +833,285 @@ private class InMemoryStudyStore(
         }
     }
 
+    override suspend fun archiveSubject(subjectId: String, archived: Boolean) {
+        _subjects.update { current ->
+            current.map { if (it.id == subjectId) it.copy(isArchived = archived) else it }
+        }
+    }
+
+    override suspend fun reorderSubjects(orderedIds: List<String>) {
+        val rankById = orderedIds.withIndex().associate { it.value to it.index }
+        _subjects.update { current ->
+            current.map { s -> rankById[s.id]?.let { s.copy(sortOrder = it) } ?: s }
+        }
+    }
+
     override suspend fun nextSubjectSortOrder(): Int =
         (_subjects.value.maxOfOrNull { it.sortOrder } ?: -1) + 1
+
+    override fun observeSubTopicsForSubject(subjectId: String): Flow<List<SubTopic>> =
+        _subTopics.map { list ->
+            list.filter { it.subjectId == subjectId && !it.isArchived && it.deletedAtMs == null }
+                .sortedWith(compareBy({ it.sortOrder }, { it.createdAtMs }))
+        }
+
+    override fun observeAllActiveSubTopics(): Flow<List<SubTopic>> =
+        _subTopics.map { list ->
+            list.filter { !it.isArchived && it.deletedAtMs == null }
+                .sortedWith(compareBy({ it.subjectId }, { it.sortOrder }, { it.createdAtMs }))
+        }
+
+    override suspend fun upsertSubTopic(subTopic: SubTopic) {
+        _subTopics.update { current ->
+            current.filterNot { it.id == subTopic.id } + subTopic
+        }
+    }
+
+    override suspend fun archiveSubTopic(subTopicId: String, archived: Boolean) {
+        _subTopics.update { current ->
+            current.map { if (it.id == subTopicId) it.copy(isArchived = archived) else it }
+        }
+    }
+
+    override fun observeActiveTags(): Flow<List<Tag>> =
+        _tags.map { list ->
+            list.filter { !it.isArchived && it.deletedAtMs == null }
+                .sortedWith(compareBy({ it.sortOrder }, { it.createdAtMs }))
+        }
+
+    override suspend fun upsertTag(tag: Tag) {
+        _tags.update { current ->
+            current.filterNot { it.id == tag.id } + tag
+        }
+    }
+
+    override suspend fun deleteTag(tagId: String) {
+        val now = clock.currentWallUtcMs()
+        _tags.update { current ->
+            current.map { if (it.id == tagId) it.copy(deletedAtMs = now) else it }
+        }
+    }
+
+    override fun observeTagsForSession(sessionId: String): Flow<List<Tag>> =
+        MutableStateFlow(emptyList())
+
+    override suspend fun replaceSessionTags(sessionId: String, tagIds: List<String>) = Unit
+
+    // StudyTrackerRepository — Todos & Explicit Rollover
+
+    override fun observeTodosForDay(dayKey: StudyDayKey): Flow<List<Todo>> =
+        combine(_todos, _preferences) { todos, prefs ->
+            todos
+                .filter { it.deletedAtUtcMs == null && it.isScheduledForDay(dayKey) }
+                .map { it.projectedForDay(dayKey, clock.systemZoneId(), prefs.dayResetMinutes) }
+                .sortedWith(
+                    compareBy<Todo> { it.isCompleted }
+                        .thenBy { it.sortOrder }
+                        .thenBy { it.createdAtUtcMs },
+                )
+        }
+
+    override fun observeYesterdayUnfinishedTodos(yesterdayKey: StudyDayKey): Flow<List<Todo>> =
+        _todos.map { todos ->
+            todos
+                .filter {
+                    it.deletedAtUtcMs == null &&
+                        !it.isRecurring &&
+                        !it.isCompleted &&
+                        it.targetDayKey == yesterdayKey
+                }
+                .sortedWith(compareBy({ it.sortOrder }, { it.createdAtUtcMs }))
+        }
+
+    override fun observeBacklogTodos(): Flow<List<Todo>> =
+        _todos.map { todos ->
+            todos.filter { it.deletedAtUtcMs == null && !it.isRecurring && it.targetDayKey == null }
+        }
+
+    override suspend fun upsertTodo(todo: Todo) {
+        _todos.update { current ->
+            current.filterNot { it.id == todo.id } + todo
+        }
+    }
+
+    override suspend fun setTodoCompleted(todoId: String, completed: Boolean, forDayKey: StudyDayKey) {
+        val now = clock.currentWallUtcMs()
+        val completedAt = Todo.resolveCompletedAtUtcMsForDay(
+            isCompleted = completed,
+            forDayKey = forDayKey,
+            nowUtcMs = now,
+            zoneId = clock.systemZoneId(),
+            dayResetMinutes = _preferences.value.dayResetMinutes,
+        )
+        _todos.update { current ->
+            current.map {
+                if (it.id == todoId) {
+                    it.copy(
+                        isCompleted = completed,
+                        completedAtUtcMs = completedAt,
+                        updatedAtUtcMs = now,
+                    )
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
+    override suspend fun moveTodosToDay(todoIds: List<String>, targetDayKey: StudyDayKey) {
+        val idSet = todoIds.toSet()
+        val now = clock.currentWallUtcMs()
+        _todos.update { current ->
+            current.map { todo ->
+                if (todo.id in idSet && todo.deletedAtUtcMs == null && !todo.isRecurring) {
+                    todo.copy(targetDayKey = targetDayKey, updatedAtUtcMs = now)
+                } else {
+                    todo
+                }
+            }
+        }
+    }
+
+    override suspend fun dismissTodos(todoIds: List<String>) {
+        val idSet = todoIds.toSet()
+        val now = clock.currentWallUtcMs()
+        _todos.update { current ->
+            current.map { todo ->
+                if (todo.id in idSet && todo.deletedAtUtcMs == null) {
+                    todo.copy(deletedAtUtcMs = now, updatedAtUtcMs = now)
+                } else {
+                    todo
+                }
+            }
+        }
+    }
+
+    override suspend fun deleteTodo(todoId: String) {
+        dismissTodos(listOf(todoId))
+    }
+
+    // StudyTrackerRepository — D-Day Goals
+
+    override fun observeActiveDDayGoals(): Flow<List<DDayGoal>> =
+        _dDayGoals.map { list ->
+            list.filter { it.deletedAtUtcMs == null }
+                .sortedWith(compareByDescending<DDayGoal> { it.isPinned }.thenBy { it.targetDayKey }.thenBy { it.sortOrder })
+        }
+
+    override fun observePinnedDDayGoal(): Flow<DDayGoal?> =
+        observeActiveDDayGoals().map { list -> list.firstOrNull { it.isPinned } }
+
+    override suspend fun upsertDDayGoal(goal: DDayGoal) {
+        _dDayGoals.update { current ->
+            val cleared = if (goal.isPinned) {
+                current.map { if (it.id != goal.id && it.isPinned) it.copy(isPinned = false) else it }
+            } else {
+                current
+            }
+            cleared.filterNot { it.id == goal.id } + goal
+        }
+    }
+
+    override suspend fun setPinnedDDayGoal(goalId: String, pinned: Boolean) {
+        val now = clock.currentWallUtcMs()
+        _dDayGoals.update { current ->
+            current.map { goal ->
+                when {
+                    goal.id == goalId -> goal.copy(isPinned = pinned, updatedAtUtcMs = now)
+                    pinned && goal.isPinned -> goal.copy(isPinned = false, updatedAtUtcMs = now)
+                    else -> goal
+                }
+            }
+        }
+    }
+
+    override suspend fun deleteDDayGoal(goalId: String) {
+        val now = clock.currentWallUtcMs()
+        _dDayGoals.update { current ->
+            current.map {
+                if (it.id == goalId) it.copy(isPinned = false, deletedAtUtcMs = now, updatedAtUtcMs = now) else it
+            }
+        }
+    }
+
+    // StudyTrackerRepository — Rest Days
+
+    override fun observeRestDay(dayKey: StudyDayKey): Flow<RestDay?> =
+        _restDays.map { it[dayKey.value] }
+
+    override fun observeRestDaysInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<RestDay>> =
+        _restDays.map { map ->
+            map.values
+                .filter { it.studyDayKey.value in startKey.value..endKey.value }
+                .sortedBy { it.studyDayKey.value }
+        }
+
+    override suspend fun toggleRestDay(dayKey: StudyDayKey, note: String?): Boolean {
+        var nowMarked = false
+        val now = clock.currentWallUtcMs()
+        _restDays.update { current ->
+            if (current.containsKey(dayKey.value)) {
+                nowMarked = false
+                current - dayKey.value
+            } else {
+                nowMarked = true
+                current + (
+                    dayKey.value to RestDay(
+                        studyDayKey = dayKey,
+                        note = note?.trim()?.takeIf { it.isNotEmpty() },
+                        createdAtUtcMs = now,
+                    )
+                    )
+            }
+        }
+        return nowMarked
+    }
+
+    // StudyTrackerRepository — Sessions & Preferences
+
+    override fun observeSessionsWithDetailsForDay(dayKey: StudyDayKey): Flow<List<SessionWithDetails>> =
+        observeSessionsForDay(dayKey).map { list -> list.map { SessionWithDetails(session = it) } }
+
+    override fun observeActiveSegmentsForDay(dayKey: StudyDayKey): Flow<List<ActiveSegment>> =
+        MutableStateFlow(emptyList())
+
+    override suspend fun getSessionWithDetails(sessionId: String): SessionWithDetails? =
+        _sessions.value.firstOrNull { it.id == sessionId }?.let { SessionWithDetails(session = it) }
+
+    override suspend fun addManualSession(
+        subjectId: String,
+        subTopicId: String?,
+        tagIds: List<String>,
+        startUtcMs: Long,
+        endUtcMs: Long,
+        note: String?,
+        zoneId: ZoneId,
+    ): List<String> = emptyList()
+
+    override suspend fun editSession(
+        sessionId: String,
+        newSubjectId: String,
+        newSubTopicId: String?,
+        newTagIds: List<String>,
+        newStartUtcMs: Long,
+        newEndUtcMs: Long,
+        newNote: String?,
+        zoneId: ZoneId,
+    ): List<String> = listOf(sessionId)
+
+    override suspend fun splitSession(
+        sessionId: String,
+        splitUtcMs: Long,
+        secondHalfSubjectId: String?,
+        zoneId: ZoneId,
+    ): Pair<String, String> = sessionId to UuidV7.generate()
+
+    override suspend fun softDeleteSession(sessionId: String): Boolean = false
+
+    override suspend fun restoreDeletedSession(sessionId: String): Boolean = false
 
     override suspend fun setDayResetMinutes(minutes: Int) {
         _preferences.update { it.copy(dayResetMinutes = minutes) }

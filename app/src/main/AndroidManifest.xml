@@ -29,5 +29,29 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".widget.CompactTimerPillWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_compact_pill_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_compact_pill_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TodayCommandCenterWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_today_command_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_today_command_info" />
+        </receiver>
     </application>
 </manifest>

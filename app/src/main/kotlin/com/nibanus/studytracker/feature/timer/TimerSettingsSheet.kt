@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -44,6 +46,7 @@ import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.model.TimerDefaults
 import com.nibanus.studytracker.core.model.UserPreferences
+import com.nibanus.studytracker.feature.planner.rememberIsBatteryUnrestricted
 import kotlin.math.roundToInt
 
 private val OLED_DIM_TIMEOUT_OPTIONS: List<Pair<Int?, String>> = listOf(
@@ -55,7 +58,7 @@ private val OLED_DIM_TIMEOUT_OPTIONS: List<Pair<Int?, String>> = listOf(
 
 /**
  * Non-blurred modal bottom sheet for configuring study day boundary, Pomodoro cadence,
- * Countdown default, and Calm OLED Dim behavior.
+ * Countdown default, Calm OLED Dim behavior, ad-hoc Rest Day toggle, and OEM Battery Reliability.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,11 +75,15 @@ fun TimerSettingsSheet(
     onOledDimNightAmberChange: (Boolean) -> Unit,
     onOledDimHideSecondsChange: (Boolean) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
+    isRestDayToday: Boolean = false,
+    onToggleRestDay: () -> Unit = {},
+    onOpenBatteryReliability: () -> Unit = {},
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val haptic = LocalHapticEngine.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isBatteryUnrestricted = rememberIsBatteryUnrestricted()
 
     val selectedDimIndex = if (!preferences.oledDimEnabled) {
         0
@@ -331,6 +338,74 @@ fun TimerSettingsSheet(
                         onKeepScreenOnChange(it)
                     },
                 )
+            }
+
+            HairlineDivider()
+
+            // 4. Humane Rest Day & Background Reliability (OEM Battery Check)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Rest Day & Reliability",
+                    style = typography.title,
+                    color = palette.inkPrimary,
+                )
+
+                SettingsSwitchRow(
+                    title = "Mark Today as Rest Day",
+                    subtitle = "Counts today as intentional recovery so consistency metrics stay humane",
+                    checked = isRestDayToday,
+                    onCheckedChange = {
+                        haptic.subtleTap()
+                        onToggleRestDay()
+                    },
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .tactilePressScale(pressedScale = 0.985f)
+                        .clickable(role = Role.Button) {
+                            haptic.subtleTap()
+                            onOpenBatteryReliability()
+                        }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BatteryChargingFull,
+                        contentDescription = null,
+                        tint = if (isBatteryUnrestricted) palette.positive else palette.warning,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Background Timer Reliability",
+                            style = typography.sectionLabel,
+                            color = palette.inkPrimary,
+                        )
+                        Text(
+                            text = if (isBatteryUnrestricted) {
+                                "Unrestricted — Optimal"
+                            } else {
+                                "Optimized — Review 2-step OEM battery check"
+                            },
+                            style = typography.bodyCompact,
+                            color = if (isBatteryUnrestricted) palette.positive else palette.warning,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = palette.inkTertiary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

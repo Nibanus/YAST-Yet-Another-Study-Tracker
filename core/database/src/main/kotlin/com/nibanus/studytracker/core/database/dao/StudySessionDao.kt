@@ -2,6 +2,7 @@ package com.nibanus.studytracker.core.database.dao
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import com.nibanus.studytracker.core.database.entity.SessionPauseEntity
 import com.nibanus.studytracker.core.database.entity.SessionTagEntity
@@ -19,6 +20,24 @@ interface StudySessionDao {
         """,
     )
     fun observeSessionsForDay(studyDayKey: Int): Flow<List<StudySessionEntity>>
+
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM study_sessions
+        WHERE study_day_key = :studyDayKey AND deleted_at_ms IS NULL
+        ORDER BY start_utc_ms ASC
+        """,
+    )
+    fun observeSessionsWithPausesAndTagsForDay(studyDayKey: Int): Flow<List<StudySessionWithPausesAndTags>>
+
+    @Transaction
+    @Query("SELECT * FROM study_sessions WHERE id = :sessionId LIMIT 1")
+    suspend fun getSessionWithPauses(sessionId: String): StudySessionWithPauses?
+
+    @Transaction
+    @Query("SELECT * FROM study_sessions WHERE id = :sessionId LIMIT 1")
+    suspend fun getSessionWithPausesAndTags(sessionId: String): StudySessionWithPausesAndTags?
 
     @Query(
         """
@@ -83,6 +102,9 @@ interface StudySessionDao {
 
     @Query("UPDATE study_sessions SET deleted_at_ms = :deletedAtMs, updated_at_ms = :deletedAtMs WHERE id = :id")
     suspend fun softDeleteSession(id: String, deletedAtMs: Long)
+
+    @Query("UPDATE study_sessions SET deleted_at_ms = NULL, updated_at_ms = :updatedAtMs WHERE id = :id")
+    suspend fun restoreDeletedSession(id: String, updatedAtMs: Long)
 
     // Session pauses
 

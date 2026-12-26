@@ -1,7 +1,13 @@
 package com.nibanus.studytracker.feature.timeline
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,278 +17,742 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Hotel
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
+import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
+import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
+import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
+import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
+import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
 import com.nibanus.studytracker.core.model.DurationFormatter
-import com.nibanus.studytracker.core.model.StudyDayKey
-import com.nibanus.studytracker.core.model.StudySession
-import com.nibanus.studytracker.core.model.TimerDefaults
+import com.nibanus.studytracker.core.model.TenMinuteCell
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.timer.MonotonicClock
-import com.nibanus.studytracker.data.StudyTrackerRepository
-import com.nibanus.studytracker.data.observeCurrentStudyDayKey
-import com.nibanus.studytracker.feature.timer.PulsingSubjectDot
-import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import javax.inject.Inject
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 
-private val TIMELINE_DATE_FORMAT: DateTimeFormatter =
+private val TIMELINE_HEADER_DATE_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
 
 private val SESSION_CLOCK_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
 
-@Immutable
-data class TimelineSessionRowModel(
-    val session: StudySession,
-    val subjectName: String,
-    val colorSlotIndex: Int,
+private data class CellInspectorRequest(
+    val cell: TenMinuteCell,
+    val sessions: List<TimelineSessionItem>,
 )
 
-@Immutable
-data class TimelineUiState(
-    val todayKey: StudyDayKey,
-    val sessions: List<TimelineSessionRowModel> = emptyList(),
-    val totalActiveMs: Long = 0L,
-    val isLoaded: Boolean = false,
-)
-
-@OptIn(ExperimentalCoroutinesApi::class)
-@HiltViewModel
-class TimelineViewModel @Inject constructor(
-    private val repository: StudyTrackerRepository,
-    private val clock: MonotonicClock,
-) : ViewModel() {
-
-    private val todayKeyFlow = observeCurrentStudyDayKey(repository.preferences, clock)
-
-    private val todayDayAndSessionsFlow = todayKeyFlow.flatMapLatest { dayKey ->
-        repository.observeSessionsForDay(dayKey).map { sessions -> dayKey to sessions }
-    }
-
-    val uiState: StateFlow<TimelineUiState> = combine(
-        todayDayAndSessionsFlow,
-        repository.observeAllSubjects(),
-    ) { (todayKey, sessions), subjects ->
-        val subjectMap = subjects.associateBy { it.id }
-        val rows = sessions
-            .sortedByDescending { it.startUtcMs }
-            .map { session ->
-                val subject = subjectMap[session.subjectId]
-                TimelineSessionRowModel(
-                    session = session,
-                    subjectName = subject?.name ?: "Study Session",
-                    colorSlotIndex = subject?.colorSlotIndex ?: 0,
-                )
-            }
-        TimelineUiState(
-            todayKey = todayKey,
-            sessions = rows,
-            totalActiveMs = sessions.sumOf { it.activeDurationMs },
-            isLoaded = true,
-        )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = TimelineUiState(
-            todayKey = StudyDayKey.fromInstant(
-                instantUtcMs = clock.currentWallUtcMs(),
-                zoneId = clock.systemZoneId(),
-                dayResetMinutes = TimerDefaults.DEFAULT_DAY_RESET_MINUTES,
-            ),
-        ),
-    )
-}
-
+/**
+ * 24-Hour Timeline & Manual Session Editor root screen.
+ *
+ * Preserves the exact public signature invoked by `MainShell.kt` (`uiState`, `bottomContentPadding`,
+ * `modifier`) while binding cleanly to the activity-scoped [TimelineViewModel].
+ */
 @Composable
 fun TimelineScreen(
     uiState: TimelineUiState,
     bottomContentPadding: Dp,
     modifier: Modifier = Modifier,
+    viewModel: TimelineViewModel = hiltViewModel(),
+) {
+    val haptic = LocalHapticEngine.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(viewModel.events) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is TimelineUiEvent.UndoDeleteEvent -> {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val result = snackbarHostState.showSnackbar(
+                        message = "Session deleted · ${event.subjectName}",
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        haptic.subtleTap()
+                        viewModel.undoDeleteSession(event.sessionId)
+                    }
+                }
+                is TimelineUiEvent.SessionRestoredEvent -> {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                        message = "Restored ${event.subjectName}",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+                is TimelineUiEvent.SessionSavedEvent -> {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                        message = event.message,
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+                is TimelineUiEvent.ActionErrorEvent -> {
+                    haptic.actionRejected()
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                        message = event.message,
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        }
+    }
+
+    TimelineScreenContent(
+        uiState = uiState,
+        clock = viewModel.clock,
+        bottomContentPadding = bottomContentPadding,
+        snackbarHostState = snackbarHostState,
+        onPreviousDay = viewModel::previousDay,
+        onNextDay = viewModel::nextDay,
+        onJumpToToday = viewModel::jumpToToday,
+        onSelectViewMode = viewModel::setViewMode,
+        onAddManualSession = viewModel::addManualSession,
+        onEditSession = viewModel::editSession,
+        onSplitSession = viewModel::splitSession,
+        onDeleteSession = viewModel::deleteSession,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TimelineScreenContent(
+    uiState: TimelineUiState,
+    clock: MonotonicClock,
+    bottomContentPadding: Dp,
+    snackbarHostState: SnackbarHostState,
+    onPreviousDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onJumpToToday: () -> Unit,
+    onSelectViewMode: (TimelineViewMode) -> Unit,
+    onAddManualSession: (
+        subjectId: String,
+        subTopicId: String?,
+        tagIds: List<String>,
+        startUtcMs: Long,
+        endUtcMs: Long,
+        note: String?,
+    ) -> Boolean,
+    onEditSession: (
+        sessionId: String,
+        subjectId: String,
+        subTopicId: String?,
+        tagIds: List<String>,
+        startUtcMs: Long,
+        endUtcMs: Long,
+        note: String?,
+    ) -> Boolean,
+    onSplitSession: (
+        sessionId: String,
+        splitUtcMs: Long,
+        secondHalfSubjectId: String?,
+    ) -> Boolean,
+    onDeleteSession: (sessionId: String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val spacing = StudyTrackerThemeTokens.spacing
+    val haptic = LocalHapticEngine.current
+    val reducedMotion = LocalPrefersReducedMotion.current
 
-    val formattedDate = remember(uiState.todayKey) {
-        uiState.todayKey.toLocalDate().format(TIMELINE_DATE_FORMAT)
+    var editorMode by remember { mutableStateOf<SessionEditorMode?>(null) }
+    var selectedGridCell by remember(uiState.selectedDayKey, uiState.viewMode) {
+        mutableStateOf<Pair<Int, Int>?>(null)
+    }
+    var cellInspectorRequest by remember { mutableStateOf<CellInspectorRequest?>(null) }
+
+    val sessionsById = remember(uiState.sessions) {
+        uiState.sessions.associateBy { it.session.id }
     }
 
-    LazyColumn(
+    val formattedDate = remember(uiState.selectedDayKey) {
+        uiState.selectedDayKey.toLocalDate().format(TIMELINE_HEADER_DATE_FORMAT)
+    }
+
+    fun openSessionEditorById(sessionId: String) {
+        val target = sessionsById[sessionId]?.details ?: return
+        editorMode = SessionEditorMode.EditExisting(target)
+    }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.ground),
-        contentPadding = PaddingValues(
-            start = spacing.screenHorizontal,
-            end = spacing.screenHorizontal,
-            top = 12.dp,
-            bottom = bottomContentPadding,
-        ),
     ) {
-        item(key = "timeline_header") {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = spacing.screenHorizontal,
+                end = spacing.screenHorizontal,
+                top = 12.dp,
+                bottom = bottomContentPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // 1. Header: Title + Rest Day badge + "+ Log", Date Stepper, Daily Total (tnum)
+            item(key = "timeline_header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Timeline",
+                                style = typography.headline,
+                                color = palette.inkPrimary,
+                            )
+                            if (uiState.isRestDay) {
+                                RestDayBadge()
+                            }
+                        }
+
+                        // Compact "+ Log" button (>= 48.dp touch target)
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.accentContainer)
+                                .border(0.5.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .tactilePressScale(pressedScale = 0.95f)
+                                .clickable(role = Role.Button) {
+                                    haptic.subtleTap()
+                                    editorMode = SessionEditorMode.AddManual
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Log",
+                                style = typography.label,
+                                color = palette.accent,
+                            )
+                        }
+                    }
+
+                    // < Date > Navigation Row + "Today" jump chip
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            DayStepperIconButton(
+                                icon = Icons.Rounded.ChevronLeft,
+                                contentDescription = "Previous day",
+                                enabled = true,
+                                onClick = {
+                                    haptic.subtleTap()
+                                    onPreviousDay()
+                                },
+                            )
+
+                            Text(
+                                text = if (uiState.isViewingToday) "Today · $formattedDate" else formattedDate,
+                                style = typography.title,
+                                color = palette.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp),
+                            )
+
+                            DayStepperIconButton(
+                                icon = Icons.Rounded.ChevronRight,
+                                contentDescription = "Next day",
+                                enabled = uiState.canNavigateNext,
+                                onClick = {
+                                    if (uiState.canNavigateNext) {
+                                        haptic.subtleTap()
+                                        onNextDay()
+                                    } else {
+                                        haptic.actionRejected()
+                                    }
+                                },
+                            )
+                        }
+
+                        if (!uiState.isViewingToday) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .padding(vertical = 6.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.elevated)
+                                    .border(0.5.dp, palette.hairline, RoundedCornerShape(12.dp))
+                                    .tactilePressScale(pressedScale = 0.95f)
+                                    .clickable(role = Role.Button) {
+                                        haptic.subtleTap()
+                                        onJumpToToday()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Today",
+                                    style = typography.label,
+                                    color = palette.accent,
+                                )
+                            }
+                        }
+                    }
+
+                    // Editorial Daily Telemetry Strip (tnum total + session count + optional day-reset note)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Text(
+                            text = DurationFormatter.formatHhMmSs(uiState.totalActiveMs),
+                            style = typography.metric,
+                            color = palette.inkPrimary,
+                        )
+
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            val sessionLabel = when (uiState.sessionCount) {
+                                0 -> "No sessions"
+                                1 -> "1 session"
+                                else -> "${uiState.sessionCount} sessions"
+                            }
+                            Text(
+                                text = sessionLabel,
+                                style = typography.bodyCompact,
+                                color = palette.inkSecondary,
+                            )
+                            if (uiState.preferences.dayResetMinutes > 0) {
+                                Text(
+                                    text = "Resets ${formatMinutesAsClock(uiState.preferences.dayResetMinutes)}",
+                                    style = typography.caption,
+                                    color = palette.inkTertiary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Dual-Mode SegmentedPillBar (Timeline | 10-Min Grid)
+            item(key = "timeline_mode_selector") {
+                SegmentedPillBar(
+                    options = TimelineViewMode.entries,
+                    selectedOption = uiState.viewMode,
+                    onOptionSelected = onSelectViewMode,
+                    labelProvider = { it.label },
+                )
+            }
+
+            // 3. Active Visualization (Continuous 24h Canvas or 24×6 10-Minute Proportional Grid)
+            item(key = "timeline_visualization") {
+                val fadeDuration = if (reducedMotion) 120 else 180
+                AnimatedContent(
+                    targetState = uiState.viewMode,
+                    transitionSpec = {
+                        fadeIn(tween(fadeDuration, easing = StudyTrackerMotion.DecelerateEasing)) togetherWith
+                            fadeOut(tween(fadeDuration - 30, easing = StudyTrackerMotion.DecelerateEasing))
+                    },
+                    label = "timelineViewModeCrossfade",
+                ) { mode ->
+                    when (mode) {
+                        TimelineViewMode.CONTINUOUS -> ContinuousTimelineCanvas(
+                            dayLayout = uiState.dayLayout,
+                            isViewingToday = uiState.isViewingToday,
+                            subjectsById = uiState.subjectsById,
+                            activeSubTopics = uiState.activeSubTopics,
+                            activeTags = uiState.activeTags,
+                            clock = clock,
+                            onBlockClick = { sessionId -> openSessionEditorById(sessionId) },
+                            onAddManualSession = { editorMode = SessionEditorMode.AddManual },
+                        )
+
+                        TimelineViewMode.TEN_MINUTE_GRID -> TenMinuteGridView(
+                            grid = uiState.tenMinuteGrid,
+                            subjectsById = uiState.subjectsById,
+                            subjectSummaries = uiState.subjectSummaries,
+                            selectedCell = selectedGridCell,
+                            onCellTapped = { cell ->
+                                selectedGridCell = cell.logicalHourIndex to cell.slotIndex
+                                val matching = cell.slices
+                                    .map { it.sessionId }
+                                    .distinct()
+                                    .mapNotNull { sessionsById[it] }
+                                when (matching.size) {
+                                    0 -> Unit
+                                    1 -> editorMode = SessionEditorMode.EditExisting(matching.first().details)
+                                    else -> cellInspectorRequest = CellInspectorRequest(cell = cell, sessions = matching)
+                                }
+                            },
+                            onAddManualSession = { editorMode = SessionEditorMode.AddManual },
+                        )
+                    }
+                }
+            }
+
+            // 4. Clean Session Log List / Summary Footer (tap any row to edit/split/delete)
+            if (uiState.sessions.isNotEmpty()) {
+                item(key = "timeline_sessions_section") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Sessions",
+                                style = typography.title,
+                                color = palette.inkPrimary,
+                            )
+                            Text(
+                                text = "Tap to edit or split",
+                                style = typography.caption,
+                                color = palette.inkTertiary,
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.raised)
+                                .border(0.5.dp, palette.hairline, RoundedCornerShape(18.dp)),
+                        ) {
+                            uiState.sessions.forEachIndexed { index, item ->
+                                TimelineSessionRow(
+                                    item = item,
+                                    onClick = {
+                                        haptic.subtleTap()
+                                        editorMode = SessionEditorMode.EditExisting(item.details)
+                                    },
+                                )
+                                if (index < uiState.sessions.lastIndex) {
+                                    HairlineDivider(startIndent = 38.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Local SnackbarHost positioned cleanly above MainShell's Capsule & NavBar
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = bottomContentPadding + 8.dp),
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                containerColor = palette.interactive,
+                contentColor = palette.inkPrimary,
+                actionColor = palette.accent,
+                shape = RoundedCornerShape(16.dp),
+            )
+        }
+    }
+
+    // Multi-session 10-minute cell inspector sheet (non-blurred)
+    val inspector = cellInspectorRequest
+    if (inspector != null) {
+        val inspectorSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val cellWindowTitle = remember(inspector.cell) {
+            val startMin = inspector.cell.startMinuteOffset
+            val endMin = (startMin + 10) % 60
+            val endHour = if (startMin + 10 >= 60) (inspector.cell.wallClockHour + 1) % 24 else inspector.cell.wallClockHour
+            "%02d:%02d – %02d:%02d".format(
+                Locale.US,
+                inspector.cell.wallClockHour,
+                startMin,
+                endHour,
+                endMin,
+            )
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = {
+                cellInspectorRequest = null
+                selectedGridCell = null
+            },
+            sheetState = inspectorSheetState,
+            containerColor = if (palette.isDark) palette.elevated else palette.raised,
+            contentColor = palette.inkPrimary,
+            scrimColor = palette.scrim,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = 20.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Timeline",
-                        style = typography.headline,
+                        text = cellWindowTitle,
+                        style = typography.title,
                         color = palette.inkPrimary,
                     )
                     Text(
-                        text = formattedDate,
+                        text = "${inspector.sessions.size} sessions",
                         style = typography.bodyCompact,
                         color = palette.inkSecondary,
                     )
                 }
 
-                Text(
-                    text = if (uiState.sessions.isEmpty()) {
-                        "No saved sessions recorded today"
-                    } else {
-                        val countLabel = if (uiState.sessions.size == 1) "1 session" else "${uiState.sessions.size} sessions"
-                        "$countLabel · ${DurationFormatter.formatCompact(uiState.totalActiveMs)} recorded"
-                    },
-                    style = typography.bodyCompact,
-                    color = palette.inkSecondary,
-                )
-            }
-        }
-
-        if (uiState.isLoaded && uiState.sessions.isEmpty()) {
-            item(key = "timeline_empty") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, RoundedCornerShape(16.dp))
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .background(palette.ground.copy(alpha = if (palette.isDark) 0.55f else 0.70f))
+                        .border(0.5.dp, palette.hairline, RoundedCornerShape(16.dp)),
                 ) {
-                    Text(
-                        text = "Today's log is clear",
-                        style = typography.title,
-                        color = palette.inkPrimary,
-                    )
-                    Text(
-                        text = "Start and stop a study session on Today to see exact start–end timestamps, duration, and pause counts appear here immediately.",
-                        style = typography.body,
-                        color = palette.inkSecondary,
-                    )
+                    inspector.sessions.forEachIndexed { idx, item ->
+                        TimelineSessionRow(
+                            item = item,
+                            onClick = {
+                                haptic.subtleTap()
+                                cellInspectorRequest = null
+                                editorMode = SessionEditorMode.EditExisting(item.details)
+                            },
+                        )
+                        if (idx < inspector.sessions.lastIndex) {
+                            HairlineDivider(startIndent = 38.dp)
+                        }
+                    }
                 }
-            }
-        } else {
-            itemsIndexed(
-                items = uiState.sessions,
-                key = { _, row -> row.session.id },
-            ) { index, row ->
-                TimelineSessionRow(row = row)
-                if (index < uiState.sessions.lastIndex) {
-                    HairlineDivider(startIndent = 24.dp)
-                }
+
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
+    }
 
-        item(key = "timeline_phase2_note") {
-            Spacer(modifier = Modifier.height(24.dp))
-            Text(
-                text = "Phase 2 expands Timeline with zoomable 24-hour continuous blocks, the 10-minute YPT color grid, inline session editing, and daily todos.",
-                style = typography.bodyCompact,
-                color = palette.inkTertiary,
+    // Add / Edit / Split Manual Session Editor Sheet (non-blurred)
+    val activeEditorMode = editorMode
+    if (activeEditorMode != null) {
+        SessionEditorSheet(
+            mode = activeEditorMode,
+            selectedDayKey = uiState.selectedDayKey,
+            dayResetMinutes = uiState.preferences.dayResetMinutes,
+            zoneId = clock.systemZoneId(),
+            nowUtcMs = clock.currentWallUtcMs(),
+            subjects = uiState.activeSubjects,
+            allSubjectsById = uiState.subjectsById,
+            activeSubTopics = uiState.activeSubTopics,
+            activeTags = uiState.activeTags,
+            onDismiss = {
+                editorMode = null
+                selectedGridCell = null
+            },
+            onAddManualSession = onAddManualSession,
+            onEditSession = onEditSession,
+            onSplitSession = onSplitSession,
+            onDeleteSession = onDeleteSession,
+        )
+    }
+}
+
+@Composable
+private fun RestDayBadge() {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.positive.copy(alpha = if (palette.isDark) 0.16f else 0.12f))
+            .border(0.5.dp, palette.positive.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Hotel,
+            contentDescription = null,
+            tint = palette.positive,
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = "Rest Day",
+            style = typography.caption,
+            color = palette.positive,
+        )
+    }
+}
+
+@Composable
+private fun DayStepperIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .tactilePressScale(pressedScale = 0.90f, enabled = enabled)
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(palette.elevated)
+                .border(0.5.dp, palette.hairline, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) palette.inkPrimary else palette.inkTertiary.copy(alpha = 0.45f),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
 }
 
 @Composable
-private fun TimelineSessionRow(row: TimelineSessionRowModel) {
+private fun TimelineSessionRow(
+    item: TimelineSessionItem,
+    onClick: () -> Unit,
+) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
-    val slot = subjectColorForSlot(row.colorSlotIndex, palette.isDark)
+    val slot = subjectColorForSlot(item.colorSlotIndex, palette.isDark)
+    val session = item.session
 
-    val timeRangeText = remember(row.session.startUtcMs, row.session.endUtcMs, row.session.timezoneId) {
-        val zone = runCatching { ZoneId.of(row.session.timezoneId) }.getOrElse { ZoneId.systemDefault() }
-        val start = Instant.ofEpochMilli(row.session.startUtcMs).atZone(zone).format(SESSION_CLOCK_FORMAT)
-        val end = Instant.ofEpochMilli(row.session.endUtcMs).atZone(zone).format(SESSION_CLOCK_FORMAT)
+    val timeRangeText = remember(session.startUtcMs, session.endUtcMs, session.timezoneId) {
+        val zone = runCatching { ZoneId.of(session.timezoneId) }.getOrElse { ZoneId.systemDefault() }
+        val start = Instant.ofEpochMilli(session.startUtcMs).atZone(zone).format(SESSION_CLOCK_FORMAT)
+        val end = Instant.ofEpochMilli(session.endUtcMs).atZone(zone).format(SESSION_CLOCK_FORMAT)
         "$start – $end"
     }
 
-    val modeLabel = when (row.session.timerMode) {
-        TimerMode.STOPWATCH -> "Stopwatch"
-        TimerMode.POMODORO -> "Pomodoro"
-        TimerMode.COUNTDOWN -> "Countdown"
-        TimerMode.FLOWMODORO -> "Flowmodoro"
+    val modeLabel = if (session.isManualEntry) {
+        "Manual"
+    } else {
+        when (session.timerMode) {
+            TimerMode.STOPWATCH -> "Stopwatch"
+            TimerMode.POMODORO -> "Pomodoro"
+            TimerMode.COUNTDOWN -> "Countdown"
+            TimerMode.FLOWMODORO -> "Flowmodoro"
+        }
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 14.dp),
+            .heightIn(min = 60.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PulsingSubjectDot(
-            color = slot.accent,
-            isPulsing = false,
-            dotSize = 10.dp,
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(slot.accent),
         )
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = row.subjectName,
+                text = item.subjectName,
                 style = typography.sectionLabel,
                 color = palette.inkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+
             val metaLine = buildString {
                 append(timeRangeText)
                 append(" · ")
                 append(modeLabel)
-                if (row.session.pauseCount > 0) {
-                    val pLabel = if (row.session.pauseCount == 1) "1 pause" else "${row.session.pauseCount} pauses"
+                if (session.pauseCount > 0) {
                     append(" · ")
-                    append(pLabel)
+                    append(if (session.pauseCount == 1) "1 pause" else "${session.pauseCount} pauses")
                 }
             }
             Text(
@@ -292,6 +762,23 @@ private fun TimelineSessionRow(row: TimelineSessionRowModel) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            val taxonomyLine = remember(item.subTopicName, item.tagNames, session.note) {
+                listOfNotNull(
+                    item.subTopicName,
+                    item.tagNames.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" },
+                    session.note?.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+            }
+            if (taxonomyLine.isNotEmpty()) {
+                Text(
+                    text = taxonomyLine,
+                    style = typography.caption,
+                    color = palette.inkTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         Column(
@@ -299,13 +786,13 @@ private fun TimelineSessionRow(row: TimelineSessionRowModel) {
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = DurationFormatter.formatHhMmSs(row.session.activeDurationMs),
+                text = DurationFormatter.formatHhMmSs(session.activeDurationMs),
                 style = typography.capsuleTimer,
                 color = palette.inkPrimary,
             )
-            if (row.session.overtimeMs > 0L) {
+            if (session.overtimeMs > 0L) {
                 Text(
-                    text = "+${DurationFormatter.formatCompact(row.session.overtimeMs)} OT",
+                    text = "+${DurationFormatter.formatCompact(session.overtimeMs)} OT",
                     style = typography.caption,
                     color = palette.warning,
                 )

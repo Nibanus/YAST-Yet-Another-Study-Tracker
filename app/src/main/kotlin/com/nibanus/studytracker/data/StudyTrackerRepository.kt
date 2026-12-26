@@ -1,39 +1,127 @@
 package com.nibanus.studytracker.data
 
+import com.nibanus.studytracker.core.database.dao.DDayGoalDao
+import com.nibanus.studytracker.core.database.dao.RestDayDao
 import com.nibanus.studytracker.core.database.dao.RollupDao
 import com.nibanus.studytracker.core.database.dao.StudySessionDao
 import com.nibanus.studytracker.core.database.dao.SubjectDao
+import com.nibanus.studytracker.core.database.dao.TodoDao
 import com.nibanus.studytracker.core.database.mapper.toEntity
 import com.nibanus.studytracker.core.database.mapper.toModel
 import com.nibanus.studytracker.core.database.preferences.UserPreferencesRepository
+import com.nibanus.studytracker.core.database.session.SessionEditorService
+import com.nibanus.studytracker.core.model.ActiveSegment
+import com.nibanus.studytracker.core.model.DDayGoal
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.RestDay
+import com.nibanus.studytracker.core.model.SessionWithDetails
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.StudySession
+import com.nibanus.studytracker.core.model.SubTopic
 import com.nibanus.studytracker.core.model.Subject
+import com.nibanus.studytracker.core.model.Tag
 import com.nibanus.studytracker.core.model.ThemeAppearanceMode
 import com.nibanus.studytracker.core.model.TimerFaceId
+import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
+import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /**
- * Clean application-layer repository unifying reactive Room DAOs and typed DataStore preferences.
+ * Clean application-layer repository unifying reactive Room DAOs, transactional session editing,
+ * and typed DataStore preferences.
  * Allows ViewModels to stay 100% pure-JVM testable while reading directly from Room in production.
  */
 interface StudyTrackerRepository {
     val preferences: Flow<UserPreferences>
 
+    // Subjects, Sub-Topics & Tags
     fun observeActiveSubjects(): Flow<List<Subject>>
     fun observeAllSubjects(): Flow<List<Subject>>
-    fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>>
-    fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>>
-
     suspend fun upsertSubject(subject: Subject)
+    suspend fun archiveSubject(subjectId: String, archived: Boolean)
+    suspend fun reorderSubjects(orderedIds: List<String>)
     suspend fun nextSubjectSortOrder(): Int
 
+    fun observeSubTopicsForSubject(subjectId: String): Flow<List<SubTopic>>
+    fun observeAllActiveSubTopics(): Flow<List<SubTopic>>
+    suspend fun upsertSubTopic(subTopic: SubTopic)
+    suspend fun archiveSubTopic(subTopicId: String, archived: Boolean = true)
+
+    fun observeActiveTags(): Flow<List<Tag>>
+    suspend fun upsertTag(tag: Tag)
+    suspend fun deleteTag(tagId: String)
+    fun observeTagsForSession(sessionId: String): Flow<List<Tag>>
+    suspend fun replaceSessionTags(sessionId: String, tagIds: List<String>)
+
+    // Todos & Explicit Rollover
+    fun observeTodosForDay(dayKey: StudyDayKey): Flow<List<Todo>>
+    fun observeYesterdayUnfinishedTodos(yesterdayKey: StudyDayKey): Flow<List<Todo>>
+    fun observeBacklogTodos(): Flow<List<Todo>>
+    suspend fun upsertTodo(todo: Todo)
+    suspend fun setTodoCompleted(todoId: String, completed: Boolean, forDayKey: StudyDayKey)
+    suspend fun moveTodosToDay(todoIds: List<String>, targetDayKey: StudyDayKey)
+    suspend fun dismissTodos(todoIds: List<String>)
+    suspend fun deleteTodo(todoId: String)
+
+    // D-Day Goals
+    fun observeActiveDDayGoals(): Flow<List<DDayGoal>>
+    fun observePinnedDDayGoal(): Flow<DDayGoal?>
+    suspend fun upsertDDayGoal(goal: DDayGoal)
+    suspend fun setPinnedDDayGoal(goalId: String, pinned: Boolean)
+    suspend fun deleteDDayGoal(goalId: String)
+
+    // Rest Days
+    fun observeRestDay(dayKey: StudyDayKey): Flow<RestDay?>
+    fun observeRestDaysInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<RestDay>>
+    suspend fun toggleRestDay(dayKey: StudyDayKey, note: String? = null): Boolean
+
+    // Rollups, Timeline & Transactional Session Editing
+    fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>>
+    fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>>
+    fun observeSessionsWithDetailsForDay(dayKey: StudyDayKey): Flow<List<SessionWithDetails>>
+    fun observeActiveSegmentsForDay(dayKey: StudyDayKey): Flow<List<ActiveSegment>>
+    suspend fun getSessionWithDetails(sessionId: String): SessionWithDetails?
+
+    suspend fun addManualSession(
+        subjectId: String,
+        subTopicId: String? = null,
+        tagIds: List<String> = emptyList(),
+        startUtcMs: Long,
+        endUtcMs: Long,
+        note: String? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): List<String>
+
+    suspend fun editSession(
+        sessionId: String,
+        newSubjectId: String,
+        newSubTopicId: String? = null,
+        newTagIds: List<String> = emptyList(),
+        newStartUtcMs: Long,
+        newEndUtcMs: Long,
+        newNote: String? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): List<String>
+
+    suspend fun splitSession(
+        sessionId: String,
+        splitUtcMs: Long,
+        secondHalfSubjectId: String? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Pair<String, String>
+
+    suspend fun softDeleteSession(sessionId: String): Boolean
+    suspend fun restoreDeletedSession(sessionId: String): Boolean
+
+    // User Preferences
     suspend fun setDayResetMinutes(minutes: Int)
     suspend fun setActiveThemeId(themeId: String)
     suspend fun setOledTrueBlack(enabled: Boolean)
@@ -60,11 +148,17 @@ class RoomStudyTrackerRepository @Inject constructor(
     private val subjectDao: SubjectDao,
     private val rollupDao: RollupDao,
     private val studySessionDao: StudySessionDao,
+    private val todoDao: TodoDao,
+    private val dDayGoalDao: DDayGoalDao,
+    private val restDayDao: RestDayDao,
+    private val sessionEditorService: SessionEditorService,
     private val userPreferencesRepository: UserPreferencesRepository,
 ) : StudyTrackerRepository {
 
     override val preferences: Flow<UserPreferences>
         get() = userPreferencesRepository.preferences
+
+    // Subjects, Sub-Topics & Tags
 
     override fun observeActiveSubjects(): Flow<List<Subject>> =
         subjectDao.observeActiveSubjects().map { list -> list.map { it.toModel() } }
@@ -72,20 +166,287 @@ class RoomStudyTrackerRepository @Inject constructor(
     override fun observeAllSubjects(): Flow<List<Subject>> =
         subjectDao.observeAllSubjects().map { list -> list.map { it.toModel() } }
 
-    override fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>> =
-        rollupDao.observeDailyRollupsForDay(dayKey.value).map { list -> list.map { it.toModel() } }
-
-    override fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>> =
-        studySessionDao.observeSessionsForDay(dayKey.value).map { list -> list.map { it.toModel() } }
-
     override suspend fun upsertSubject(subject: Subject) {
         subjectDao.upsert(subject.toEntity())
+    }
+
+    override suspend fun archiveSubject(subjectId: String, archived: Boolean) {
+        subjectDao.setArchived(
+            id = subjectId,
+            isArchived = archived,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun reorderSubjects(orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        subjectDao.reorderSubjects(
+            orderedIds = orderedIds,
+            updatedAtMs = System.currentTimeMillis(),
+        )
     }
 
     override suspend fun nextSubjectSortOrder(): Int {
         val current = subjectDao.getActiveSubjects()
         return (current.maxOfOrNull { it.sortOrder } ?: -1) + 1
     }
+
+    override fun observeSubTopicsForSubject(subjectId: String): Flow<List<SubTopic>> =
+        subjectDao.observeSubTopicsForSubject(subjectId).map { list -> list.map { it.toModel() } }
+
+    override fun observeAllActiveSubTopics(): Flow<List<SubTopic>> =
+        subjectDao.observeAllActiveSubTopics().map { list -> list.map { it.toModel() } }
+
+    override suspend fun upsertSubTopic(subTopic: SubTopic) {
+        subjectDao.upsertSubTopic(subTopic.toEntity())
+    }
+
+    override suspend fun archiveSubTopic(subTopicId: String, archived: Boolean) {
+        subjectDao.setSubTopicArchived(
+            id = subTopicId,
+            isArchived = archived,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    override fun observeActiveTags(): Flow<List<Tag>> =
+        subjectDao.observeActiveTags().map { list -> list.map { it.toModel() } }
+
+    override suspend fun upsertTag(tag: Tag) {
+        subjectDao.upsertTag(tag.toEntity())
+    }
+
+    override suspend fun deleteTag(tagId: String) {
+        subjectDao.deleteTag(id = tagId, deletedAtMs = System.currentTimeMillis())
+    }
+
+    override fun observeTagsForSession(sessionId: String): Flow<List<Tag>> =
+        subjectDao.observeTagsForSession(sessionId).map { list -> list.map { it.toModel() } }
+
+    override suspend fun replaceSessionTags(sessionId: String, tagIds: List<String>) {
+        subjectDao.replaceSessionTags(sessionId = sessionId, tagIds = tagIds)
+    }
+
+    // Todos & Explicit Rollover
+
+    override fun observeTodosForDay(dayKey: StudyDayKey): Flow<List<Todo>> = combine(
+        todoDao.observeTodosForDay(dayKey),
+        preferences.map { it.dayResetMinutes }.distinctUntilChanged(),
+    ) { entities, dayResetMinutes ->
+        val zoneId = ZoneId.systemDefault()
+        entities
+            .map { it.toModel().projectedForDay(dayKey, zoneId, dayResetMinutes) }
+            .sortedWith(
+                compareBy<Todo> { it.isCompleted }
+                    .thenBy { it.sortOrder }
+                    .thenBy { it.createdAtUtcMs },
+            )
+    }
+
+    override fun observeYesterdayUnfinishedTodos(yesterdayKey: StudyDayKey): Flow<List<Todo>> =
+        todoDao.observeYesterdayUnfinishedTodos(yesterdayKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override fun observeBacklogTodos(): Flow<List<Todo>> =
+        todoDao.observeBacklogTodos().map { list -> list.map { it.toModel() } }
+
+    override suspend fun upsertTodo(todo: Todo) {
+        todoDao.upsertTodo(todo.toEntity())
+    }
+
+    override suspend fun setTodoCompleted(
+        todoId: String,
+        completed: Boolean,
+        forDayKey: StudyDayKey,
+    ) {
+        val prefs = userPreferencesRepository.preferences.first()
+        val nowUtcMs = System.currentTimeMillis()
+        val completedAtUtcMs = Todo.resolveCompletedAtUtcMsForDay(
+            isCompleted = completed,
+            forDayKey = forDayKey,
+            nowUtcMs = nowUtcMs,
+            zoneId = ZoneId.systemDefault(),
+            dayResetMinutes = prefs.dayResetMinutes,
+        )
+        todoDao.setTodoCompleted(
+            id = todoId,
+            isCompleted = completed,
+            completedAtMs = completedAtUtcMs,
+            updatedAtMs = nowUtcMs,
+        )
+    }
+
+    override suspend fun moveTodosToDay(todoIds: List<String>, targetDayKey: StudyDayKey) {
+        todoDao.moveTodosToDay(
+            ids = todoIds,
+            targetDayKey = targetDayKey.value,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun dismissTodos(todoIds: List<String>) {
+        todoDao.dismissTodos(
+            ids = todoIds,
+            deletedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun deleteTodo(todoId: String) {
+        todoDao.deleteTodo(id = todoId, deletedAtMs = System.currentTimeMillis())
+    }
+
+    // D-Day Goals
+
+    override fun observeActiveDDayGoals(): Flow<List<DDayGoal>> =
+        dDayGoalDao.observeActiveGoalsWithSubjects().map { list -> list.map { it.toModel() } }
+
+    override fun observePinnedDDayGoal(): Flow<DDayGoal?> =
+        dDayGoalDao.observePinnedGoalWithSubjects().map { it?.toModel() }
+
+    override suspend fun upsertDDayGoal(goal: DDayGoal) {
+        dDayGoalDao.upsertGoalWithSubjects(
+            goal = goal.toEntity(),
+            subjectIds = goal.linkedSubjectIds,
+        )
+    }
+
+    override suspend fun setPinnedDDayGoal(goalId: String, pinned: Boolean) {
+        dDayGoalDao.setPinnedGoal(
+            goalId = goalId,
+            pinned = pinned,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun deleteDDayGoal(goalId: String) {
+        dDayGoalDao.softDeleteGoal(
+            goalId = goalId,
+            deletedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    // Rest Days
+
+    override fun observeRestDay(dayKey: StudyDayKey): Flow<RestDay?> =
+        restDayDao.observeRestDay(dayKey.value).map { it?.toModel() }
+
+    override fun observeRestDaysInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<RestDay>> =
+        restDayDao.observeRestDaysInRange(startKey.value, endKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override suspend fun toggleRestDay(dayKey: StudyDayKey, note: String?): Boolean =
+        restDayDao.toggleRestDay(
+            studyDayKey = dayKey.value,
+            note = note,
+            nowUtcMs = System.currentTimeMillis(),
+        )
+
+    // Rollups, Timeline & Transactional Session Editing
+
+    override fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>> =
+        rollupDao.observeDailyRollupsForDay(dayKey.value).map { list -> list.map { it.toModel() } }
+
+    override fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>> =
+        studySessionDao.observeSessionsForDay(dayKey.value).map { list -> list.map { it.toModel() } }
+
+    override fun observeSessionsWithDetailsForDay(dayKey: StudyDayKey): Flow<List<SessionWithDetails>> =
+        studySessionDao.observeSessionsWithPausesAndTagsForDay(dayKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override fun observeActiveSegmentsForDay(dayKey: StudyDayKey): Flow<List<ActiveSegment>> =
+        rollupDao.observeActiveSegmentsForDay(dayKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override suspend fun getSessionWithDetails(sessionId: String): SessionWithDetails? =
+        studySessionDao.getSessionWithPausesAndTags(sessionId)?.toModel()
+
+    override suspend fun addManualSession(
+        subjectId: String,
+        subTopicId: String?,
+        tagIds: List<String>,
+        startUtcMs: Long,
+        endUtcMs: Long,
+        note: String?,
+        zoneId: ZoneId,
+    ): List<String> {
+        val prefs = userPreferencesRepository.preferences.first()
+        return sessionEditorService.addManualSession(
+            subjectId = subjectId,
+            subTopicId = subTopicId,
+            tagIds = tagIds,
+            startUtcMs = startUtcMs,
+            endUtcMs = endUtcMs,
+            note = note,
+            zoneId = zoneId,
+            dayResetMinutes = prefs.dayResetMinutes,
+            pauseGraceMs = prefs.pauseMergeGraceMs,
+        )
+    }
+
+    override suspend fun editSession(
+        sessionId: String,
+        newSubjectId: String,
+        newSubTopicId: String?,
+        newTagIds: List<String>,
+        newStartUtcMs: Long,
+        newEndUtcMs: Long,
+        newNote: String?,
+        zoneId: ZoneId,
+    ): List<String> {
+        val prefs = userPreferencesRepository.preferences.first()
+        return sessionEditorService.editSession(
+            sessionId = sessionId,
+            newSubjectId = newSubjectId,
+            newSubTopicId = newSubTopicId,
+            newTagIds = newTagIds,
+            newStartUtcMs = newStartUtcMs,
+            newEndUtcMs = newEndUtcMs,
+            newNote = newNote,
+            zoneId = zoneId,
+            dayResetMinutes = prefs.dayResetMinutes,
+            pauseGraceMs = prefs.pauseMergeGraceMs,
+        )
+    }
+
+    override suspend fun splitSession(
+        sessionId: String,
+        splitUtcMs: Long,
+        secondHalfSubjectId: String?,
+        zoneId: ZoneId,
+    ): Pair<String, String> {
+        val prefs = userPreferencesRepository.preferences.first()
+        return sessionEditorService.splitSession(
+            sessionId = sessionId,
+            splitUtcMs = splitUtcMs,
+            secondHalfSubjectId = secondHalfSubjectId,
+            zoneId = zoneId,
+            dayResetMinutes = prefs.dayResetMinutes,
+            pauseGraceMs = prefs.pauseMergeGraceMs,
+        )
+    }
+
+    override suspend fun softDeleteSession(sessionId: String): Boolean {
+        val prefs = userPreferencesRepository.preferences.first()
+        return sessionEditorService.softDeleteSession(
+            sessionId = sessionId,
+            dayResetMinutes = prefs.dayResetMinutes,
+            pauseGraceMs = prefs.pauseMergeGraceMs,
+        )
+    }
+
+    override suspend fun restoreDeletedSession(sessionId: String): Boolean {
+        val prefs = userPreferencesRepository.preferences.first()
+        return sessionEditorService.restoreDeletedSession(
+            sessionId = sessionId,
+            dayResetMinutes = prefs.dayResetMinutes,
+            pauseGraceMs = prefs.pauseMergeGraceMs,
+        )
+    }
+
+    // User Preferences
 
     override suspend fun setDayResetMinutes(minutes: Int) =
         userPreferencesRepository.setDayResetMinutes(minutes)

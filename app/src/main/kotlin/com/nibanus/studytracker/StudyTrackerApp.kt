@@ -3,6 +3,7 @@ package com.nibanus.studytracker
 import android.app.Application
 import com.nibanus.studytracker.core.database.seed.StarterDataSeeder
 import com.nibanus.studytracker.core.timer.TimerEngine
+import com.nibanus.studytracker.widget.StudyTrackerWidgetUpdater
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -14,7 +15,8 @@ import kotlinx.coroutines.launch
  * Application entry point for **Nibanus's Study Tracker**.
  *
  * Cold-start rule (02-architecture-android.md §7.2): ZERO main-thread I/O in [onCreate].
- * Starter subject seeding and crash/reboot timer recovery execute asynchronously on [Dispatchers.IO].
+ * Starter subject seeding, crash/reboot timer recovery, and reactive Glance widget sync
+ * execute asynchronously on [Dispatchers.IO].
  */
 @HiltAndroidApp
 class StudyTrackerApp : Application() {
@@ -25,6 +27,9 @@ class StudyTrackerApp : Application() {
     @Inject
     lateinit var timerEngine: TimerEngine
 
+    @Inject
+    lateinit var widgetUpdater: StudyTrackerWidgetUpdater
+
     private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -32,6 +37,7 @@ class StudyTrackerApp : Application() {
         startupScope.launch {
             runCatching { starterDataSeeder.seedIfNeeded() }
             runCatching { timerEngine.recoverOnStartupOrBoot() }
+            runCatching { widgetUpdater.startObserving(startupScope) }
         }
     }
 }

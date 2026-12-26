@@ -6,12 +6,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,10 +32,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,12 +59,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
@@ -66,6 +80,21 @@ import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
+import com.nibanus.studytracker.feature.planner.AddDDayPill
+import com.nibanus.studytracker.feature.planner.DDayGoalsSheet
+import com.nibanus.studytracker.feature.planner.NoOpTodayPlannerActions
+import com.nibanus.studytracker.feature.planner.OemBatteryReliabilitySheet
+import com.nibanus.studytracker.feature.planner.PinnedDDayPill
+import com.nibanus.studytracker.feature.planner.QuickStartScopeSheet
+import com.nibanus.studytracker.feature.planner.RestDayStatusPill
+import com.nibanus.studytracker.feature.planner.SubjectEditorSheet
+import com.nibanus.studytracker.feature.planner.SubjectManagerSheet
+import com.nibanus.studytracker.feature.planner.TagManagerSheet
+import com.nibanus.studytracker.feature.planner.TodayPlannerActions
+import com.nibanus.studytracker.feature.planner.TodayTodosHeader
+import com.nibanus.studytracker.feature.planner.TodoChecklistRow
+import com.nibanus.studytracker.feature.planner.TodoEditorSheet
+import com.nibanus.studytracker.feature.planner.YesterdayUnfinishedTray
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -82,12 +111,14 @@ private val PHASE1_MODES: List<TimerMode> = listOf(
  * Primary Today / Timer Home screen (03-design-system-ux.md §4.1).
  *
  * Craft & performance invariants:
+ * - Preserves the exact public signature consumed by read-only `MainShell.kt`.
  * - Zero-recomposition 1Hz ticking: observes only discrete [TodayUiState] & [LiveTimerState];
  *   all 1Hz chronometer loops are strictly isolated inside [LiveTodayTotalText] and the active
  *   row's [LiveSubjectDurationText].
  * - Zero eyebrows above headings, zero nested cards, zero one-sided accent stripes, and ZERO
  *   Haze frosted blur on scrolling list items or modal bottom sheets.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodayScreen(
     uiState: TodayUiState,
@@ -115,11 +146,49 @@ fun TodayScreen(
     val spacing = StudyTrackerThemeTokens.spacing
     val haptic = LocalHapticEngine.current
 
-    var showAddSubjectSheet by rememberSaveable { mutableStateOf(false) }
+    // Resolves the exact Activity-scoped TodayViewModel shared with MainShell.kt without
+    // changing TodayScreen's public signature.
+    val plannerActions: TodayPlannerActions = if (LocalInspectionMode.current) {
+        NoOpTodayPlannerActions
+    } else {
+        hiltViewModel<TodayViewModel>()
+    }
+
+    // Sheet & menu presentation states (never stack sheets simultaneously)
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showCreateSubjectSheet by rememberSaveable { mutableStateOf(false) }
+    var editingSubjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var quickScopeSubjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSubjectManagerSheet by rememberSaveable { mutableStateOf(false) }
+    var showTagManagerSheet by rememberSaveable { mutableStateOf(false) }
+    var showTodoEditorSheet by rememberSaveable { mutableStateOf(false) }
+    var editingTodoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDDayGoalsSheet by rememberSaveable { mutableStateOf(false) }
+    var openDDayDirectlyToNew by rememberSaveable { mutableStateOf(false) }
     var showTimerSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var showBatteryReliabilitySheet by rememberSaveable { mutableStateOf(false) }
+
+    var isTodosExpanded by rememberSaveable { mutableStateOf(true) }
 
     val formattedDate = remember(uiState.todayKey) {
         uiState.todayKey.toLocalDate().format(TODAY_HEADER_DATE_FORMAT)
+    }
+
+    val activeSubjects = remember(uiState.subjectProgressList) {
+        uiState.subjectProgressList.map { it.subject }
+    }
+    val allSubjectsById = remember(uiState.subjectProgressList, uiState.archivedSubjects) {
+        buildMap {
+            uiState.subjectProgressList.forEach { put(it.subject.id, it.subject) }
+            uiState.archivedSubjects.forEach { put(it.id, it) }
+        }
+    }
+    val subTopicsById = remember(uiState.subTopicsBySubject) {
+        uiState.subTopicsBySubject.values.flatten().associateBy { it.id }
+    }
+
+    val completedTodoCount = remember(uiState.todayTodos) {
+        uiState.todayTodos.count { it.isCompleted }
     }
 
     LazyColumn(
@@ -133,20 +202,19 @@ fun TodayScreen(
             bottom = bottomContentPadding,
         ),
     ) {
-        // 1. Header: Logical Date + optional custom reset chip + Settings gear
+        // 1. Header: Logical Date + Overflow Menu + Settings Gear + Contextual Top Strip (D-Day / Rest Day / Reset)
         item(key = "today_header") {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(bottom = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
                         text = formattedDate,
@@ -154,18 +222,224 @@ fun TodayScreen(
                         color = palette.inkPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .tactilePressScale(pressedScale = 0.92f)
+                                    .semantics { contentDescription = "More Today actions" }
+                                    .clickable(role = Role.Button) {
+                                        haptic.subtleTap()
+                                        showOverflowMenu = true
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = null,
+                                    tint = palette.inkSecondary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                                containerColor = if (palette.isDark) palette.elevated else palette.raised,
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Manage Subjects & Order",
+                                            style = typography.body,
+                                            color = palette.inkPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = null,
+                                            tint = palette.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptic.subtleTap()
+                                        showSubjectManagerSheet = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Manage Tags",
+                                            style = typography.body,
+                                            color = palette.inkPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Label,
+                                            contentDescription = null,
+                                            tint = palette.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptic.subtleTap()
+                                        showTagManagerSheet = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "D-Day Goals",
+                                            style = typography.body,
+                                            color = palette.inkPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Flag,
+                                            contentDescription = null,
+                                            tint = palette.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptic.subtleTap()
+                                        openDDayDirectlyToNew = false
+                                        showDDayGoalsSheet = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (uiState.isRestDay) {
+                                                "Clear Rest Day"
+                                            } else {
+                                                "Mark Today as Rest Day"
+                                            },
+                                            style = typography.body,
+                                            color = palette.inkPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bedtime,
+                                            contentDescription = null,
+                                            tint = if (uiState.isRestDay) palette.positive else palette.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptic.subtleTap()
+                                        plannerActions.toggleTodayRestDay()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Background Timer Reliability",
+                                            style = typography.body,
+                                            color = palette.inkPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.BatteryChargingFull,
+                                            contentDescription = null,
+                                            tint = palette.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        haptic.subtleTap()
+                                        showBatteryReliabilitySheet = true
+                                    },
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .tactilePressScale(pressedScale = 0.92f)
+                                .semantics { contentDescription = "Timer settings" }
+                                .clickable(role = Role.Button) {
+                                    haptic.subtleTap()
+                                    showTimerSettingsSheet = true
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = null,
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Compact top strip: Pinned D-Day pill (or subtle + D-Day), calm Rest Day pill, custom Reset chip
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val pinnedGoal = uiState.pinnedDDayGoal
+                    if (pinnedGoal != null) {
+                        PinnedDDayPill(
+                            goal = pinnedGoal,
+                            todayKey = uiState.todayKey,
+                            onClick = {
+                                haptic.subtleTap()
+                                openDDayDirectlyToNew = false
+                                showDDayGoalsSheet = true
+                            },
+                        )
+                    } else {
+                        AddDDayPill(
+                            onClick = {
+                                haptic.subtleTap()
+                                openDDayDirectlyToNew = true
+                                showDDayGoalsSheet = true
+                            },
+                        )
+                    }
+
+                    if (uiState.isRestDay) {
+                        RestDayStatusPill(
+                            onClick = {
+                                haptic.subtleTap()
+                                plannerActions.toggleTodayRestDay()
+                            },
+                        )
+                    }
+
                     if (uiState.preferences.dayResetMinutes > 0) {
                         Box(
                             modifier = Modifier
+                                .heightIn(min = 34.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(palette.elevated)
                                 .border(0.5.dp, palette.hairline, RoundedCornerShape(999.dp))
-                                .clickable {
+                                .clickable(role = Role.Button) {
                                     haptic.subtleTap()
                                     showTimerSettingsSheet = true
                                 }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = "Resets ${formatDayResetTime(uiState.preferences.dayResetMinutes)}",
@@ -175,26 +449,6 @@ fun TodayScreen(
                             )
                         }
                     }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .tactilePressScale(pressedScale = 0.92f)
-                        .semantics { contentDescription = "Timer settings" }
-                        .clickable(role = Role.Button) {
-                            haptic.subtleTap()
-                            showTimerSettingsSheet = true
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = null,
-                        tint = palette.inkSecondary,
-                        modifier = Modifier.size(22.dp),
-                    )
                 }
             }
         }
@@ -244,27 +498,45 @@ fun TodayScreen(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
         }
 
-        // 4. Subjects Section Header (no eyebrow above!)
+        // 4. Subjects Section Header (no eyebrow above!) + Manage shortcut
         item(key = "subjects_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Subjects",
+                        style = typography.title,
+                        color = palette.inkPrimary,
+                    )
+                    Text(
+                        text = "${uiState.subjectProgressList.size}",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
+                    )
+                }
+
                 Text(
-                    text = "Subjects",
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                )
-                Text(
-                    text = "${uiState.subjectProgressList.size}",
-                    style = typography.bodyCompact,
-                    color = palette.inkSecondary,
+                    text = "Manage",
+                    style = typography.label,
+                    color = palette.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) {
+                            haptic.subtleTap()
+                            showSubjectManagerSheet = true
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                 )
             }
         }
@@ -293,14 +565,24 @@ fun TodayScreen(
                     !liveTimerState.isBreak &&
                     liveTimerState.subjectId == item.subject.id
                 val isRunningThisSubject = isActiveSubject && liveTimerState.isRunning
+                val activeSubTopicName = if (isActiveSubject) {
+                    liveTimerState.subTopicId?.let { subTopicsById[it]?.name }
+                } else {
+                    null
+                }
 
                 SubjectTimerRow(
                     item = item,
                     todayKey = uiState.todayKey,
                     isActiveSubject = isActiveSubject,
                     isRunningThisSubject = isRunningThisSubject,
+                    activeSubTopicName = activeSubTopicName,
                     liveTimerState = liveTimerState,
                     clock = clock,
+                    onRowInspect = {
+                        haptic.subtleTap()
+                        quickScopeSubjectId = item.subject.id
+                    },
                     onPlayPauseClick = {
                         when {
                             isRunningThisSubject -> haptic.timerPause()
@@ -329,7 +611,7 @@ fun TodayScreen(
 
         // 6. + Add Subject action button
         item(key = "add_subject_button") {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -340,7 +622,7 @@ fun TodayScreen(
                     .tactilePressScale(pressedScale = 0.98f)
                     .clickable(role = Role.Button) {
                         haptic.subtleTap()
-                        showAddSubjectSheet = true
+                        showCreateSubjectSheet = true
                     }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -360,13 +642,251 @@ fun TodayScreen(
                 )
             }
         }
+
+        // 7. Explicit "Yesterday's Unfinished" Rollover Tray (never silently duplicates!)
+        if (uiState.yesterdayUnfinishedTodos.isNotEmpty()) {
+            item(key = "yesterday_unfinished_tray") {
+                Spacer(modifier = Modifier.height(22.dp))
+                YesterdayUnfinishedTray(
+                    todos = uiState.yesterdayUnfinishedTodos,
+                    subjectsById = allSubjectsById,
+                    subTopicsById = subTopicsById,
+                    onMoveAllToToday = { plannerActions.moveYesterdayTodosToToday(null) },
+                    onDismissAll = { plannerActions.dismissYesterdayTodos(null) },
+                    onMoveSingleToToday = { id -> plannerActions.moveYesterdayTodosToToday(listOf(id)) },
+                    onDismissSingle = { id -> plannerActions.dismissYesterdayTodos(listOf(id)) },
+                )
+            }
+        }
+
+        // 8. Collapsible Subject-Linked Todos Checklist on Today
+        item(key = "today_todos_header") {
+            Spacer(modifier = Modifier.height(22.dp))
+            TodayTodosHeader(
+                totalCount = uiState.todayTodos.size,
+                completedCount = completedTodoCount,
+                isExpanded = isTodosExpanded,
+                onToggleExpanded = { isTodosExpanded = !isTodosExpanded },
+                onAddTodoClick = {
+                    editingTodoId = null
+                    showTodoEditorSheet = true
+                },
+            )
+        }
+
+        if (isTodosExpanded) {
+            if (uiState.todayTodos.isEmpty()) {
+                item(key = "today_todos_empty") {
+                    Text(
+                        text = "No tasks scheduled for today. Tap + to add a subject-linked task you can time in 1 tap.",
+                        style = typography.bodyCompact,
+                        color = palette.inkTertiary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 8.dp),
+                    )
+                }
+            } else {
+                itemsIndexed(
+                    items = uiState.todayTodos,
+                    key = { _, todo -> "todo_${todo.id}" },
+                ) { index, todo ->
+                    val linkedSubject = todo.subjectId?.let { allSubjectsById[it] }
+                    val linkedSubTopic = todo.subTopicId?.let { subTopicsById[it] }
+                    val isRunningThisTodo = liveTimerState.isActive &&
+                        !liveTimerState.isBreak &&
+                        liveTimerState.todoId == todo.id &&
+                        liveTimerState.isRunning
+
+                    TodoChecklistRow(
+                        todo = todo,
+                        subject = linkedSubject,
+                        subTopic = linkedSubTopic,
+                        liveTimerState = liveTimerState,
+                        onToggleCompleted = { completed ->
+                            plannerActions.toggleTodoCompleted(todo.id, completed)
+                        },
+                        onEditClick = {
+                            editingTodoId = todo.id
+                            showTodoEditorSheet = true
+                        },
+                        onStartTimerClick = {
+                            when {
+                                isRunningThisTodo -> haptic.timerPause()
+                                liveTimerState.isActive &&
+                                    !liveTimerState.isBreak &&
+                                    liveTimerState.subjectId != todo.subjectId -> {
+                                    onBeforeFirstTimerStart()
+                                    haptic.subjectSwitch()
+                                }
+                                else -> {
+                                    onBeforeFirstTimerStart()
+                                    haptic.timerStart()
+                                }
+                            }
+                            plannerActions.startTimerForTodo(todo)
+                        },
+                    )
+
+                    if (index < uiState.todayTodos.lastIndex) {
+                        HairlineDivider(startIndent = 52.dp)
+                    }
+                }
+            }
+        }
     }
 
-    if (showAddSubjectSheet) {
-        AddSubjectSheet(
+    // -------------------------------------------------------------------------
+    // Non-Blurred Modal Bottom Sheets
+    // -------------------------------------------------------------------------
+
+    if (showCreateSubjectSheet) {
+        SubjectEditorSheet(
+            subject = null,
             initialSlotIndex = uiState.subjectProgressList.size,
-            onDismiss = { showAddSubjectSheet = false },
-            onCreateSubject = onAddSubject,
+            subTopics = emptyList(),
+            onDismiss = { showCreateSubjectSheet = false },
+            onCreateSubject = { name, slot, dailyMin, weeklyMin, subTopics ->
+                if (weeklyMin == 0 && subTopics.isEmpty()) {
+                    onAddSubject(name, slot, dailyMin)
+                } else {
+                    plannerActions.createSubject(name, slot, dailyMin, weeklyMin, subTopics)
+                }
+            },
+        )
+    }
+
+    val editingSubject = editingSubjectId?.let { allSubjectsById[it] }
+    if (editingSubject != null) {
+        SubjectEditorSheet(
+            subject = editingSubject,
+            initialSlotIndex = editingSubject.colorSlotIndex,
+            subTopics = uiState.subTopicsBySubject[editingSubject.id].orEmpty(),
+            onDismiss = { editingSubjectId = null },
+            onCreateSubject = { name, slot, dailyMin, weeklyMin, subTopics ->
+                plannerActions.createSubject(name, slot, dailyMin, weeklyMin, subTopics)
+            },
+            onUpdateSubject = plannerActions::updateSubject,
+            onArchiveSubject = plannerActions::archiveSubject,
+            onAddSubTopic = plannerActions::addSubTopic,
+            onRenameSubTopic = plannerActions::renameSubTopic,
+            onArchiveSubTopic = { id -> plannerActions.archiveSubTopic(id, archived = true) },
+        )
+    }
+
+    val quickScopeSubject = quickScopeSubjectId?.let { allSubjectsById[it] }
+    if (quickScopeSubject != null) {
+        val progress = uiState.subjectProgressList.firstOrNull { it.subject.id == quickScopeSubject.id }
+        val isSwitching = liveTimerState.isActive &&
+            !liveTimerState.isBreak &&
+            liveTimerState.subjectId != quickScopeSubject.id
+        QuickStartScopeSheet(
+            subject = quickScopeSubject,
+            todayActiveMs = progress?.todayActiveMs ?: 0L,
+            subTopics = uiState.subTopicsBySubject[quickScopeSubject.id].orEmpty(),
+            tags = uiState.tags,
+            isSwitchingFromOtherSubject = isSwitching,
+            onDismiss = { quickScopeSubjectId = null },
+            onStartScopedSession = { subjectId, subTopicId, tagIds ->
+                onBeforeFirstTimerStart()
+                if (isSwitching) {
+                    haptic.subjectSwitch()
+                } else {
+                    haptic.timerStart()
+                }
+                plannerActions.startScopedSession(
+                    subjectId = subjectId,
+                    subTopicId = subTopicId,
+                    tagIds = tagIds,
+                )
+            },
+            onQuickAddSubTopic = plannerActions::addSubTopic,
+            onEditSubject = { subject ->
+                quickScopeSubjectId = null
+                editingSubjectId = subject.id
+            },
+            onOpenTagManager = {
+                quickScopeSubjectId = null
+                showTagManagerSheet = true
+            },
+        )
+    }
+
+    if (showSubjectManagerSheet) {
+        SubjectManagerSheet(
+            activeSubjects = activeSubjects,
+            archivedSubjects = uiState.archivedSubjects,
+            subTopicsBySubject = uiState.subTopicsBySubject,
+            tags = uiState.tags,
+            onDismiss = { showSubjectManagerSheet = false },
+            onReorderSubjects = plannerActions::reorderSubjects,
+            onEditSubject = { subject ->
+                showSubjectManagerSheet = false
+                editingSubjectId = subject.id
+            },
+            onCreateSubjectClick = {
+                showSubjectManagerSheet = false
+                showCreateSubjectSheet = true
+            },
+            onRestoreSubject = { subjectId ->
+                plannerActions.archiveSubject(subjectId, archived = false)
+            },
+            onOpenTagManager = {
+                showSubjectManagerSheet = false
+                showTagManagerSheet = true
+            },
+        )
+    }
+
+    if (showTagManagerSheet) {
+        TagManagerSheet(
+            tags = uiState.tags,
+            onDismiss = { showTagManagerSheet = false },
+            onAddTag = plannerActions::addTag,
+            onRenameTag = plannerActions::renameTag,
+            onDeleteTag = plannerActions::deleteTag,
+        )
+    }
+
+    if (showTodoEditorSheet) {
+        val editingTodo = editingTodoId?.let { id ->
+            uiState.todayTodos.firstOrNull { it.id == id }
+        }
+        TodoEditorSheet(
+            todo = editingTodo,
+            activeSubjects = activeSubjects,
+            subTopicsBySubject = uiState.subTopicsBySubject,
+            onDismiss = {
+                showTodoEditorSheet = false
+                editingTodoId = null
+            },
+            onSaveTodo = { id, title, subjectId, subTopicId, recurrenceMask, notes ->
+                plannerActions.saveTodo(
+                    todoId = id,
+                    title = title,
+                    subjectId = subjectId,
+                    subTopicId = subTopicId,
+                    recurrenceMask = recurrenceMask,
+                    notes = notes,
+                )
+            },
+            onDeleteTodo = plannerActions::deleteTodo,
+        )
+    }
+
+    if (showDDayGoalsSheet) {
+        DDayGoalsSheet(
+            todayKey = uiState.todayKey,
+            goals = uiState.activeDDayGoals,
+            activeSubjects = activeSubjects,
+            openDirectlyToNew = openDDayDirectlyToNew,
+            onDismiss = {
+                showDDayGoalsSheet = false
+                openDDayDirectlyToNew = false
+            },
+            onSaveGoal = plannerActions::saveDDayGoal,
+            onSetPinned = plannerActions::setPinnedDDayGoal,
+            onDeleteGoal = plannerActions::deleteDDayGoal,
         )
     }
 
@@ -384,6 +904,18 @@ fun TodayScreen(
             onOledDimNightAmberChange = onOledDimNightAmberChange,
             onOledDimHideSecondsChange = onOledDimHideSecondsChange,
             onKeepScreenOnChange = onKeepScreenOnChange,
+            isRestDayToday = uiState.isRestDay,
+            onToggleRestDay = { plannerActions.toggleTodayRestDay() },
+            onOpenBatteryReliability = {
+                showTimerSettingsSheet = false
+                showBatteryReliabilitySheet = true
+            },
+        )
+    }
+
+    if (showBatteryReliabilitySheet) {
+        OemBatteryReliabilitySheet(
+            onDismiss = { showBatteryReliabilitySheet = false },
         )
     }
 }
@@ -518,14 +1050,17 @@ private fun ModeParameterStrip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SubjectTimerRow(
     item: SubjectTodayProgress,
     todayKey: StudyDayKey,
     isActiveSubject: Boolean,
     isRunningThisSubject: Boolean,
+    activeSubTopicName: String?,
     liveTimerState: LiveTimerState,
     clock: MonotonicClock,
+    onRowInspect: () -> Unit,
     onPlayPauseClick: () -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
@@ -554,53 +1089,85 @@ private fun SubjectTimerRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PulsingSubjectDot(
-            color = if (isActiveSubject && liveTimerState.isPaused) palette.warning else subjectSlot.accent,
-            isPulsing = isRunningThisSubject,
-            dotSize = 10.dp,
-        )
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        // Leading subject dot + name/goal body (tap or long-press opens Quick Sub-Topic/Tag & Edit sheet)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = "Scope or edit ${item.subject.name}",
+                    onClick = onRowInspect,
+                    onLongClick = onRowInspect,
+                )
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = item.subject.name,
-                style = typography.sectionLabel,
-                color = palette.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            PulsingSubjectDot(
+                color = if (isActiveSubject && liveTimerState.isPaused) palette.warning else subjectSlot.accent,
+                isPulsing = isRunningThisSubject,
+                dotSize = 10.dp,
             )
 
-            if (item.subject.dailyGoalSec > 0) {
-                val goalMs = item.dailyGoalMs
-                val ratio = item.progressFraction.coerceIn(0f, 1f)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Canvas(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .width(72.dp)
-                            .height(2.dp),
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = item.subject.name,
+                    style = typography.sectionLabel,
+                    color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                if (activeSubTopicName != null) {
+                    Text(
+                        text = activeSubTopicName,
+                        style = typography.caption,
+                        color = subjectSlot.onContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (item.subject.dailyGoalSec > 0) {
+                    val goalMs = item.dailyGoalMs
+                    val ratio = item.progressFraction.coerceIn(0f, 1f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                        drawRoundRect(
-                            color = palette.hairline,
-                            size = size,
-                            cornerRadius = corner,
-                        )
-                        if (ratio > 0f) {
+                        Canvas(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .width(72.dp)
+                                .height(2.dp),
+                        ) {
+                            val corner = CornerRadius(size.height / 2f, size.height / 2f)
                             drawRoundRect(
-                                color = subjectSlot.accent,
-                                size = Size(size.width * ratio, size.height),
+                                color = palette.hairline,
+                                size = size,
                                 cornerRadius = corner,
                             )
+                            if (ratio > 0f) {
+                                drawRoundRect(
+                                    color = subjectSlot.accent,
+                                    size = Size(size.width * ratio, size.height),
+                                    cornerRadius = corner,
+                                )
+                            }
                         }
+                        Text(
+                            text = DurationFormatter.formatCompact(goalMs),
+                            style = typography.caption,
+                            color = palette.inkTertiary,
+                        )
                     }
+                } else if (item.subject.weeklyGoalSec > 0) {
                     Text(
-                        text = DurationFormatter.formatCompact(goalMs),
+                        text = "${DurationFormatter.formatCompact(item.subject.weeklyGoalSec * 1_000L)}/wk",
                         style = typography.caption,
                         color = palette.inkTertiary,
                     )
