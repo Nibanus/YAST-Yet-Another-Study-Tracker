@@ -75,8 +75,8 @@ enum class StudyTrackerDensity(
     /** Dense analyst layout (`0.82x` spacing, `56.dp` subject row height). */
     COMPACT(spacingScale = 0.82f, rowHeightDp = 56f),
 
-    /** Generous flagship default (`1.00x` spacing, `68.dp` subject row height). */
-    COMFORTABLE(spacingScale = 1.00f, rowHeightDp = 68f),
+    /** Generous flagship default (`1.00x` spacing, `70.dp` subject row height). */
+    COMFORTABLE(spacingScale = 1.00f, rowHeightDp = 70f),
 
     /** Serene spacious rhythm (`1.18x` spacing, `76.dp` subject row height). */
     SPACIOUS(spacingScale = 1.18f, rowHeightDp = 76f),

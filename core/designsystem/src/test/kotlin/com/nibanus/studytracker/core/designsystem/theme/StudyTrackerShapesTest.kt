@@ -111,13 +111,21 @@ class StudyTrackerShapesTest {
         val spacious = StudyTrackerSpacing.forDensity(StudyTrackerDensity.SPACIOUS)
 
         assertThat(compact.rowHeight).isEqualTo(56.dp)
-        assertThat(comfortable.rowHeight).isEqualTo(68.dp)
+        assertThat(comfortable.rowHeight).isEqualTo(70.dp)
         assertThat(spacious.rowHeight).isEqualTo(76.dp)
 
-        // Generous default breathing rhythm on COMFORTABLE.
-        assertThat(comfortable.screenHorizontal).isEqualTo(20.dp)
-        assertThat(comfortable.sectionGap).isEqualTo(24.dp)
-        assertThat(comfortable.cardPadding).isEqualTo(18.dp)
+        // Generous Apple breathing-room defaults on COMFORTABLE.
+        assertThat(comfortable.screenHorizontal).isEqualTo(22.dp)
+        assertThat(comfortable.sectionGap).isEqualTo(28.dp)
+        assertThat(comfortable.cardPadding).isEqualTo(20.dp)
+
+        // Horizontal breathing margin stays generous across all densities; vertical rhythm scales.
+        assertThat(compact.screenHorizontal).isEqualTo(22.dp)
+        assertThat(spacious.screenHorizontal).isEqualTo(22.dp)
+        assertThat(compact.sectionGap.value).isLessThan(comfortable.sectionGap.value)
+        assertThat(spacious.sectionGap.value).isGreaterThan(comfortable.sectionGap.value)
+        assertThat(compact.cardPadding.value).isLessThan(comfortable.cardPadding.value)
+        assertThat(spacious.cardPadding.value).isGreaterThan(comfortable.cardPadding.value)
 
         // Minimum accessible tap target is invariant across all density profiles.
         assertThat(compact.touchTargetMin).isEqualTo(48.dp)

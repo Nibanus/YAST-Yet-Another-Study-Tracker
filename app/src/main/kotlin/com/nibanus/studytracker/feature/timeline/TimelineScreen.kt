@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -259,6 +258,8 @@ internal fun TimelineScreenContent(
         editorMode = SessionEditorMode.EditExisting(target)
     }
 
+    val horizontalMargin = spacing.screenHorizontal.coerceAtLeast(22.dp)
+
     Box(
         modifier = modifier.fillMaxSize(),
     ) {
@@ -266,12 +267,12 @@ internal fun TimelineScreenContent(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = spacing.screenHorizontal.coerceAtLeast(20.dp),
-                end = spacing.screenHorizontal.coerceAtLeast(20.dp),
-                top = 16.dp,
+                start = horizontalMargin,
+                end = horizontalMargin,
+                top = 20.dp,
                 bottom = bottomContentPadding,
             ),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             // 1. Airy Header: Title + Rest Day badge + "+ Log", Date Stepper (with swipe nav), Daily Total (tnum)
             item(key = "timeline_header") {
@@ -279,7 +280,7 @@ internal fun TimelineScreenContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -304,14 +305,13 @@ internal fun TimelineScreenContent(
                             }
                         }
 
-                        // Compact "+ Log" button (>= 48.dp touch target)
+                        // Compact "+ Log" button (>= 48.dp touch target, pure tonal lift)
                         Row(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .padding(vertical = 4.dp)
-                                .clip(shapes.control)
+                                .clip(shapes.pill)
                                 .background(palette.accentContainer)
-                                .border(0.5.dp, palette.accent.copy(alpha = 0.35f), shapes.control)
                                 .tactilePressScale(pressedScale = 0.95f)
                                 .clickable(
                                     role = Role.Button,
@@ -320,7 +320,7 @@ internal fun TimelineScreenContent(
                                     haptic.subtleTap()
                                     editorMode = SessionEditorMode.AddManual
                                 }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
@@ -418,9 +418,8 @@ internal fun TimelineScreenContent(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .padding(vertical = 6.dp)
-                                    .clip(shapes.chip)
-                                    .background(palette.elevated)
-                                    .border(0.5.dp, palette.hairline, shapes.chip)
+                                    .clip(shapes.pill)
+                                    .background(palette.raised)
                                     .tactilePressScale(pressedScale = 0.95f)
                                     .clickable(
                                         role = Role.Button,
@@ -429,7 +428,7 @@ internal fun TimelineScreenContent(
                                         haptic.subtleTap()
                                         onJumpToToday()
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -544,41 +543,27 @@ internal fun TimelineScreenContent(
                 }
             }
 
-            // 4. Clean Session Log List / Summary Footer inside grouped card
+            // 4. Clean Session Log List / Summary Footer inside pure tonal grouped card
             if (uiState.sessions.isNotEmpty()) {
                 item(key = "timeline_sessions_section") {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Sessions",
-                                style = typography.title,
-                                color = palette.inkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "Tap to edit or split",
-                                style = typography.caption,
-                                color = palette.inkTertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        Text(
+                            text = "Sessions",
+                            style = typography.title,
+                            color = palette.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 2.dp),
+                        )
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(shapes.card)
                                 .background(palette.raised)
-                                .border(0.5.dp, palette.hairline, shapes.card)
                                 .padding(vertical = 4.dp),
                         ) {
                             uiState.sessions.forEachIndexed { index, item ->
@@ -590,7 +575,7 @@ internal fun TimelineScreenContent(
                                     },
                                 )
                                 if (index < uiState.sessions.lastIndex) {
-                                    HairlineDivider(startIndent = 42.dp)
+                                    HairlineDivider(startIndent = 44.dp)
                                 }
                             }
                         }
@@ -678,8 +663,7 @@ internal fun TimelineScreenContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(shapes.card)
-                        .background(palette.ground.copy(alpha = if (palette.isDark) 0.55f else 0.70f))
-                        .border(0.5.dp, palette.hairline, shapes.card),
+                        .background(palette.raised),
                 ) {
                     inspector.sessions.forEachIndexed { idx, item ->
                         TimelineSessionRow(
@@ -691,7 +675,7 @@ internal fun TimelineScreenContent(
                             },
                         )
                         if (idx < inspector.sessions.lastIndex) {
-                            HairlineDivider(startIndent = 38.dp)
+                            HairlineDivider(startIndent = 44.dp)
                         }
                     }
                 }
@@ -734,10 +718,9 @@ private fun RestDayBadge() {
 
     Row(
         modifier = Modifier
-            .clip(shapes.chip)
+            .clip(shapes.pill)
             .background(palette.positive.copy(alpha = if (palette.isDark) 0.16f else 0.12f))
-            .border(0.5.dp, palette.positive.copy(alpha = 0.35f), shapes.chip)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -775,10 +758,9 @@ private fun DayStepperIconButton(
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(36.dp)
                 .clip(CircleShape)
-                .background(palette.elevated)
-                .border(0.5.dp, palette.hairline, CircleShape),
+                .background(palette.raised),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -823,13 +805,13 @@ private fun TimelineSessionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 68.dp)
+            .heightIn(min = 72.dp)
             .clickable(
                 role = Role.Button,
                 onClickLabel = "Edit or split ${item.subjectName} session",
                 onClick = onClick,
             )
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {

@@ -1,7 +1,6 @@
 package com.nibanus.studytracker.feature.insights
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,33 +82,19 @@ fun ContextCorrelationCard(
             .fillMaxWidth()
             .clip(shapes.card)
             .background(palette.raised, shapes.card)
-            .border(0.5.dp, palette.hairline, shapes.card)
-            .padding(20.dp),
+            .padding(22.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Personal Patterns",
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "Sleep · Energy · Feel",
-                    style = typography.caption,
-                    color = palette.inkTertiary,
-                    maxLines = 1,
-                )
-            }
+            Text(
+                text = "Personal Patterns",
+                style = typography.title,
+                color = palette.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
 
             if (showSleep) {
                 val goodAvg = summary.goodSleepAvgMs ?: 0L
@@ -481,8 +466,7 @@ private fun FocusFeelStatChip(
         modifier = modifier
             .clip(shapes.chip)
             .background(palette.elevated, shapes.chip)
-            .border(0.5.dp, palette.hairline, shapes.chip)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Row(

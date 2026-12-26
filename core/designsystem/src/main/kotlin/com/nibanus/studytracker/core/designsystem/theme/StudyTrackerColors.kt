@@ -78,11 +78,11 @@ typealias StudyTrackerColors = StudyTrackerPalette
  */
 val ObsidianStudioPalette = StudyTrackerPalette(
     ground = Color(0xFF090A0D),
-    raised = Color(0xFF111318),
-    elevated = Color(0xFF181B22),
-    interactive = Color(0xFF222630),
-    hairline = Color(0x14FFFFFF),        // #FFFFFF @ 8%
-    specularTopEdge = Color(0x24FFFFFF), // #FFFFFF @ 14%
+    raised = Color(0xFF13161D),
+    elevated = Color(0xFF1B1F29),
+    interactive = Color(0xFF242936),
+    hairline = Color.White.copy(alpha = 0.055f),
+    specularTopEdge = Color.White.copy(alpha = 0.11f),
     inkPrimary = Color(0xFFF5F7FA),
     inkSecondary = Color(0xFF9BA3B4),
     inkTertiary = Color(0xFF727B8E),
@@ -117,15 +117,15 @@ val ObsidianPureOledPalette = ObsidianStudioPalette.copy(
 /**
  * Default Light palette: **Alabaster Paper**.
  *
- * Warm museum-stock daylight paper (`#F7F6F3`) with crisp elevated white surfaces
- * and deep neutral ink (`#0D0F14`) for effortless legibility in bright libraries.
+ * Warm museum-stock daylight paper (`#F5F4F0`) with crisp elevated white surfaces (`#FFFFFF`),
+ * whisper-quiet hairlines (`5.5%`), and deep neutral ink (`#0D0F14`) for effortless legibility.
  */
 val AlabasterPaperPalette = StudyTrackerPalette(
-    ground = Color(0xFFF7F6F3),
+    ground = Color(0xFFF5F4F0),
     raised = Color(0xFFFFFFFF),
-    elevated = Color(0xFFEFECE6),
+    elevated = Color(0xFFFFFFFF),
     interactive = Color(0xFFE5E1D8),
-    hairline = Color(0x140D0F14),        // #0D0F14 @ 8%
+    hairline = Color(0xFF0D0F14).copy(alpha = 0.055f),
     specularTopEdge = Color(0xD9FFFFFF), // #FFFFFF @ 85%
     inkPrimary = Color(0xFF0D0F14),
     inkSecondary = Color(0xFF4F5768),

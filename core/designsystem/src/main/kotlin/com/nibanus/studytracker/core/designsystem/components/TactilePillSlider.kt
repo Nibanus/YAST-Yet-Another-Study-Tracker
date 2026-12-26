@@ -2,7 +2,6 @@ package com.nibanus.studytracker.core.designsystem.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -27,12 +26,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -82,11 +83,14 @@ fun valueForSliderFraction(
 }
 
 /**
- * Apple Control Center-style thick G2 squircle pill slider with embedded label, tabular
- * live readout (`tnum, lnum`), automatic contrast inversion across the fill boundary, direct
- * 1:1 horizontal drag tracking, and subtle haptic detents at min/max/steps.
+ * Apple Control Center-style tactile pill slider with generous `52.dp` height, borderless soft
+ * tonal track, smooth optical fill sheen, embedded tabular readout (`tnum, lnum`), automatic
+ * contrast inversion across the fill boundary, direct 1:1 horizontal drag tracking, and subtle
+ * haptic detents at min/max/steps.
  *
- * - Frames the sleek [trackHeight] pill inside a full `>= 48.dp` accessible vertical touch target.
+ * - Frames [trackHeight] inside a `>= 48.dp` accessible vertical touch target with zero border clutter.
+ * - Caches the tonal fill sheen in `drawWithCache` and reads live fraction via state so 120Hz drags
+ *   emit zero per-frame allocations.
  * - Yields vertical scroll cleanly to parent `LazyColumn` / `ModalBottomSheet` containers.
  * - Optional [leadingPreview] slot lets Settings/Studio embed live previews (e.g. dimmed OLED clock)
  *   directly inside the slider capsule.
@@ -101,10 +105,18 @@ fun TactilePillSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
     onValueChangeFinished: (() -> Unit)? = null,
-    trackHeight: Dp = 44.dp,
+    trackHeight: Dp = 52.dp,
     fillColor: Color = StudyTrackerThemeTokens.palette.accent,
     onFillColor: Color = StudyTrackerThemeTokens.palette.onAccent,
-    trackColor: Color = StudyTrackerThemeTokens.palette.interactive,
+    trackColor: Color = if (StudyTrackerThemeTokens.palette.isDark) {
+        StudyTrackerThemeTokens.palette.interactive
+    } else {
+        lerp(
+            StudyTrackerThemeTokens.palette.ground,
+            StudyTrackerThemeTokens.palette.interactive,
+            0.58f,
+        )
+    },
     enabled: Boolean = true,
     leadingPreview: (@Composable () -> Unit)? = null,
 ) {
@@ -120,6 +132,7 @@ fun TactilePillSlider(
     val currentSteps by rememberUpdatedState(steps)
 
     val fraction = fractionForSliderValue(value, valueRange)
+    val currentFractionState = rememberUpdatedState(fraction)
     var isDragging by remember { mutableStateOf(false) }
     var lastHapticNotch by remember { mutableIntStateOf((fraction * 20f).roundToInt()) }
 
@@ -161,6 +174,8 @@ fun TactilePillSlider(
         typography.label.copy(fontFeatureSettings = TABULAR_NUMERALS_FEATURE)
     }
     val shape = shapes.control
+    val resolvedTrackColor = if (enabled) trackColor else trackColor.copy(alpha = 0.5f)
+    val resolvedFillColor = if (enabled) fillColor else fillColor.copy(alpha = 0.45f)
 
     Box(
         modifier = modifier
@@ -195,19 +210,33 @@ fun TactilePillSlider(
                 }
                 .clip(shape)
                 .background(
-                    color = if (enabled) trackColor else trackColor.copy(alpha = 0.5f),
+                    color = resolvedTrackColor,
                     shape = shape,
                 )
-                .drawBehind {
-                    val fillWidth = (size.width * fraction).coerceIn(0f, size.width)
-                    if (fillWidth > 0f) {
-                        drawRect(
-                            color = if (enabled) fillColor else fillColor.copy(alpha = 0.45f),
-                            size = Size(width = fillWidth, height = size.height),
-                        )
+                .drawWithCache {
+                    val fillSheenBrush = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = if (palette.isDark) 0.10f else 0.14f),
+                        0.38f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = if (palette.isDark) 0.08f else 0.05f),
+                    )
+                    onDrawBehind {
+                        val fillWidth = (size.width * currentFractionState.value).coerceIn(0f, size.width)
+                        if (fillWidth > 0f) {
+                            val fillSize = Size(width = fillWidth, height = size.height)
+                            drawRect(
+                                color = resolvedFillColor,
+                                size = fillSize,
+                            )
+                            if (enabled) {
+                                drawRect(
+                                    brush = fillSheenBrush,
+                                    size = fillSize,
+                                )
+                            }
+                        }
                     }
                 }
-                .border(width = 0.5.dp, color = palette.hairline, shape = shape)
                 .pointerInput(enabled) {
                     if (!enabled) return@pointerInput
                     detectTapGestures { offset ->
@@ -259,7 +288,7 @@ fun TactilePillSlider(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawWithContent {
-                        val fillWidth = (size.width * fraction).coerceIn(0f, size.width)
+                        val fillWidth = (size.width * currentFractionState.value).coerceIn(0f, size.width)
                         if (fillWidth > 0.5f) {
                             clipRect(left = 0f, top = 0f, right = fillWidth, bottom = size.height) {
                                 this@drawWithContent.drawContent()
@@ -294,7 +323,7 @@ private fun PillSliderLabelsRow(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -304,7 +333,7 @@ private fun PillSliderLabelsRow(
         ) {
             if (leadingPreview != null) {
                 leadingPreview()
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
             }
             Text(
                 text = label,
@@ -315,7 +344,7 @@ private fun PillSliderLabelsRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = valueText,
             style = valueStyle,

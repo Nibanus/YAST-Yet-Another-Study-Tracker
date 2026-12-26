@@ -236,8 +236,8 @@ fun DataPortabilitySheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 22.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // Header
             Row(
@@ -280,17 +280,17 @@ fun DataPortabilitySheet(
             // Export Formats Group
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "EXPORT YOUR STUDY LOGS",
-                    style = typography.caption,
-                    color = palette.inkTertiary,
+                    text = "Export study logs",
+                    style = typography.label,
+                    color = palette.inkSecondary,
+                    modifier = Modifier.padding(start = 6.dp),
                 )
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(shapes.card)
-                        .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, shapes.card),
+                        .background(palette.raised),
                 ) {
                     PortabilityActionRow(
                         icon = Icons.Rounded.TableRows,
@@ -332,17 +332,17 @@ fun DataPortabilitySheet(
             // Full SQLite Backups & Verified Restore Group
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "FULL DATABASE BACKUP & RESTORE",
-                    style = typography.caption,
-                    color = palette.inkTertiary,
+                    text = "Full backup & restore",
+                    style = typography.label,
+                    color = palette.inkSecondary,
+                    modifier = Modifier.padding(start = 6.dp),
                 )
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(shapes.card)
-                        .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, shapes.card),
+                        .background(palette.raised),
                 ) {
                     PortabilityActionRow(
                         icon = Icons.Rounded.Archive,
@@ -386,9 +386,10 @@ fun DataPortabilitySheet(
             // Automatic Local Folder Backups (Zero Server — Android SAF OpenDocumentTree)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "AUTOMATIC LOCAL BACKUPS (ZERO SERVER)",
-                    style = typography.caption,
-                    color = palette.inkTertiary,
+                    text = "Automatic local backups",
+                    style = typography.label,
+                    color = palette.inkSecondary,
+                    modifier = Modifier.padding(start = 6.dp),
                 )
 
                 val hasAutoBackupFolder = !autoBackupTreeUri.isNullOrBlank()
@@ -409,9 +410,8 @@ fun DataPortabilitySheet(
                         .fillMaxWidth()
                         .clip(shapes.card)
                         .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, shapes.card)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -466,7 +466,6 @@ fun DataPortabilitySheet(
                                 .heightIn(min = 48.dp)
                                 .clip(shapes.control)
                                 .background(palette.accentContainer)
-                                .border(0.5.dp, palette.accent.copy(alpha = 0.45f), shapes.control)
                                 .tactilePressScale(pressedScale = 0.96f)
                                 .clickable(
                                     enabled = !isWorking,
@@ -501,8 +500,7 @@ fun DataPortabilitySheet(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .clip(shapes.control)
-                                    .background(palette.elevated)
-                                    .border(0.5.dp, palette.hairline, shapes.control)
+                                    .background(palette.danger.copy(alpha = 0.14f))
                                     .tactilePressScale(pressedScale = 0.96f)
                                     .clickable(
                                         enabled = !isWorking,

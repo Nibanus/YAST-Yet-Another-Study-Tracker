@@ -1,7 +1,6 @@
 package com.nibanus.studytracker.feature.insights
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -224,45 +223,32 @@ fun SessionMosaicCard(
             .fillMaxWidth()
             .clip(shapes.card)
             .background(palette.raised, shapes.card)
-            .border(0.5.dp, palette.hairline, shapes.card)
-            .padding(20.dp),
+            .padding(22.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(
+                Text(
+                    text = "Session Mosaic",
+                    style = typography.title,
+                    color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "Session Mosaic",
-                        style = typography.title,
-                        color = palette.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "Recent study sessions sized by duration",
-                        style = typography.caption,
-                        color = palette.inkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                )
 
                 if (hasDeepSession) {
                     Row(
                         modifier = Modifier
                             .clip(shapes.pill)
                             .background(palette.elevated, shapes.pill)
-                            .border(0.5.dp, palette.hairline, shapes.pill)
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -273,7 +259,7 @@ fun SessionMosaicCard(
                                 .background(palette.positive),
                         )
                         Text(
-                            text = "Deep sheen",
+                            text = "Deep focus",
                             style = typography.caption,
                             color = palette.inkSecondary,
                             maxLines = 1,
@@ -282,17 +268,16 @@ fun SessionMosaicCard(
                 }
             }
 
-            // Framed geometric mosaic gallery Canvas
+            // Framed geometric mosaic gallery Canvas (tonal recess, zero harsh border)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(shapes.control)
                     .background(
-                        palette.ground.copy(alpha = if (palette.isDark) 0.56f else 0.72f),
+                        palette.ground.copy(alpha = if (palette.isDark) 0.48f else 0.65f),
                         shapes.control,
                     )
-                    .border(0.5.dp, palette.hairline, shapes.control)
-                    .padding(12.dp),
+                    .padding(14.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -469,8 +454,7 @@ private fun MosaicFooterReadout(
                 .fillMaxWidth()
                 .clip(shapes.chip)
                 .background(palette.elevated, shapes.chip)
-                .border(0.5.dp, palette.hairline, shapes.chip)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,

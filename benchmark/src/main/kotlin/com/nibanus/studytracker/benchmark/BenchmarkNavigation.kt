@@ -72,81 +72,13 @@ internal fun MacrobenchmarkScope.tapClickableContentText(
 }
 
 /**
- * Taps a tab inside `StudioEditorTabBar` (`Presets`, `Surfaces`, `Colors`, `Type`, `Clock`),
- * scrolling the horizontal tab strip in [scrollDirectionIfMissing] when a tab (e.g. `"Clock"` or
- * `"Presets"`) is clipped off-screen on compact `360–393.dp` phones or large font scales.
+ * Taps a segment inside the 3-tab `StudioEditorTabBar` (`Themes`, `Style`, `Clock`),
+ * backed by a non-scrolling `SegmentedPillBar`.
  */
 internal fun MacrobenchmarkScope.tapStudioEditorTab(
     label: String,
-    scrollDirectionIfMissing: Direction = Direction.RIGHT,
     timeoutMs: Long = 2_000L,
-): Boolean {
-    val tabDesc = "$label studio tab"
-
-    fun findTab(): UiObject2? =
-        device.findObject(By.desc(tabDesc).clickable(true))
-            ?: device.findObject(By.text(label).clickable(true))
-
-    fun UiObject2.isComfortablyClickable(): Boolean {
-        val bounds = visibleBounds
-        return bounds.width() >= 40 && bounds.left >= 0 && bounds.right <= device.displayWidth
-    }
-
-    device.wait(Until.hasObject(By.descEndsWith(" studio tab")), timeoutMs)
-    findTab()?.takeIf { it.isComfortablyClickable() }?.let { tab ->
-        tab.click()
-        device.waitForIdle()
-        return true
-    }
-
-    // Locate the horizontal scrollable StudioEditorTabBar via any visible sibling tab.
-    repeat(2) {
-        val visibleTab = device.findObject(By.descEndsWith(" studio tab"))
-            ?: device.findObject(By.text("Colors").clickable(true))
-            ?: device.findObject(By.text("Surfaces").clickable(true))
-            ?: device.findObject(By.text("Type").clickable(true))
-        if (visibleTab != null) {
-            val scrollableRow = findScrollableAncestor(visibleTab)
-            if (scrollableRow != null) {
-                scrollableRow.scroll(scrollDirectionIfMissing, 0.85f)
-            } else {
-                val stripBounds = visibleTab.parent?.visibleBounds ?: visibleTab.visibleBounds
-                val stripY = visibleTab.visibleBounds.centerY()
-                val leftEdge = (stripBounds.left + stripBounds.width() * 0.15f).toInt()
-                    .coerceIn(0, device.displayWidth - 1)
-                val rightEdge = (stripBounds.left + stripBounds.width() * 0.85f).toInt()
-                    .coerceIn(0, device.displayWidth - 1)
-                val startX = if (scrollDirectionIfMissing == Direction.RIGHT) rightEdge else leftEdge
-                val endX = if (scrollDirectionIfMissing == Direction.RIGHT) leftEdge else rightEdge
-                device.swipe(startX, stripY, endX, stripY, 16)
-            }
-            device.waitForIdle()
-        }
-
-        findTab()?.takeIf { it.isComfortablyClickable() }?.let { tab ->
-            tab.click()
-            device.waitForIdle()
-            return true
-        }
-    }
-
-    // Final best-effort tap if node is present after scrolling.
-    val fallback = findTab() ?: return false
-    fallback.click()
-    device.waitForIdle()
-    return true
-}
-
-private fun findScrollableAncestor(node: UiObject2): UiObject2? {
-    var cursor = node.parent
-    var hops = 0
-    while (cursor != null && hops < 4) {
-        if (cursor.isScrollable) return cursor
-        cursor = cursor.parent
-        hops++
-    }
-    return null
-}
+): Boolean = tapClickableContentText(label = label, timeoutMs = timeoutMs)
 
 /**
  * Taps the first visible node matching content description [desc] if present within [timeoutMs].

@@ -1,5 +1,6 @@
 package com.nibanus.studytracker.core.designsystem.theme
 
+import androidx.compose.ui.graphics.Color
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Test
@@ -48,6 +49,7 @@ class SubjectPaletteTest {
         val darkBackgrounds = listOf(
             "ObsidianStudio.ground" to ObsidianStudioPalette.ground,
             "ObsidianStudio.raised" to ObsidianStudioPalette.raised,
+            "ObsidianStudio.elevated" to ObsidianStudioPalette.elevated,
             "ObsidianPureOled.ground" to ObsidianPureOledPalette.ground,
         )
         for (slot in DarkSubjectPalette) {
@@ -68,6 +70,7 @@ class SubjectPaletteTest {
         val lightBackgrounds = listOf(
             "AlabasterPaper.ground" to AlabasterPaperPalette.ground,
             "AlabasterPaper.raised" to AlabasterPaperPalette.raised,
+            "AlabasterPaper.elevated" to AlabasterPaperPalette.elevated,
         )
         for (slot in LightSubjectPalette) {
             for ((bgName, bg) in lightBackgrounds) {
@@ -116,6 +119,40 @@ class SubjectPaletteTest {
                 .that(wcagContrastRatio(palette.onAccent, palette.accent))
                 .isAtLeast(4.5)
         }
+    }
+
+    @Test
+    fun luxuryTonalElevationAndWhisperHairlinesPreserveSereneDepth() {
+        // Obsidian Studio: monotonic tonal lift ground < raised < elevated < interactive
+        assertThat(ObsidianStudioPalette.ground).isEqualTo(Color(0xFF090A0D))
+        assertThat(ObsidianStudioPalette.raised).isEqualTo(Color(0xFF13161D))
+        assertThat(ObsidianStudioPalette.elevated).isEqualTo(Color(0xFF1B1F29))
+        assertThat(ObsidianStudioPalette.interactive).isEqualTo(Color(0xFF242936))
+        assertThat(ObsidianStudioPalette.hairline.alpha).isWithin(0.001f).of(0.055f)
+        assertThat(ObsidianStudioPalette.specularTopEdge.alpha).isWithin(0.001f).of(0.11f)
+
+        assertThat(ObsidianStudioPalette.ground.wcagRelativeLuminance())
+            .isLessThan(ObsidianStudioPalette.raised.wcagRelativeLuminance())
+        assertThat(ObsidianStudioPalette.raised.wcagRelativeLuminance())
+            .isLessThan(ObsidianStudioPalette.elevated.wcagRelativeLuminance())
+        assertThat(ObsidianStudioPalette.elevated.wcagRelativeLuminance())
+            .isLessThan(ObsidianStudioPalette.interactive.wcagRelativeLuminance())
+
+        // Core ink remains WCAG AA legible on elevated dark surfaces too.
+        assertThat(wcagContrastRatio(ObsidianStudioPalette.inkPrimary, ObsidianStudioPalette.raised))
+            .isAtLeast(12.0)
+        assertThat(wcagContrastRatio(ObsidianStudioPalette.inkSecondary, ObsidianStudioPalette.elevated))
+            .isAtLeast(4.5)
+        assertThat(wcagContrastRatio(ObsidianStudioPalette.inkPrimary, ObsidianStudioPalette.interactive))
+            .isAtLeast(12.0)
+
+        // Alabaster Paper: warm museum stock ground beneath pure white raised/elevated surfaces.
+        assertThat(AlabasterPaperPalette.ground).isEqualTo(Color(0xFFF5F4F0))
+        assertThat(AlabasterPaperPalette.raised).isEqualTo(Color(0xFFFFFFFF))
+        assertThat(AlabasterPaperPalette.elevated).isEqualTo(Color(0xFFFFFFFF))
+        assertThat(AlabasterPaperPalette.hairline.alpha).isWithin(0.001f).of(0.055f)
+        assertThat(AlabasterPaperPalette.ground.wcagRelativeLuminance())
+            .isLessThan(AlabasterPaperPalette.raised.wcagRelativeLuminance())
     }
 
     @Test

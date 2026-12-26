@@ -617,10 +617,10 @@ private fun TrendTooltipRail(
 
         if (activeBucket == null) {
             Text(
-                text = "Touch & slide across bars to inspect",
+                text = "Slide to inspect",
                 style = typography.caption,
                 color = palette.inkTertiary,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         } else {

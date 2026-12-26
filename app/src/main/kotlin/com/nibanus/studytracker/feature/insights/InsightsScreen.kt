@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -142,16 +141,17 @@ internal fun InsightsScreenContent(
     val focusQuality = uiState.focusQuality
     val heatmap = uiState.heatmap
     val contextCorrelation = uiState.contextCorrelation
+    val horizontalMargin = spacing.screenHorizontal.coerceAtLeast(22.dp)
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = spacing.screenHorizontal,
-            end = spacing.screenHorizontal,
-            top = 16.dp,
+            start = horizontalMargin,
+            end = horizontalMargin,
+            top = 20.dp,
             bottom = bottomContentPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         // 1. Airy Header + Period Segmented Pill Bar + < Range > Stepper + Subject Filter Strip
         item(key = "insights_header_controls") {
@@ -159,8 +159,8 @@ internal fun InsightsScreenContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -357,12 +357,13 @@ internal fun InsightsScreenContent(
 }
 
 /**
- * Level-1 card surface (`palette.raised` + `0.5.dp` hairline, ZERO backdrop blur, `20.dp` padding).
+ * Pure luxury tonal elevation card (`palette.raised`, ZERO harsh outer border, crisp `22.dp`
+ * inner padding, ZERO backdrop blur).
  */
 @Composable
 private fun InsightsCardSurface(
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(20.dp),
+    contentPadding: PaddingValues = PaddingValues(22.dp),
     content: @Composable () -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
@@ -373,7 +374,6 @@ private fun InsightsCardSurface(
             .fillMaxWidth()
             .clip(shapes.card)
             .background(palette.raised, shapes.card)
-            .border(0.5.dp, palette.hairline, shapes.card)
             .padding(contentPadding),
     ) {
         content()
@@ -395,7 +395,6 @@ private fun TodayJumpChip(onClick: () -> Unit) {
             .tactilePressScale(interactionSource = interactionSource)
             .clip(shapes.pill)
             .background(palette.accentContainer, shapes.pill)
-            .border(0.5.dp, palette.accent.copy(alpha = 0.35f), shapes.pill)
             .semantics { contentDescription = "Jump to current period" }
             .clickable(
                 interactionSource = interactionSource,
@@ -503,11 +502,6 @@ private fun StepperIconButton(
             .tactilePressScale(enabled = enabled, interactionSource = interactionSource)
             .clip(shape)
             .background(if (enabled) palette.raised else Color.Transparent, shape)
-            .border(
-                width = 0.5.dp,
-                color = if (enabled) palette.hairline else Color.Transparent,
-                shape = shape,
-            )
             .semantics { contentDescription = contentDesc }
             .clickable(
                 enabled = enabled,
@@ -588,11 +582,6 @@ private fun SubjectFilterChip(
         animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
         label = "subjectChipBg",
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) accentColor.copy(alpha = 0.55f) else palette.hairline,
-        animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
-        label = "subjectChipBorder",
-    )
     val textColor by animateColorAsState(
         targetValue = if (isSelected) palette.inkPrimary else palette.inkSecondary,
         animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
@@ -606,7 +595,6 @@ private fun SubjectFilterChip(
             .tactilePressScale(interactionSource = interactionSource)
             .clip(shapes.chip)
             .background(bgColor, shapes.chip)
-            .border(0.5.dp, borderColor, shapes.chip)
             .semantics { selected = isSelected }
             .clickable(
                 interactionSource = interactionSource,
@@ -615,7 +603,7 @@ private fun SubjectFilterChip(
                 onClickLabel = if (isSelected) "Clear $label filter" else "Filter insights by $label",
                 onClick = onClick,
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -746,9 +734,9 @@ private fun HeroSummaryCard(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "${periodDisplayLabel(period).uppercase(Locale.US)} TOTAL",
-                            style = typography.caption,
-                            color = palette.inkTertiary,
+                            text = "${periodDisplayLabel(period)} total",
+                            style = typography.label,
+                            color = palette.inkSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -787,7 +775,6 @@ private fun HeroSummaryCard(
                                     modifier = Modifier
                                         .clip(shapes.chip)
                                         .background(palette.elevated, shapes.chip)
-                                        .border(0.5.dp, palette.hairline, shapes.chip)
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1055,8 +1042,7 @@ private fun MomentumStatPill(
         modifier = modifier
             .clip(shapes.chip)
             .background(palette.elevated, shapes.chip)
-            .border(0.5.dp, palette.hairline, shapes.chip)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1130,7 +1116,6 @@ private fun SubjectBreakdownCard(
                             .minimumInteractiveComponentSize()
                             .clip(shapes.pill)
                             .background(palette.elevated, shapes.pill)
-                            .border(0.5.dp, palette.hairline, shapes.pill)
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = null,
@@ -1141,7 +1126,7 @@ private fun SubjectBreakdownCard(
                                     onClearFilter()
                                 },
                             )
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1158,14 +1143,6 @@ private fun SubjectBreakdownCard(
                             modifier = Modifier.size(13.dp),
                         )
                     }
-                } else {
-                    Text(
-                        text = "Tap row to filter",
-                        style = typography.caption,
-                        color = palette.inkTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
 
@@ -1348,28 +1325,15 @@ private fun FocusQualityGridCard(
     InsightsCardSurface {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Focus Quality",
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "${focusQuality.totalSegments} blocks",
-                    style = typography.caption,
-                    color = palette.inkTertiary,
-                    maxLines = 1,
-                )
-            }
+            Text(
+                text = "Focus Quality",
+                style = typography.title,
+                color = palette.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
 
             // Row 1: Median Block | Longest Uninterrupted (IntrinsicSize.Min prevents 1.5x clipping)
             Row(

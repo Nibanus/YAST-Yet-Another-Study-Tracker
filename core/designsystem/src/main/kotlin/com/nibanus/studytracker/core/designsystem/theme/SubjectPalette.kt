@@ -31,7 +31,7 @@ data class SubjectColorSlot(
 )
 
 /**
- * 12 OKLCH-balanced subject slots calibrated for dark surfaces (`#090A0D` / `#111318` / `#000000`).
+ * 12 OKLCH-balanced subject slots calibrated for dark surfaces (`#090A0D` / `#13161D` / `#000000`).
  * Perceptual lightness L ≈ 0.72–0.76, chroma C ≈ 0.13–0.15 — luminous without neon halation.
  */
 val DarkSubjectPalette: List<SubjectColorSlot> = listOf(
@@ -134,7 +134,7 @@ val DarkSubjectPalette: List<SubjectColorSlot> = listOf(
 )
 
 /**
- * 12 OKLCH-balanced mineral pigment slots calibrated for light daylight surfaces (`#FFFFFF` / `#F7F6F3`).
+ * 12 OKLCH-balanced mineral pigment slots calibrated for light daylight surfaces (`#FFFFFF` / `#F5F4F0`).
  * Every slot's [accent] and [onContainer] satisfy WCAG 2.1 AA (`>= 4.5:1`) on daylight paper.
  */
 val LightSubjectPalette: List<SubjectColorSlot> = listOf(

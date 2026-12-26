@@ -32,10 +32,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.VerticalHairlineDivider
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
+import com.nibanus.studytracker.core.model.DynamicColorMode
 import com.nibanus.studytracker.core.model.ThemeAppearanceMode
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.UserPreferences
@@ -44,13 +44,23 @@ import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import com.nibanus.studytracker.ui.STUDIO_SIDE_BY_SIDE_BREAKPOINT_DP
 import kotlinx.coroutines.delay
 
+private enum class StudioActiveSheet {
+    NONE,
+    SHARE_IMPORT,
+    WALLPAPER,
+    COLORS,
+    TYPOGRAPHY,
+    CORNER_DENSITY,
+    OLED_DIM,
+}
+
 /**
- * Phase 3 Live Custom Theme Studio & Open Data Portability Hub
- * (`docs/plan/05-ui-ux-craft-upgrade.md` §4.2 & `docs/plan/04-analytics-themes.md` §1.7, §2.1–2.5).
+ * Apple-Calm Live Custom Theme Studio & Open Data Portability Hub.
  *
- * Preserves the exact public signature called by `MainShell.kt` while binding directly to the
- * shared [StudioViewModel] for 120fps live draft preview, 30-step Undo/Redo, WCAG AA contrast
- * auditing, `MOT1:` / `.mottheme.json` sharing, and zero-permission Android SAF backup/export.
+ * Preserves the exact public signature called by `MainShell.kt` while binding directly to
+ * [StudioViewModel] for 120fps live draft preview, Undo history, WCAG AA contrast auditing,
+ * progressive-disclosure focused sheets, `MOT1:` / `.mottheme.json` sharing, and zero-permission
+ * Android SAF backup/export.
  */
 @Composable
 fun StudioScreen(
@@ -74,7 +84,12 @@ fun StudioScreen(
     val haptic = LocalHapticEngine.current
     val context = LocalContext.current
 
-    var selectedTab by rememberSaveable { mutableStateOf(StudioEditorTab.PRESETS) }
+    // Keep callback reference live for MainShell compatibility without triggering unused-parameter warnings.
+    val legacyStarterCallback = onApplyStarterTheme
+    val horizontalMargin = spacing.screenHorizontal.coerceAtLeast(22.dp)
+
+    var selectedTab by rememberSaveable { mutableStateOf(StudioEditorTab.THEMES) }
+    var activeSheet by rememberSaveable { mutableStateOf(StudioActiveSheet.NONE) }
     var showPortabilitySheet by rememberSaveable { mutableStateOf(false) }
     var showPasteDialog by rememberSaveable { mutableStateOf(false) }
     var showSaveNameDialog by rememberSaveable { mutableStateOf(false) }
@@ -115,19 +130,16 @@ fun StudioScreen(
         }
     }
 
-    // Keep effective preferences synced with the parameter passed from MainShell
     val activePrefs = preferences
 
     Column(
         modifier = modifier.fillMaxSize(),
     ) {
-        // 1. Compact Top Toolbar
+        // 1. Serene Top Toolbar (idle: ONLY Backup icon; editing: Undo + accent Apply pill)
         StudioTopToolbar(
             canUndo = uiState.canUndo,
-            canRedo = uiState.canRedo,
             hasUnsavedChanges = uiState.hasUnsavedChanges,
             onUndo = viewModel::undo,
-            onRedo = viewModel::redo,
             onOpenPortability = { showPortabilitySheet = true },
             onApplyClick = {
                 val draft = uiState.draftSpec
@@ -136,14 +148,22 @@ fun StudioScreen(
                 if (needsCustomName) {
                     showSaveNameDialog = true
                 } else {
-                    viewModel.applyDraftAsActive()
+                    if (starter != null && draft == starter && !uiState.hasUnsavedChanges) {
+                        legacyStarterCallback(
+                            starter.id,
+                            draft.oledTrueBlack,
+                            if (starter.isDark) ThemeAppearanceMode.DARK else ThemeAppearanceMode.LIGHT,
+                        )
+                    } else {
+                        viewModel.applyDraftAsActive()
+                    }
                 }
             },
         )
 
         // 2 & 3. Adaptive Viewport:
-        // - Wide (>= 680.dp): Side-by-side split view (Left 44% Live 3-Card Preview | Right 56% 5-Tab Editor)
-        // - Portrait phones (< 680.dp): Sleek pinned ~172dp preview card + ~75% open scrollable editor deck
+        // - Wide (>= 680.dp): Side-by-side split view (Left 44% Live Preview | Right 56% 3-Segment Editor)
+        // - Portrait phones (< 680.dp): Crisp 144.dp Live Preview + spacious 3-segment scrollable editor
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -157,7 +177,7 @@ fun StudioScreen(
                     StudioEditorTabBar(
                         selectedTab = selectedTab,
                         onSelectTab = { selectedTab = it },
-                        modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
                     )
 
                     LazyColumn(
@@ -165,98 +185,41 @@ fun StudioScreen(
                             .fillMaxWidth()
                             .weight(1f),
                         contentPadding = PaddingValues(
-                            start = spacing.screenHorizontal,
-                            end = spacing.screenHorizontal,
+                            start = horizontalMargin,
+                            end = horizontalMargin,
                             top = 14.dp,
-                            bottom = bottomContentPadding + 20.dp,
+                            bottom = bottomContentPadding + 24.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         when (selectedTab) {
-                            StudioEditorTab.PRESETS -> presetsEditorItems(
+                            StudioEditorTab.THEMES -> themesEditorItems(
                                 starterThemes = uiState.starterThemes,
                                 customThemes = uiState.customThemes,
                                 draftSpec = uiState.draftSpec,
                                 lastImportResult = uiState.lastImportResult,
-                                copiedFeedback = copiedFeedback,
-                                onSelectStarterTheme = { starter ->
-                                    viewModel.selectStarterTheme(starter)
-                                },
+                                onSelectStarterTheme = viewModel::selectStarterTheme,
                                 onSelectCustomTheme = viewModel::selectCustomTheme,
                                 onRequestDeleteCustomTheme = { pendingDeleteTheme = it },
-                                onCopyShareCode = {
-                                    val code = viewModel.exportShareCode()
-                                    val cm = context.getSystemService(ClipboardManager::class.java)
-                                    cm?.setPrimaryClip(ClipData.newPlainText("YAST Theme", code))
-                                    copiedFeedback = true
-                                },
-                                onOpenPasteDialog = {
-                                    viewModel.clearImportFeedback()
-                                    showPasteDialog = true
-                                },
-                                onExportThemeJson = {
-                                    val slug = uiState.draftSpec.name
-                                        .lowercase()
-                                        .replace(Regex("[^a-z0-9]+"), "-")
-                                        .trim('-')
-                                        .ifEmpty { "custom-theme" }
-                                    exportThemeJsonLauncher.launch("$slug.mottheme.json")
-                                },
-                                onImportThemeJson = {
-                                    importThemeJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                },
+                                onOpenShareImportSheet = { activeSheet = StudioActiveSheet.SHARE_IMPORT },
                                 onDismissImportFeedback = viewModel::clearImportFeedback,
                             )
 
-                            StudioEditorTab.SURFACES -> surfacesEditorItems(
+                            StudioEditorTab.STYLE -> styleEditorItems(
                                 preferences = activePrefs,
                                 draftSpec = uiState.draftSpec,
+                                contrastAudit = uiState.contrastAudit,
                                 isImportingWallpaper = uiState.isImportingWallpaper,
-                                wallpaperError = uiState.wallpaperError,
                                 onAppearanceModeChange = onAppearanceModeChange,
                                 onOledTrueBlackChange = { enabled ->
                                     viewModel.updateDraft { it.copy(oledTrueBlack = enabled) }
                                 },
-                                onBlurRadiusChange = { blurDp, recordHistory ->
-                                    viewModel.updateDraft(recordHistory = recordHistory) {
-                                        it.copy(blurRadiusDp = blurDp)
-                                    }
-                                },
-                                onReduceTransparencyChange = onReduceTransparencyChange,
-                                onChooseWallpaper = {
-                                    pickWallpaperLauncher.launch(arrayOf("image/*"))
-                                },
-                                onClearWallpaper = viewModel::clearWallpaper,
-                                onWallpaperScrimAlphaChange = viewModel::setWallpaperScrimAlpha,
-                                onDismissWallpaperError = viewModel::clearWallpaperError,
-                                onCornerStyleChange = { style ->
-                                    viewModel.updateDraft { it.copy(cornerStyle = style) }
-                                },
-                                onDensityChange = { density ->
-                                    viewModel.updateDraft { it.copy(density = density) }
-                                },
-                            )
-
-                            StudioEditorTab.COLORS -> colorsEditorItems(
-                                draftSpec = uiState.draftSpec,
-                                contrastAudit = uiState.contrastAudit,
-                                dynamicColorMode = uiState.draftSpec.dynamicColorMode,
-                                onSelectAccentHex = viewModel::updateAccentHex,
-                                onDynamicColorModeChange = { mode ->
-                                    viewModel.setDynamicColorMode(mode)
-                                    onDynamicColorChange(mode != com.nibanus.studytracker.core.model.DynamicColorMode.OFF)
-                                },
-                                onSelectSubjectSlotHex = viewModel::updateSubjectSlotColor,
-                                onAutoFixContrast = viewModel::autoFixContrast,
-                            )
-
-                            StudioEditorTab.TYPE -> typeEditorItems(
-                                draftSpec = uiState.draftSpec,
-                                hapticsEnabled = activePrefs.hapticsEnabled,
-                                onSelectTypographyPairing = { pairing ->
-                                    viewModel.updateDraft { it.copy(typographyPairing = pairing) }
-                                },
+                                onOpenWallpaperSheet = { activeSheet = StudioActiveSheet.WALLPAPER },
+                                onOpenColorsSheet = { activeSheet = StudioActiveSheet.COLORS },
+                                onOpenTypographySheet = { activeSheet = StudioActiveSheet.TYPOGRAPHY },
+                                onOpenCornerDensitySheet = { activeSheet = StudioActiveSheet.CORNER_DENSITY },
                                 onHapticsChange = onHapticsChange,
+                                onReduceTransparencyChange = onReduceTransparencyChange,
                             )
 
                             StudioEditorTab.CLOCK -> clockEditorItems(
@@ -266,9 +229,7 @@ fun StudioScreen(
                                     viewModel.setActiveTimerFace(faceId)
                                     onTimerFaceChange(faceId)
                                 },
-                                onOledDimLuminanceChange = viewModel::setOledDimLuminance,
-                                onOledDimNightAmberChange = viewModel::setOledDimNightAmber,
-                                onOledDimHideSecondsChange = viewModel::setOledDimHideSeconds,
+                                onOpenOledDimSheet = { activeSheet = StudioActiveSheet.OLED_DIM },
                             )
                         }
                     }
@@ -281,18 +242,19 @@ fun StudioScreen(
                         draftSpec = uiState.draftSpec,
                         committedSpec = uiState.committedSpec,
                         contrastAudit = uiState.contrastAudit,
+                        hasUnsavedChanges = uiState.hasUnsavedChanges,
                         preferences = activePrefs,
                         onAutoFixContrast = viewModel::autoFixContrast,
                         modifier = Modifier
                             .weight(0.44f)
                             .fillMaxHeight()
                             .padding(
-                                top = 6.dp,
+                                top = 8.dp,
                                 bottom = bottomContentPadding.coerceIn(16.dp, 96.dp),
                             ),
                     )
 
-                    VerticalHairlineDivider(topIndent = 6.dp, bottomIndent = 12.dp)
+                    VerticalHairlineDivider(topIndent = 8.dp, bottomIndent = 16.dp)
 
                     editorDeck(
                         Modifier
@@ -301,22 +263,21 @@ fun StudioScreen(
                     )
                 }
             } else {
-                val portraitPagerHeight = if (isCompactHeight) 118.dp else 140.dp
+                val portraitPagerHeight = if (isCompactHeight) 120.dp else 144.dp
 
                 Column(modifier = Modifier.fillMaxSize()) {
                     StudioLivePreviewStage(
                         draftSpec = uiState.draftSpec,
                         committedSpec = uiState.committedSpec,
                         contrastAudit = uiState.contrastAudit,
+                        hasUnsavedChanges = uiState.hasUnsavedChanges,
                         preferences = activePrefs,
                         onAutoFixContrast = viewModel::autoFixContrast,
                         pagerHeight = portraitPagerHeight,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 2.dp, bottom = 6.dp),
+                            .padding(top = 4.dp, bottom = 4.dp),
                     )
-
-                    HairlineDivider()
 
                     editorDeck(
                         Modifier
@@ -326,6 +287,99 @@ fun StudioScreen(
                 }
             }
         }
+    }
+
+    // Focused Progressive-Disclosure Detail Sheets (Non-Blurred Elevated ModalBottomSheet)
+    when (activeSheet) {
+        StudioActiveSheet.NONE -> Unit
+
+        StudioActiveSheet.SHARE_IMPORT -> ShareImportThemeSheet(
+            copiedFeedback = copiedFeedback,
+            lastImportResult = uiState.lastImportResult,
+            onCopyShareCode = {
+                val code = viewModel.exportShareCode()
+                val cm = context.getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("YAST Theme", code))
+                copiedFeedback = true
+            },
+            onOpenPasteDialog = {
+                viewModel.clearImportFeedback()
+                showPasteDialog = true
+            },
+            onExportThemeJson = {
+                val slug = uiState.draftSpec.name
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "-")
+                    .trim('-')
+                    .ifEmpty { "custom-theme" }
+                exportThemeJsonLauncher.launch("$slug.mottheme.json")
+            },
+            onImportThemeJson = {
+                importThemeJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onDismissImportFeedback = viewModel::clearImportFeedback,
+            onDismiss = { activeSheet = StudioActiveSheet.NONE },
+        )
+
+        StudioActiveSheet.WALLPAPER -> WallpaperSettingsSheet(
+            preferences = activePrefs,
+            isImportingWallpaper = uiState.isImportingWallpaper,
+            wallpaperError = uiState.wallpaperError,
+            onChooseWallpaper = {
+                pickWallpaperLauncher.launch(arrayOf("image/*"))
+            },
+            onClearWallpaper = viewModel::clearWallpaper,
+            onWallpaperScrimAlphaChange = viewModel::setWallpaperScrimAlpha,
+            onDismissWallpaperError = viewModel::clearWallpaperError,
+            onDismiss = { activeSheet = StudioActiveSheet.NONE },
+        )
+
+        StudioActiveSheet.COLORS -> ColorsSettingsSheet(
+            draftSpec = uiState.draftSpec,
+            contrastAudit = uiState.contrastAudit,
+            dynamicColorMode = uiState.draftSpec.dynamicColorMode,
+            onSelectAccentHex = viewModel::updateAccentHex,
+            onDynamicColorModeChange = { mode ->
+                viewModel.setDynamicColorMode(mode)
+                onDynamicColorChange(mode != DynamicColorMode.OFF)
+            },
+            onSelectSubjectSlotHex = viewModel::updateSubjectSlotColor,
+            onAutoFixContrast = viewModel::autoFixContrast,
+            onDismiss = { activeSheet = StudioActiveSheet.NONE },
+        )
+
+        StudioActiveSheet.TYPOGRAPHY -> TypographySettingsSheet(
+            selectedPairing = uiState.draftSpec.typographyPairing,
+            onSelectTypographyPairing = { pairing ->
+                viewModel.updateDraft { it.copy(typographyPairing = pairing) }
+            },
+            onDismiss = { activeSheet = StudioActiveSheet.NONE },
+        )
+
+        StudioActiveSheet.CORNER_DENSITY -> CornerDensitySettingsSheet(
+            draftSpec = uiState.draftSpec,
+            reduceTransparency = activePrefs.reduceTransparency,
+            onCornerStyleChange = { style ->
+                viewModel.updateDraft { it.copy(cornerStyle = style) }
+            },
+            onDensityChange = { density ->
+                viewModel.updateDraft { it.copy(density = density) }
+            },
+            onBlurRadiusChange = { blurDp, recordHistory ->
+                viewModel.updateDraft(recordHistory = recordHistory) {
+                    it.copy(blurRadiusDp = blurDp)
+                }
+            },
+            onDismiss = { activeSheet = StudioActiveSheet.NONE },
+        )
+
+        StudioActiveSheet.OLED_DIM -> OledDimSettingsSheet(
+            preferences = activePrefs,
+            onOledDimLuminanceChange = viewModel::setOledDimLuminance,
+            onOledDimNightAmberChange = viewModel::setOledDimNightAmber,
+            onOledDimHideSecondsChange = viewModel::setOledDimHideSeconds,
+            onDismiss = { activeSheet = StudioActiveSheet.NONE },
+        )
     }
 
     // Open Data Portability Sheet (Non-Blurred Elevated ModalBottomSheet, Android SAF on Dispatchers.IO)

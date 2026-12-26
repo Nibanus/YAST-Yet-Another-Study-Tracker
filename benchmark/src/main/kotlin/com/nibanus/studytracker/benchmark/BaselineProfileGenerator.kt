@@ -2,7 +2,6 @@ package com.nibanus.studytracker.benchmark
 
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.uiautomator.Direction
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,13 +60,11 @@ class BaselineProfileGenerator {
             tapClickableContentText("Week")
             flingVerticalRoundTrip()
 
-            // 5. Warm StudioScreen: Live Preview + horizontally scrollable Editor tabs
+            // 5. Warm StudioScreen: Live Preview + 3-segment Editor tabs (Themes | Style | Clock)
             tapBottomTab("Studio")
-            tapStudioEditorTab("Surfaces", Direction.RIGHT)
-            tapStudioEditorTab("Colors", Direction.RIGHT)
-            tapStudioEditorTab("Type", Direction.RIGHT)
-            tapStudioEditorTab("Clock", Direction.RIGHT)
-            tapStudioEditorTab("Presets", Direction.LEFT)
+            tapStudioEditorTab("Style")
+            tapStudioEditorTab("Clock")
+            tapStudioEditorTab("Themes")
 
             // 6. Return cleanly to Today
             tapBottomTab("Today")

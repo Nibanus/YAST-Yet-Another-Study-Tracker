@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,11 +25,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.MoreVert
@@ -64,7 +65,12 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,6 +88,7 @@ import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.SubjectTodayProgress
+import com.nibanus.studytracker.core.model.TimerDefaults
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.timer.LiveTimerState
@@ -91,7 +98,6 @@ import com.nibanus.studytracker.feature.planner.NoOpTodayPlannerActions
 import com.nibanus.studytracker.feature.planner.OemBatteryReliabilitySheet
 import com.nibanus.studytracker.feature.planner.PinnedDDayPill
 import com.nibanus.studytracker.feature.planner.QuickStartScopeSheet
-import com.nibanus.studytracker.feature.planner.QuietAddTaskRow
 import com.nibanus.studytracker.feature.planner.RestDayStatusPill
 import com.nibanus.studytracker.feature.planner.SubjectEditorSheet
 import com.nibanus.studytracker.feature.planner.SubjectManagerSheet
@@ -109,6 +115,7 @@ private val TODAY_HEADER_DATE_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
 
 private const val FOCUS_FEEL_AUTO_DISMISS_MS: Long = 30_000L
+private val CHECK_IN_ICON_BADGE_SHAPE = RoundedCornerShape(9.dp)
 
 /**
  * Primary Today / Timer Home screen (YAST v1.5).
@@ -118,7 +125,7 @@ private const val FOCUS_FEEL_AUTO_DISMISS_MS: Long = 30_000L
  *   all 1Hz chronometer loops, live goal ring progress, and live multi-segment progress bar stay
  *   strictly isolated inside leaf composables.
  * - Zero root `.background(palette.ground)` (painted once by `MainShell` / `RootBackgroundLayer`).
- * - Analytic rounded shapes (`shapes.card`, `0.5.dp` hairline border, zero blur, zero FBO expanders).
+ * - Pure tonal surfaces (`palette.raised`, analytic `shapes.card`, zero harsh outer borders, zero blur, zero FBO expanders).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -155,7 +162,6 @@ fun TodayScreen(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
-    val spacing = StudyTrackerThemeTokens.spacing
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
 
@@ -236,19 +242,23 @@ fun TodayScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = spacing.screenHorizontal,
-            end = spacing.screenHorizontal,
-            top = 16.dp,
+            start = 22.dp,
+            end = 22.dp,
+            top = 14.dp,
             bottom = bottomContentPadding,
         ),
     ) {
         // 1. Calm Header: Logical Date on left + 2 quiet icons on right (More + Settings)
         item(key = "today_header") {
+            val pinnedGoal = uiState.pinnedDDayGoal
+            val hasStatusBadges = pinnedGoal != null ||
+                uiState.isRestDay ||
+                uiState.preferences.dayResetMinutes > 0
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(bottom = 8.dp),
+                    .statusBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -432,118 +442,69 @@ fun TodayScreen(
                     }
                 }
 
-                // Contextual status & zero-friction optional Daily Check-In pill strip
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val checkInLabel = formatDailyCheckInPillText(uiState.todayCheckIn)
-                    val hasLoggedCheckIn = uiState.todayCheckIn != null
-                    Row(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .heightIn(min = 34.dp)
-                            .clip(shapes.pill)
-                            .background(
-                                if (hasLoggedCheckIn) palette.accentContainer.copy(alpha = 0.72f) else palette.raised,
-                            )
-                            .border(
-                                width = 0.5.dp,
-                                color = if (hasLoggedCheckIn) palette.accent.copy(alpha = 0.45f) else palette.hairline,
-                                shape = shapes.pill,
-                            )
-                            .tactilePressScale(pressedScale = 0.96f)
-                            .semantics {
-                                contentDescription = if (hasLoggedCheckIn) {
-                                    "Daily check-in logged: $checkInLabel. Tap to update."
-                                } else {
-                                    "Optional daily energy and sleep check-in"
-                                }
-                            }
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Open daily check-in",
-                            ) {
-                                haptic.subtleTap()
-                                showDailyCheckInSheet = true
-                            }
-                            .padding(horizontal = 11.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // Only show contextual status pills when genuinely active (keeps header serene!)
+                if (hasStatusBadges) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WbSunny,
-                            contentDescription = null,
-                            tint = if (hasLoggedCheckIn) palette.accent else palette.inkTertiary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = checkInLabel,
-                            style = typography.caption,
-                            color = if (hasLoggedCheckIn) palette.accent else palette.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    val pinnedGoal = uiState.pinnedDDayGoal
-                    if (pinnedGoal != null) {
-                        PinnedDDayPill(
-                            goal = pinnedGoal,
-                            todayKey = uiState.todayKey,
-                            onClick = {
-                                haptic.subtleTap()
-                                openDDayDirectlyToNew = false
-                                showDDayGoalsSheet = true
-                            },
-                        )
-                    }
-
-                    if (uiState.isRestDay) {
-                        RestDayStatusPill(
-                            onClick = {
-                                haptic.subtleTap()
-                                plannerActions.toggleTodayRestDay()
-                            },
-                        )
-                    }
-
-                    if (uiState.preferences.dayResetMinutes > 0) {
-                        val resetClockText = formatDayResetTime(uiState.preferences.dayResetMinutes)
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .heightIn(min = 34.dp)
-                                .clip(shapes.pill)
-                                .background(palette.elevated)
-                                .border(0.5.dp, palette.hairline, shapes.pill)
-                                .semantics {
-                                    contentDescription = "Study day resets at $resetClockText. Tap to configure."
-                                }
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = "Configure day reset hour",
-                                ) {
+                        if (pinnedGoal != null) {
+                            PinnedDDayPill(
+                                goal = pinnedGoal,
+                                todayKey = uiState.todayKey,
+                                onClick = {
                                     haptic.subtleTap()
-                                    showTimerSettingsSheet = true
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Resets $resetClockText",
-                                style = typography.caption,
-                                color = palette.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                    openDDayDirectlyToNew = false
+                                    showDDayGoalsSheet = true
+                                },
                             )
+                        }
+
+                        if (uiState.isRestDay) {
+                            RestDayStatusPill(
+                                onClick = {
+                                    haptic.subtleTap()
+                                    plannerActions.toggleTodayRestDay()
+                                },
+                            )
+                        }
+
+                        if (uiState.preferences.dayResetMinutes > 0) {
+                            val resetClockText = formatDayResetTime(uiState.preferences.dayResetMinutes)
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 34.dp)
+                                    .clip(shapes.pill)
+                                    .background(palette.raised)
+                                    .semantics {
+                                        contentDescription = "Study day resets at $resetClockText. Tap to configure."
+                                    }
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Configure day reset hour",
+                                    ) {
+                                        haptic.subtleTap()
+                                        showTimerSettingsSheet = true
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Resets $resetClockText",
+                                    style = typography.caption,
+                                    color = palette.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 2. Airy Hero Today Total (Digits w/ dimmed :SS + Crisp 52dp ConicalActivityRing + Subtle 4dp Hairline)
+        // 2. Serene Hero Today Total (24dp top / 28dp bottom breathing room + 52dp Ring + 3dp hairline)
         item(key = "today_hero") {
             TodayHeroSection(
                 todayCommittedTotalMs = uiState.todayCommittedTotalMs,
@@ -553,12 +514,11 @@ fun TodayScreen(
                 liveTimerState = liveTimerState,
                 clock = clock,
             )
-            Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // 3. Mode Selector (Stopwatch | Flowtime | Countdown) + compact inline parameter strip
+        // 3. Mode Selector (Stopwatch | Flowtime | Countdown) + whisper-quiet caption link
         item(key = "today_mode_selector") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SegmentedPillBar(
                     options = TimerMode.ACTIVE_MODES,
                     selectedOption = activeMode,
@@ -584,7 +544,7 @@ fun TodayScreen(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(26.dp))
         }
 
         // 3b. Optional, non-blocking post-session Focus Feel 1-tap inline chip bar (>= 1 min saved)
@@ -601,16 +561,16 @@ fun TodayScreen(
                         effectiveDismissFocusFeel()
                     },
                 )
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
 
-        // 4. Subjects Section Header (no eyebrow above!) + Manage shortcut
+        // 4. Subjects Section Header (calm sentence-case) + Manage shortcut
         item(key = "subjects_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp),
+                    .padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -629,7 +589,7 @@ fun TodayScreen(
                     Text(
                         text = "${uiState.subjectProgressList.size}",
                         style = typography.bodyCompact,
-                        color = palette.inkSecondary,
+                        color = palette.inkTertiary,
                         maxLines = 1,
                     )
                 }
@@ -658,15 +618,14 @@ fun TodayScreen(
             }
         }
 
-        // 5. Inset G2 Squircle Grouped Subject Rows (0.5dp hairline border, zero blur) or Editorial Empty State
+        // 5. Pure Tonal Inset Subjects Card (zero outer border, 72dp rows, 46dp hairline indent)
         if (uiState.isLoaded && uiState.subjectProgressList.isEmpty()) {
             item(key = "subjects_empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(shapes.card)
-                        .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, shapes.card),
+                        .background(palette.raised),
                 ) {
                     GeometricEmptyState(
                         headline = "No subjects yet",
@@ -684,8 +643,7 @@ fun TodayScreen(
                         .fillMaxWidth()
                         .clip(shapes.card)
                         .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, shapes.card)
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 4.dp),
                 ) {
                     uiState.subjectProgressList.forEachIndexed { index, item ->
                         key(item.subject.id) {
@@ -732,29 +690,28 @@ fun TodayScreen(
                             )
 
                             if (index < uiState.subjectProgressList.lastIndex) {
-                                HairlineDivider(startIndent = 42.dp)
+                                HairlineDivider(startIndent = 46.dp)
                             }
                         }
                     }
                 }
             }
 
-            // 6. + Add Subject action button
+            // 6. Calm borderless + Add Subject row
             item(key = "add_subject_button") {
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .clip(shapes.control)
+                        .heightIn(min = 54.dp)
+                        .clip(shapes.card)
                         .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, shapes.control)
-                        .tactilePressScale(pressedScale = 0.98f)
+                        .tactilePressScale(pressedScale = 0.985f)
                         .clickable(role = Role.Button) {
                             haptic.subtleTap()
                             showCreateSubjectSheet = true
                         }
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
@@ -762,7 +719,7 @@ fun TodayScreen(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = null,
                         tint = palette.accent,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -774,13 +731,91 @@ fun TodayScreen(
             }
         }
 
-        // 7 & 8. Calm Tasks Section: whisper-quiet single row when completely empty,
+        // 7. Quiet Secondary Control: Calm tonal Daily Check-in row (26dp section gap below Subjects)
+        item(key = "daily_check_in_row") {
+            Spacer(modifier = Modifier.height(26.dp))
+            val hasLoggedCheckIn = uiState.todayCheckIn != null
+            val statusSummary = if (hasLoggedCheckIn) {
+                formatDailyCheckInPillText(uiState.todayCheckIn)
+            } else {
+                "Energy & sleep"
+            }
+            val badgeTint = if (hasLoggedCheckIn) palette.accent else palette.warning
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp)
+                    .clip(shapes.card)
+                    .background(palette.raised)
+                    .tactilePressScale(pressedScale = 0.985f)
+                    .semantics {
+                        contentDescription = if (hasLoggedCheckIn) {
+                            "Daily Check-in logged: $statusSummary. Tap to update."
+                        } else {
+                            "Daily Check-in, energy and sleep. Optional."
+                        }
+                    }
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Open daily check-in",
+                    ) {
+                        haptic.subtleTap()
+                        showDailyCheckInSheet = true
+                    }
+                    .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CHECK_IN_ICON_BADGE_SHAPE)
+                        .background(badgeTint.copy(alpha = if (palette.isDark) 0.16f else 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WbSunny,
+                        contentDescription = null,
+                        tint = badgeTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Daily Check-in",
+                    style = typography.sectionLabel,
+                    color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = statusSummary,
+                    style = typography.bodyCompact.copy(fontSize = 14.sp),
+                    color = if (hasLoggedCheckIn) palette.accent else palette.inkSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = palette.inkTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        // 8. Calm Tasks Section: whisper-quiet "+ Add a task" when empty,
         // or full Yesterday's Unfinished tray + collapsible Today's Tasks checklist when populated.
         if (uiState.todayTodos.isEmpty() && uiState.yesterdayUnfinishedTodos.isEmpty()) {
             item(key = "today_todos_quiet_add") {
-                Spacer(modifier = Modifier.height(24.dp))
-                QuietAddTaskRow(
+                Spacer(modifier = Modifier.height(16.dp))
+                WhisperQuietAddTaskRow(
                     onClick = {
+                        haptic.subtleTap()
                         editingTodoId = null
                         showTodoEditorSheet = true
                     },
@@ -790,7 +825,7 @@ fun TodayScreen(
             // Explicit "Yesterday's Unfinished" Rollover Tray (never silently duplicates!)
             if (uiState.yesterdayUnfinishedTodos.isNotEmpty()) {
                 item(key = "yesterday_unfinished_tray") {
-                    Spacer(modifier = Modifier.height(28.dp))
+                    Spacer(modifier = Modifier.height(26.dp))
                     YesterdayUnfinishedTray(
                         todos = uiState.yesterdayUnfinishedTodos,
                         subjectsById = allSubjectsById,
@@ -822,8 +857,9 @@ fun TodayScreen(
                 if (uiState.todayTodos.isEmpty()) {
                     item(key = "today_todos_empty") {
                         Spacer(modifier = Modifier.height(8.dp))
-                        QuietAddTaskRow(
+                        WhisperQuietAddTaskRow(
                             onClick = {
+                                haptic.subtleTap()
                                 editingTodoId = null
                                 showTodoEditorSheet = true
                             },
@@ -837,7 +873,6 @@ fun TodayScreen(
                                 .fillMaxWidth()
                                 .clip(shapes.card)
                                 .background(palette.raised)
-                                .border(0.5.dp, palette.hairline, shapes.card)
                                 .padding(vertical = 6.dp),
                         ) {
                             uiState.todayTodos.forEachIndexed { index, todo ->
@@ -1105,8 +1140,8 @@ private fun TodayHeroSection(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer()
-            .padding(top = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(top = 24.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1138,7 +1173,7 @@ private fun TodayHeroSection(
             }
         }
 
-        // Leaf-isolated subtle 4dp live-updating multi-segment progress hairline
+        // Leaf-isolated whisper-thin 3dp live-updating multi-segment progress hairline
         LiveMultiSegmentProgressBar(
             subjects = subjects,
             todayCommittedTotalMs = todayCommittedTotalMs,
@@ -1146,7 +1181,7 @@ private fun TodayHeroSection(
             goalMs = goalMs,
             liveTimerState = liveTimerState,
             clock = clock,
-            height = 4.dp,
+            height = 3.dp,
         )
     }
 }
@@ -1160,40 +1195,84 @@ private fun ModeParameterStrip(
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
+    val clampedDivisor = preferences.flowtimeBreakDivisor.coerceIn(
+        TimerDefaults.MIN_FLOWTIME_BREAK_DIVISOR,
+        TimerDefaults.MAX_FLOWTIME_BREAK_DIVISOR,
+    )
 
-    val summary = when (mode.toActiveUiMode()) {
-        TimerMode.FLOWMODORO -> "Earned break: 1/${preferences.flowtimeBreakDivisor} of focus"
-        TimerMode.COUNTDOWN -> "${preferences.countdownDefaultMin}m countdown target"
+    val summaryPrefix = when (mode.toActiveUiMode()) {
+        TimerMode.FLOWMODORO -> "Earned break: 1/$clampedDivisor of focus"
+        TimerMode.COUNTDOWN -> "Default: ${preferences.countdownDefaultMin}m"
         else -> ""
     }
 
-    Row(
+    val styledCaption = remember(summaryPrefix, palette.inkSecondary, palette.accent) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = palette.inkSecondary)) {
+                append(summaryPrefix)
+                append(" · ")
+            }
+            withStyle(SpanStyle(color = palette.accent, fontWeight = FontWeight.Medium)) {
+                append("Edit")
+            }
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(shapes.chip)
+            .semantics {
+                contentDescription = "$summaryPrefix. Edit timer mode settings."
+            }
             .clickable(
                 role = Role.Button,
-                onClickLabel = "Configure timer mode settings",
+                onClickLabel = "Edit timer mode settings",
                 onClick = onOpenSettings,
             )
-            .padding(horizontal = 4.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = summary,
+            text = styledCaption,
             style = typography.bodyCompact,
-            color = palette.inkSecondary,
+            textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
         )
+    }
+}
+
+@Composable
+private fun WhisperQuietAddTaskRow(
+    onClick: () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shapes.control)
+            .tactilePressScale(pressedScale = 0.985f)
+            .semantics { contentDescription = "Add a task for today" }
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Add a task",
+                onClick = onClick,
+            )
+            .padding(horizontal = 6.dp, vertical = 12.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
         Text(
-            text = "Configure",
-            style = typography.label,
-            color = palette.accent,
+            text = "+ Add a task",
+            style = typography.bodyCompact.copy(fontSize = 14.sp),
+            color = palette.inkSecondary,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1213,9 +1292,8 @@ private fun PostSessionFocusFeelBar(
             .fillMaxWidth()
             .clip(shapes.card)
             .background(palette.raised)
-            .border(0.5.dp, palette.hairline, shapes.card)
-            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1260,7 +1338,7 @@ private fun PostSessionFocusFeelBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 6.dp),
+                .padding(end = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FocusFeel.entries.forEach { feel ->
@@ -1274,8 +1352,7 @@ private fun PostSessionFocusFeelBar(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .clip(shapes.pill)
-                        .background(palette.elevated)
-                        .border(0.5.dp, palette.hairline, shapes.pill)
+                        .background(if (palette.isDark) palette.elevated else palette.ground)
                         .tactilePressScale(pressedScale = 0.95f)
                         .clickable(role = Role.Button) { onSelectFeel(feel) }
                         .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -1322,14 +1399,14 @@ private fun SubjectTimerRow(
     val subjectSlot = StudyTrackerThemeTokens.subjectColorFor(item.subject.colorSlotIndex)
     val stackDurationBelow = LocalDensity.current.fontScale >= 1.35f
     val minRowHeight = if (activeDensity == StudyTrackerDensity.COMPACT) {
-        spacing.rowHeight.coerceAtLeast(56.dp)
+        spacing.rowHeight.coerceAtLeast(60.dp)
     } else {
-        spacing.rowHeight.coerceAtLeast(68.dp)
+        spacing.rowHeight.coerceAtLeast(72.dp)
     }
 
     val rowBackground by animateColorAsState(
         targetValue = if (isActiveSubject) {
-            subjectSlot.container.copy(alpha = if (palette.isDark) 0.45f else 0.55f)
+            subjectSlot.container.copy(alpha = if (palette.isDark) 0.40f else 0.50f)
         } else {
             Color.Transparent
         },
@@ -1341,14 +1418,12 @@ private fun SubjectTimerRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = minRowHeight)
-            .padding(horizontal = 6.dp, vertical = 3.dp)
-            .clip(shapes.control)
             .background(rowBackground)
-            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Leading subject dot + name/goal body (tap or long-press opens Quick Sub-Topic/Tag & Edit sheet)
+        // Leading 10dp subject dot + 16dp gap = exact 46dp hairline divider alignment with title
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -1361,7 +1436,7 @@ private fun SubjectTimerRow(
                 )
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             PulsingSubjectDot(
                 color = if (isActiveSubject && liveTimerState.isPaused) palette.warning else subjectSlot.accent,
@@ -1463,7 +1538,7 @@ private fun SubjectTimerRow(
             )
         }
 
-        // 48dp accessible touch target framing a crisp 38dp circular tactile Play/Pause button
+        // 48dp accessible touch target framing a crisp 44dp circular tactile Play/Pause button
         val actionLabel = when {
             isRunningThisSubject -> "Pause ${item.subject.name}"
             isActiveSubject -> "Resume ${item.subject.name}"
@@ -1484,21 +1559,15 @@ private fun SubjectTimerRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isRunningThisSubject) {
-                            subjectSlot.accent
-                        } else if (isActiveSubject) {
-                            subjectSlot.container
-                        } else {
-                            palette.elevated
+                        when {
+                            isRunningThisSubject -> subjectSlot.accent
+                            isActiveSubject -> subjectSlot.container
+                            palette.isDark -> palette.elevated
+                            else -> palette.ground
                         },
-                    )
-                    .border(
-                        width = 0.5.dp,
-                        color = if (isActiveSubject) subjectSlot.accent.copy(alpha = 0.5f) else palette.hairline,
-                        shape = CircleShape,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1510,7 +1579,7 @@ private fun SubjectTimerRow(
                         isActiveSubject -> subjectSlot.onContainer
                         else -> palette.inkPrimary
                     },
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
         }

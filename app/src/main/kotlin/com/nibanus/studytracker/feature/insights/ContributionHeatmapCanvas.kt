@@ -3,7 +3,6 @@ package com.nibanus.studytracker.feature.insights
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -154,9 +153,9 @@ fun ContributionHeatmapCanvas(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Header row: title + active day count + compact Goal | Adaptive toggle.
+        // Calm header row: concise title + active day count + tonal Goal | Adaptive toggle.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -167,10 +166,10 @@ fun ContributionHeatmapCanvas(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "Consistency Calendar",
+                    text = "Consistency",
                     style = typography.title,
                     color = palette.inkPrimary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val restSuffix = if (heatmap.restDaysCount > 0) {
@@ -179,10 +178,10 @@ fun ContributionHeatmapCanvas(
                     ""
                 }
                 Text(
-                    text = "${heatmap.activeDaysCount} active days · 16 weeks$restSuffix",
+                    text = "${heatmap.activeDaysCount} active days$restSuffix",
                     style = typography.caption,
                     color = palette.inkSecondary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -459,8 +458,7 @@ private fun HeatmapModeToggle(
         modifier = Modifier
             .clip(shapes.pill)
             .background(palette.elevated, shapes.pill)
-            .border(0.5.dp, palette.hairline, shapes.pill)
-            .padding(2.dp),
+            .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -586,8 +584,7 @@ private fun HeatmapFooterReadout(
                 .fillMaxWidth()
                 .clip(shapes.chip)
                 .background(palette.elevated, shapes.chip)
-                .border(0.5.dp, palette.hairline, shapes.chip)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {

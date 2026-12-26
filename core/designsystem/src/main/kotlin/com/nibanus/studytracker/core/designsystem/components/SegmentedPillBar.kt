@@ -22,8 +22,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -43,8 +45,10 @@ import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
  * - Isolates the sliding pill in its own `RenderNode` (`Modifier.graphicsLayer {}`) and caches
  *   all geometry, strokes, and specular rim [Brush]es in `drawWithCache` so sliding frames
  *   dirty only this `48.dp` control with zero per-frame allocations and zero label recompositions.
- * - Guarantees a full `>= 48.dp` accessible vertical touch target on every segment while
- *   visually framing a sleek `40.dp` pill track with crisp `0.5.dp` hairline & top-specular rim.
+ * - Uses pure borderless tonal contrast for the outer pill well (`palette.elevated` on dark,
+ *   soft paper well on light) paired with a crisp floating pill and a whisper-quiet `0.5.dp`
+ *   top specular sheen — zero wireframe border clutter.
+ * - Guarantees a full `>= 48.dp` accessible vertical touch target on every segment.
  * - Respects [LocalPrefersReducedMotion] by clamping spring overshoot to a critically damped settle.
  */
 @Composable
@@ -103,11 +107,14 @@ fun SegmentedPillBar(
         }
     }
 
-    val trackFill = palette.elevated
-    val trackBorder = palette.hairline
+    val trackFill = if (palette.isDark) {
+        palette.elevated
+    } else {
+        lerp(palette.ground, palette.interactive, 0.55f)
+    }
     val indicatorColor = if (palette.isDark) palette.interactive else palette.raised
-    val indicatorBorderTop = palette.specularTopEdge
-    val indicatorBorderBottom = palette.hairline
+    val indicatorSpecularTop = palette.specularTopEdge
+    val indicatorHairline = palette.hairline
 
     Row(
         modifier = modifier
@@ -117,19 +124,14 @@ fun SegmentedPillBar(
             .graphicsLayer {}
             .drawWithCache {
                 val count = options.size
-                val verticalTrackInset = 4.dp.toPx()
+                val verticalTrackInset = 3.dp.toPx()
                 val trackHeight = (size.height - verticalTrackInset * 2f).coerceAtLeast(24.dp.toPx())
                 val trackTop = (size.height - trackHeight) / 2f
                 val trackSize = Size(size.width, trackHeight)
                 val trackCorner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
                 val strokePx = 0.5.dp.toPx()
                 val halfStroke = strokePx * 0.5f
-                val hairlineStroke = Stroke(width = strokePx)
-                val trackBorderTopLeft = Offset(halfStroke, trackTop + halfStroke)
-                val trackBorderSize = Size(
-                    width = (size.width - strokePx).coerceAtLeast(0f),
-                    height = (trackHeight - strokePx).coerceAtLeast(0f),
-                )
+                val specularStroke = Stroke(width = strokePx)
 
                 val innerPadding = 3.dp.toPx()
                 val usableWidth = (size.width - innerPadding * 2f).coerceAtLeast(0f)
@@ -138,38 +140,45 @@ fun SegmentedPillBar(
                 val maxPillOffset = (usableWidth - segmentWidth).coerceAtLeast(0f)
                 val pillTop = trackTop + innerPadding
                 val pillCorner = CornerRadius(pillHeight / 2f, pillHeight / 2f)
+                val pillStrokeCorner = CornerRadius(
+                    x = (pillCorner.x - halfStroke).coerceAtLeast(0f),
+                    y = (pillCorner.y - halfStroke).coerceAtLeast(0f),
+                )
                 val pillSize = Size(segmentWidth, pillHeight)
                 val pillStrokeSize = Size(
                     width = (segmentWidth - strokePx).coerceAtLeast(0f),
                     height = (pillHeight - strokePx).coerceAtLeast(0f),
                 )
-                val rimBrush = Brush.verticalGradient(
-                    0.0f to indicatorBorderTop,
-                    0.45f to indicatorBorderBottom,
-                    1.0f to indicatorBorderBottom,
-                    startY = pillTop,
-                    endY = pillTop + pillHeight,
-                )
+                val pillRimBrush = if (palette.isDark) {
+                    Brush.verticalGradient(
+                        0.0f to indicatorSpecularTop,
+                        0.48f to indicatorHairline.copy(alpha = indicatorHairline.alpha * 0.45f),
+                        1.0f to Color.Transparent,
+                        startY = pillTop,
+                        endY = pillTop + pillHeight,
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0.0f to indicatorSpecularTop,
+                        0.38f to indicatorHairline,
+                        1.0f to indicatorHairline.copy(alpha = (indicatorHairline.alpha * 1.25f).coerceAtMost(0.11f)),
+                        startY = pillTop,
+                        endY = pillTop + pillHeight,
+                    )
+                }
 
                 onDrawBehind {
                     if (count <= 0) return@onDrawBehind
 
-                    // 1. Sleek 40dp visual pill track centered inside the 48dp accessible hit target.
+                    // 1. Borderless tonal pill well centered inside the 48dp accessible hit target.
                     drawRoundRect(
                         color = trackFill,
                         topLeft = Offset(0f, trackTop),
                         size = trackSize,
                         cornerRadius = trackCorner,
                     )
-                    drawRoundRect(
-                        color = trackBorder,
-                        topLeft = trackBorderTopLeft,
-                        size = trackBorderSize,
-                        cornerRadius = trackCorner,
-                        style = hairlineStroke,
-                    )
 
-                    // 2. Sliding spring pill indicator drawn strictly in draw phase (zero allocations).
+                    // 2. Sliding spring pill indicator with whisper-quiet 0.5dp top specular sheen.
                     val pillLeft = innerPadding + (animatedIndex.value * segmentWidth)
                         .coerceIn(0f, maxPillOffset)
 
@@ -180,11 +189,11 @@ fun SegmentedPillBar(
                         cornerRadius = pillCorner,
                     )
                     drawRoundRect(
-                        brush = rimBrush,
+                        brush = pillRimBrush,
                         topLeft = Offset(pillLeft + halfStroke, pillTop + halfStroke),
                         size = pillStrokeSize,
-                        cornerRadius = pillCorner,
-                        style = hairlineStroke,
+                        cornerRadius = pillStrokeCorner,
+                        style = specularStroke,
                     )
                 }
             }

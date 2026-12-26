@@ -1,9 +1,11 @@
 package com.nibanus.studytracker.feature.studio
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,11 +33,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -91,7 +89,6 @@ import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.theme.ThemeContrastAudit
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -101,17 +98,18 @@ import kotlinx.coroutines.launch
 private val PREVIEW_PAGE_LABELS = listOf("Today", "Focus", "Insights")
 
 /**
- * Compact top Studio toolbar:
- * Title (`Studio`), Undo/Redo buttons, Backup & Export action (opens [DataPortabilitySheet]),
- * and Apply/Save pill CTA highlighted when [hasUnsavedChanges] is true.
+ * Serene Apple-calm Studio top bar:
+ * - Left: calm `"Studio"` title.
+ * - Right (idle: `!hasUnsavedChanges && !canUndo`): **ONLY ONE clean Backup & Export icon**
+ *   (zero disabled Undo/Redo buttons, zero static `"Saved"` border pill).
+ * - Right (editing: `hasUnsavedChanges || canUndo`): smoothly reveals `Undo` + crisp accent
+ *   `Apply` pill alongside Backup & Export.
  */
 @Composable
 fun StudioTopToolbar(
     canUndo: Boolean,
-    canRedo: Boolean,
     hasUnsavedChanges: Boolean,
     onUndo: () -> Unit,
-    onRedo: () -> Unit,
     onOpenPortability: () -> Unit,
     onApplyClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -122,24 +120,21 @@ fun StudioTopToolbar(
     val spacing = StudyTrackerThemeTokens.spacing
     val haptic = LocalHapticEngine.current
 
-    val applyBg by animateColorAsState(
-        targetValue = if (hasUnsavedChanges) palette.accent else palette.raised,
-        animationSpec = tween(180, easing = StudyTrackerMotion.DecelerateEasing),
-        label = "studioApplyBg",
-    )
-    val applyFg by animateColorAsState(
-        targetValue = if (hasUnsavedChanges) palette.onAccent else palette.inkSecondary,
-        animationSpec = tween(180, easing = StudyTrackerMotion.DecelerateEasing),
-        label = "studioApplyFg",
-    )
+    val horizontalMargin = spacing.screenHorizontal.coerceAtLeast(22.dp)
+    val showEditActions = hasUnsavedChanges || canUndo
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(start = spacing.screenHorizontal, end = spacing.screenHorizontal, top = 2.dp, bottom = 2.dp),
+            .padding(
+                start = horizontalMargin,
+                end = horizontalMargin,
+                top = 8.dp,
+                bottom = 8.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             text = "Studio",
@@ -152,36 +147,28 @@ fun StudioTopToolbar(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            IconButton(
-                onClick = {
-                    haptic.subtleTap()
-                    onUndo()
-                },
-                enabled = canUndo,
+            AnimatedVisibility(
+                visible = showEditActions && canUndo,
+                enter = fadeIn(tween(180, easing = StudyTrackerMotion.DecelerateEasing)) +
+                    expandHorizontally(tween(180, easing = StudyTrackerMotion.DecelerateEasing)),
+                exit = fadeOut(tween(140, easing = StudyTrackerMotion.DecelerateEasing)) +
+                    shrinkHorizontally(tween(140, easing = StudyTrackerMotion.DecelerateEasing)),
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Undo,
-                    contentDescription = "Undo theme change",
-                    tint = if (canUndo) palette.inkPrimary else palette.inkTertiary.copy(alpha = 0.45f),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            IconButton(
-                onClick = {
-                    haptic.subtleTap()
-                    onRedo()
-                },
-                enabled = canRedo,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Redo,
-                    contentDescription = "Redo theme change",
-                    tint = if (canRedo) palette.inkPrimary else palette.inkTertiary.copy(alpha = 0.45f),
-                    modifier = Modifier.size(20.dp),
-                )
+                IconButton(
+                    onClick = {
+                        haptic.subtleTap()
+                        onUndo()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = "Undo theme change",
+                        tint = palette.inkPrimary,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
             }
 
             IconButton(
@@ -193,64 +180,69 @@ fun StudioTopToolbar(
                 Icon(
                     imageVector = Icons.Rounded.Inventory2,
                     contentDescription = "Backup and export data",
-                    tint = palette.inkPrimary,
-                    modifier = Modifier.size(20.dp),
+                    tint = palette.inkSecondary,
+                    modifier = Modifier.size(21.dp),
                 )
             }
 
-            Spacer(modifier = Modifier.width(2.dp))
-
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .heightIn(min = 38.dp)
-                    .clip(shapes.pill)
-                    .background(applyBg)
-                    .border(
-                        width = 0.5.dp,
-                        color = if (hasUnsavedChanges) Color.Transparent else palette.hairline,
-                        shape = shapes.pill,
-                    )
-                    .tactilePressScale(pressedScale = 0.95f)
-                    .semantics {
-                        contentDescription = if (hasUnsavedChanges) "Apply theme changes" else "Theme saved"
-                    }
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = if (hasUnsavedChanges) "Apply theme changes" else "Theme saved",
-                    ) {
-                        haptic.modeDetent()
-                        onApplyClick()
-                    }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
+            AnimatedVisibility(
+                visible = showEditActions,
+                enter = fadeIn(tween(180, easing = StudyTrackerMotion.DecelerateEasing)) +
+                    expandHorizontally(tween(180, easing = StudyTrackerMotion.DecelerateEasing)),
+                exit = fadeOut(tween(140, easing = StudyTrackerMotion.DecelerateEasing)) +
+                    shrinkHorizontally(tween(140, easing = StudyTrackerMotion.DecelerateEasing)),
             ) {
-                Text(
-                    text = if (hasUnsavedChanges) "Apply" else "Saved",
-                    style = typography.label,
-                    color = applyFg,
-                    maxLines = 1,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 38.dp)
+                            .clip(shapes.pill)
+                            .background(palette.accent)
+                            .tactilePressScale(pressedScale = 0.95f)
+                            .semantics {
+                                contentDescription = "Apply theme changes"
+                            }
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Apply theme changes",
+                            ) {
+                                haptic.modeDetent()
+                                onApplyClick()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Apply",
+                            style = typography.label,
+                            color = palette.onAccent,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 /**
- * Live Interactive Preview Stage (`docs/plan/05-ui-ux-craft-upgrade.md` §4.2).
+ * Calm Live Interactive Preview Stage:
  *
- * Hosts a swipeable 3-card [HorizontalPager] (`Today` | `Focus` | `Insights`) rendered inside a
- * live scoped [StudyTrackerTheme] driven directly from [draftSpec] (or [committedSpec] while the
- * user holds "Compare"), plus a slim single-row strip with page dots, Compare, and WCAG AA badge.
+ * Hosts a crisp `144.dp` swipeable 3-card [HorizontalPager] (`Today` | `Focus` | `Insights`)
+ * rendered inside a scoped [StudyTrackerTheme] driven directly from [draftSpec] (or
+ * [committedSpec] while holding `"Hold to compare"`), paired with quiet centered page dots.
  *
- * When [pagerHeight] is specified (portrait phones `< 680.dp`), pins to a sleek ~170dp–176dp
- * footprint (`140.dp` pager + slim controls row) so ~70%+ of the viewport stays open for editing.
+ * Technical contrast ratios stay completely hidden when WCAG AA passes; an amber
+ * `"Low contrast · Fix"` pill appears ONLY when `!contrastAudit.passesAll`.
  */
 @Composable
 fun StudioLivePreviewStage(
     draftSpec: ThemeSpecV1,
     committedSpec: ThemeSpecV1,
     contrastAudit: ThemeContrastAudit,
+    hasUnsavedChanges: Boolean,
     preferences: UserPreferences,
     onAutoFixContrast: () -> Unit,
     modifier: Modifier = Modifier,
@@ -263,6 +255,7 @@ fun StudioLivePreviewStage(
     val reduceTransparency = StudyTrackerThemeTokens.reduceTransparency
     val density = LocalDensity.current
 
+    val horizontalMargin = spacing.screenHorizontal.coerceAtLeast(22.dp)
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { PREVIEW_PAGE_LABELS.size })
     var isComparingOriginal by remember { mutableStateOf(false) }
 
@@ -279,8 +272,8 @@ fun StudioLivePreviewStage(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer()
-            .padding(horizontal = spacing.screenHorizontal),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = horizontalMargin),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Scoped live theme pager — NEVER reads pagerState.currentPage here so swiping
         // preview cards never recomposes StudyTrackerTheme or MaterialTheme mid-fling!
@@ -312,7 +305,7 @@ fun StudioLivePreviewStage(
                     HorizontalPager(
                         state = pagerState,
                         beyondViewportPageCount = 2,
-                        contentPadding = PaddingValues(horizontal = 2.dp),
+                        contentPadding = PaddingValues(horizontal = 0.dp),
                         pageSpacing = 12.dp,
                         modifier = Modifier.fillMaxSize(),
                     ) { page ->
@@ -335,7 +328,7 @@ fun StudioLivePreviewStage(
                 }
             }
 
-            // Floating ORIGINAL indicator pill while holding "Compare"
+            // Floating calm indicator while holding "Hold to compare"
             androidx.compose.animation.AnimatedVisibility(
                 visible = isComparingOriginal,
                 enter = fadeIn(tween(120)),
@@ -354,15 +347,10 @@ fun StudioLivePreviewStage(
                                 outerPalette.interactive.copy(alpha = 0.94f)
                             },
                         )
-                        .border(
-                            width = if (reduceTransparency) 1.dp else 0.5.dp,
-                            color = outerPalette.specularTopEdge,
-                            shape = outerShapes.pill,
-                        )
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = "ORIGINAL · ${committedSpec.name}",
+                        text = "Original · ${committedSpec.name}",
                         style = outerTypography.caption,
                         color = outerPalette.inkPrimary,
                         maxLines = 1,
@@ -372,9 +360,10 @@ fun StudioLivePreviewStage(
             }
         }
 
-        // Isolated footer strip: ONLY PreviewPageDotsIndicator reads pagerState.currentPage.
+        // Isolated footer strip: quiet centered dots + contextual compare / low-contrast cues ONLY.
         StudioPreviewFooterStrip(
             pagerState = pagerState,
+            hasUnsavedChanges = hasUnsavedChanges,
             isComparingOriginal = isComparingOriginal,
             onComparingChanged = { isComparingOriginal = it },
             contrastAudit = contrastAudit,
@@ -387,6 +376,7 @@ fun StudioLivePreviewStage(
 @Composable
 private fun StudioPreviewFooterStrip(
     pagerState: PagerState,
+    hasUnsavedChanges: Boolean,
     isComparingOriginal: Boolean,
     onComparingChanged: (Boolean) -> Unit,
     contrastAudit: ThemeContrastAudit,
@@ -397,36 +387,27 @@ private fun StudioPreviewFooterStrip(
     val outerShapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
 
+    val showLowContrastPill = !contrastAudit.passesAll
+
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        // 1. Isolated page dots + active page label leaf
+        // 1. Quiet centered page dots (isolated leaf reading pagerState.currentPage)
         PreviewPageDotsIndicator(pagerState = pagerState)
 
-        // 2. Press-and-hold "Compare" tactile pill + WCAG AA badge grouped cleanly
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        // 2. Subtle "Hold to compare" text cue ONLY when the user has unsaved edits
+        if (hasUnsavedChanges) {
             Box(
                 modifier = Modifier
                     .heightIn(min = 28.dp)
                     .clip(outerShapes.pill)
-                    .background(
-                        if (isComparingOriginal) outerPalette.accentContainer else outerPalette.raised,
-                    )
-                    .border(
-                        width = 0.5.dp,
-                        color = if (isComparingOriginal) outerPalette.accent else outerPalette.hairline,
-                        shape = outerShapes.pill,
-                    )
                     .semantics {
-                        contentDescription = "Hold to compare with saved original theme"
+                        contentDescription = "Hold to compare with saved theme"
                     }
                     .pointerInput(Unit) {
                         detectTapGestures(
@@ -441,36 +422,52 @@ private fun StudioPreviewFooterStrip(
                             },
                         )
                     }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Compare,
-                        contentDescription = null,
-                        tint = if (isComparingOriginal) outerPalette.accent else outerPalette.inkSecondary,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = if (isComparingOriginal) "Comparing" else "Compare",
-                        style = outerTypography.caption,
-                        color = if (isComparingOriginal) outerPalette.accent else outerPalette.inkSecondary,
-                        maxLines = 1,
-                    )
-                }
+                Text(
+                    text = if (isComparingOriginal) "Showing original" else "Hold to compare",
+                    style = outerTypography.caption,
+                    color = if (isComparingOriginal) outerPalette.accent else outerPalette.inkTertiary,
+                    maxLines = 1,
+                )
             }
+        }
 
-            // 3. Live WCAG 2.1 AA Contrast Badge + 1-tap Auto-Fix
-            ContrastBadgePill(
-                contrastAudit = contrastAudit,
-                onAutoFixContrast = {
-                    haptic.modeDetent()
-                    onAutoFixContrast()
-                },
-            )
+        // 3. Amber "Low contrast · Fix" pill ONLY when contrast fails WCAG AA
+        if (showLowContrastPill) {
+            Row(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 28.dp)
+                    .clip(outerShapes.pill)
+                    .background(outerPalette.warning.copy(alpha = 0.16f))
+                    .tactilePressScale(pressedScale = 0.95f)
+                    .semantics { contentDescription = "Low contrast, tap to auto-fix" }
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Auto-fix low contrast",
+                    ) {
+                        haptic.modeDetent()
+                        onAutoFixContrast()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = outerPalette.warning,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = "Low contrast · Fix",
+                    style = outerTypography.caption,
+                    color = outerPalette.warning,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -480,7 +477,6 @@ private fun PreviewPageDotsIndicator(
     pagerState: PagerState,
 ) {
     val outerPalette = StudyTrackerThemeTokens.palette
-    val outerTypography = StudyTrackerThemeTokens.typography
     val reducedMotion = LocalPrefersReducedMotion.current
     val haptic = LocalHapticEngine.current
     val scope = rememberCoroutineScope()
@@ -492,10 +488,10 @@ private fun PreviewPageDotsIndicator(
     ) {
         PREVIEW_PAGE_LABELS.forEachIndexed { index, label ->
             val isSelected = currentPage == index
-            val dotWidth = if (isSelected) 16.dp else 6.dp
+            val dotWidth = if (isSelected) 16.dp else 5.dp
             Box(
                 modifier = Modifier
-                    .heightIn(min = 28.dp)
+                    .heightIn(min = 24.dp)
                     .clip(CircleShape)
                     .semantics {
                         selected = isSelected
@@ -523,93 +519,8 @@ private fun PreviewPageDotsIndicator(
                         .width(dotWidth)
                         .clip(CircleShape)
                         .background(
-                            if (isSelected) outerPalette.accent else outerPalette.inkTertiary.copy(alpha = 0.4f),
+                            if (isSelected) outerPalette.accent else outerPalette.inkTertiary.copy(alpha = 0.35f),
                         ),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = PREVIEW_PAGE_LABELS[currentPage],
-            style = outerTypography.caption,
-            color = outerPalette.inkSecondary,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun ContrastBadgePill(
-    contrastAudit: ThemeContrastAudit,
-    onAutoFixContrast: () -> Unit,
-) {
-    val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
-    val shapes = StudyTrackerThemeTokens.shapes
-
-    if (contrastAudit.passesAll) {
-        val ratioLabel = String.format(Locale.US, "AA %.1f:1", contrastAudit.primaryTextRatio)
-        Row(
-            modifier = Modifier
-                .heightIn(min = 28.dp)
-                .clip(shapes.pill)
-                .background(palette.positive.copy(alpha = 0.14f))
-                .border(0.5.dp, palette.positive.copy(alpha = 0.35f), shapes.pill)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                text = ratioLabel,
-                style = typography.caption,
-                color = palette.positive,
-                maxLines = 1,
-            )
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = "Passes WCAG AA",
-                tint = palette.positive,
-                modifier = Modifier.size(12.dp),
-            )
-        }
-    } else {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .heightIn(min = 28.dp)
-                    .clip(shapes.pill)
-                    .background(palette.warning.copy(alpha = 0.16f))
-                    .border(0.5.dp, palette.warning.copy(alpha = 0.45f), shapes.pill)
-                    .semantics { contentDescription = "Auto-fix WCAG contrast warnings" }
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "Auto-fix contrast warnings",
-                        onClick = onAutoFixContrast,
-                    )
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
-                    contentDescription = null,
-                    tint = palette.warning,
-                    modifier = Modifier.size(12.dp),
-                )
-                Text(
-                    text = "Auto-Fix",
-                    style = typography.caption,
-                    color = palette.warning,
-                    maxLines = 1,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.AutoFixHigh,
-                    contentDescription = null,
-                    tint = palette.warning,
-                    modifier = Modifier.size(12.dp),
                 )
             }
         }
@@ -638,13 +549,12 @@ private fun MiniTodayPreviewCard(
             .graphicsLayer()
             .clip(shapes.card)
             .background(palette.ground)
-            .border(0.75.dp, palette.specularTopEdge, shapes.card),
+            .border(0.5.dp, palette.hairline, shapes.card),
     ) {
-        // Underlying miniature Today content (zero nested hazeSource & zero BoxWithConstraints overhead)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = if (isCompactCard) 10.dp else 12.dp),
+                .padding(horizontal = 16.dp, vertical = if (isCompactCard) 10.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (isCompactCard) 6.dp else 8.dp),
         ) {
             Row(
@@ -654,7 +564,7 @@ private fun MiniTodayPreviewCard(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = "TODAY · ${spec.name.uppercase(Locale.US)}",
+                        text = spec.name,
                         style = typography.caption,
                         color = palette.inkTertiary,
                         maxLines = 1,
@@ -686,13 +596,12 @@ private fun MiniTodayPreviewCard(
                 }
             }
 
-            // Miniature inset grouped subject card
+            // Miniature tonal inset subject card (no outer border)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(shapes.control)
                     .background(palette.raised)
-                    .border(0.5.dp, palette.hairline, shapes.control)
                     .padding(horizontal = 10.dp, vertical = if (isCompactCard) 5.dp else 6.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -847,8 +756,8 @@ private fun MiniFocusPreviewCard(
             .graphicsLayer()
             .clip(shapes.card)
             .background(stageBackground)
-            .border(0.75.dp, palette.specularTopEdge, shapes.card)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .border(0.5.dp, palette.hairline, shapes.card)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         when (activeFace) {
             TimerFaceId.SWISS_MINIMALIST -> {
@@ -895,7 +804,6 @@ private fun MiniFocusPreviewCard(
                     )
                 }
 
-                // Bottom whisper-thin progress hairline
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -988,8 +896,8 @@ private fun MiniFocusPreviewCard(
                                 color = palette.inkPrimary,
                             )
                             Text(
-                                text = "CHRONO",
-                                style = typography.caption.copy(fontSize = 8.sp),
+                                text = "Chrono",
+                                style = typography.caption.copy(fontSize = 9.sp),
                                 color = palette.inkTertiary,
                             )
                         }
@@ -1024,7 +932,7 @@ private fun MiniFocusPreviewCard(
                         color = dimInk,
                     )
                     Text(
-                        text = "OLED DIM · ${(lum * 100f).roundToInt()}%${if (preferences.oledDimNightAmber) " · AMBER" else ""}",
+                        text = "OLED Dim · ${(lum * 100f).roundToInt()}%${if (preferences.oledDimNightAmber) " · Amber" else ""}",
                         style = typography.caption.copy(fontSize = 10.sp),
                         color = dimInk.copy(alpha = (lum * 0.9f).coerceAtLeast(0.18f)),
                     )
@@ -1094,7 +1002,6 @@ private fun MiniFocusPreviewCard(
                                     .size(width = cardWidth, height = cardHeight)
                                     .clip(shapes.control)
                                     .background(flapBrush)
-                                    .border(0.75.dp, palette.specularTopEdge, shapes.control)
                                     .drawWithContent {
                                         drawContent()
                                         val midY = size.height * 0.5f
@@ -1156,7 +1063,7 @@ private fun MiniFocusPreviewCard(
                         color = palette.inkPrimary,
                     )
                     Text(
-                        text = activeFace.name.replace('_', ' '),
+                        text = "Editorial",
                         style = typography.caption,
                         color = palette.inkTertiary,
                     )
@@ -1167,7 +1074,7 @@ private fun MiniFocusPreviewCard(
 }
 
 /**
- * Preview Card 3 (`Insights`): Mini squircle bar chart + 5-tier heatmap strip tinted with
+ * Preview Card 3 (`Insights`): Mini analytic bar chart + 5-tier heatmap strip tinted with
  * the draft's 12-slot OKLCH palette so chart legibility is verified live.
  */
 @Composable
@@ -1194,11 +1101,10 @@ private fun MiniInsightsPreviewCard(
             .graphicsLayer()
             .clip(shapes.card)
             .background(palette.ground)
-            .border(0.75.dp, palette.specularTopEdge, shapes.card)
-            .padding(horizontal = 14.dp, vertical = if (isCompactCard) 10.dp else 12.dp),
+            .border(0.5.dp, palette.hairline, shapes.card)
+            .padding(horizontal = 16.dp, vertical = if (isCompactCard) 10.dp else 12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Header metrics
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1206,7 +1112,7 @@ private fun MiniInsightsPreviewCard(
         ) {
             Column {
                 Text(
-                    text = "INSIGHTS · WEEK",
+                    text = "This week",
                     style = typography.caption,
                     color = palette.inkTertiary,
                 )
@@ -1244,7 +1150,6 @@ private fun MiniInsightsPreviewCard(
             val barWidth = ((size.width - gapPx * (count - 1)) / count).coerceAtLeast(4f)
             val cornerPx = (shapes.tileCornerDp.toPx() * 0.7f).coerceIn(2f, barWidth / 2f)
 
-            // Horizontal goal reference line
             val goalY = size.height * 0.25f
             drawLine(
                 color = palette.inkTertiary.copy(alpha = 0.35f),
