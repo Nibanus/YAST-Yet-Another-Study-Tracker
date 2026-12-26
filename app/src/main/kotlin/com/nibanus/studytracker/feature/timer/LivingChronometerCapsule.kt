@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -26,13 +25,18 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -42,7 +46,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nibanus.studytracker.core.designsystem.components.DEFAULT_HOLD_CONFIRM_DURATION_MS
 import com.nibanus.studytracker.core.designsystem.components.FrostedSurface
+import com.nibanus.studytracker.core.designsystem.components.HoldToConfirmButton
 import com.nibanus.studytracker.core.designsystem.components.LocalHazeState
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
@@ -52,9 +58,9 @@ import com.nibanus.studytracker.core.designsystem.motion.respectingReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.rubberBandOffset
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Shared-element keys linking [LivingChronometerCapsule] <-> [FocusModeScreen]. */
@@ -67,13 +73,14 @@ object TimerMorphKeys {
 
 /**
  * Signature floating chronometer capsule hovering `10.dp` above the bottom nav bar inside
- * [FrostedSurface] (`<= 20.dp` blur) whenever a study session or break is active.
+ * [FrostedSurface] (`<= 20.dp` blur, G2 squircle, subtle ambient subject glow) whenever a
+ * study session or break is active.
  *
- * Supports:
- * - 1-tap expand OR 1:1 upward drag + momentum projection into full-screen [FocusModeScreen]
- *   via [SharedTransitionScope.sharedBounds] (`SpringMorph`).
- * - Rubber-band downward protection while running (prevents accidental session loss) and
- *   drag-down save/close while paused.
+ * Consumer craft protections & polish:
+ * - Centered top grabber pill signaling 1:1 upward swipe into full-screen [FocusModeScreen].
+ * - `600 ms` [HoldToConfirmButton] Stop protection with radial progress ring, progressive haptic
+ *   ticks, and gentle `"Hold to stop"` micro-hint on stray single-taps.
+ * - Razor-thin `2.dp` bottom live progress hairline for Pomodoro / Countdown / Break sessions.
  * - Isolated leaf 1Hz chronometer ticking via [LiveSessionClockText].
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -90,14 +97,23 @@ fun LivingChronometerCapsule(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
     val reducedMotion = LocalPrefersReducedMotion.current
     val hazeState = LocalHazeState.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
-    val subjectSlot = subjectColorForSlot(liveTimerState.subjectColorSlot, palette.isDark)
-    val capsuleShape = RoundedCornerShape(28.dp)
+    val subjectSlot = StudyTrackerThemeTokens.subjectColorFor(liveTimerState.subjectColorSlot)
+    val capsuleShape = shapes.capsule
+
+    var showHoldStopHint by remember { mutableStateOf(false) }
+    LaunchedEffect(showHoldStopHint) {
+        if (showHoldStopHint) {
+            delay(1_800L)
+            showHoldStopHint = false
+        }
+    }
 
     val dragOffsetY = remember { Animatable(0f) }
     val expandThresholdPx = with(density) { 68.dp.toPx() }
@@ -105,11 +121,20 @@ fun LivingChronometerCapsule(
     val upVelocityThresholdPx = with(density) { 900.dp.toPx() }
     val rubberBandDimPx = with(density) { 96.dp.toPx() }
 
-    val statusBadge: Pair<String, androidx.compose.ui.graphics.Color>? = when {
+    val statusBadge: Pair<String, Color>? = when {
+        showHoldStopHint -> "HOLD TO STOP" to palette.danger
         liveTimerState.isBreak -> "BREAK" to palette.positive
         liveTimerState.isOvertime -> "OVERTIME" to palette.warning
         liveTimerState.isPaused -> "PAUSED" to palette.warning
         else -> null
+    }
+
+    val ambientGlow = if (liveTimerState.isRunning && !liveTimerState.isBreak) {
+        subjectSlot.glow.copy(alpha = if (palette.isDark) 0.24f else 0.16f)
+    } else if (liveTimerState.isBreak) {
+        palette.positive.copy(alpha = if (palette.isDark) 0.20f else 0.14f)
+    } else {
+        Color.Transparent
     }
 
     val morphBoundsSpec = remember(reducedMotion) {
@@ -120,16 +145,17 @@ fun LivingChronometerCapsule(
         FrostedSurface(
             hazeState = hazeState,
             shape = capsuleShape,
-            blurRadius = 18.dp,
+            blurRadius = StudyTrackerThemeTokens.blurRadius,
             borderColor = if (liveTimerState.isPaused) {
-                palette.warning.copy(alpha = 0.40f)
+                palette.warning.copy(alpha = 0.42f)
             } else {
                 palette.hairline
             },
+            ambientGlowColor = ambientGlow,
             modifier = modifier
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(64.dp)
                 .sharedBounds(
                     sharedContentState = rememberSharedContentState(key = TimerMorphKeys.CONTAINER),
                     animatedVisibilityScope = animatedVisibilityScope,
@@ -223,15 +249,25 @@ fun LivingChronometerCapsule(
                     onExpandFocusMode()
                 },
         ) {
+            // Subtle centered top grabber pill hinting swipe-up to Focus Mode
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 4.dp)
+                    .size(width = 22.dp, height = 2.5.dp)
+                    .clip(shapes.pill)
+                    .background(palette.inkTertiary.copy(alpha = 0.36f)),
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(60.dp)
+                    .height(64.dp)
                     .padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Subject dot + title + optional status badge
+                // Subject dot + title + optional status / hold-stop cue
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -331,26 +367,24 @@ fun LivingChronometerCapsule(
                     }
                 }
 
-                // Trailing Stop (48dp target)
+                // Trailing Hold-to-Stop (600ms radial safety ring, 48dp accessible touch box)
                 Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .tactilePressScale(pressedScale = 0.90f)
-                        .semantics { contentDescription = "Stop timer" }
-                        .clickable(role = Role.Button) {
-                            haptic.timerStop()
-                            onStop()
-                        },
+                    modifier = Modifier.size(48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(palette.interactive.copy(alpha = 0.72f))
-                            .border(0.5.dp, palette.hairline, CircleShape),
-                        contentAlignment = Alignment.Center,
+                    HoldToConfirmButton(
+                        onConfirm = onStop,
+                        holdDurationMs = DEFAULT_HOLD_CONFIRM_DURATION_MS,
+                        size = 38.dp,
+                        ringStrokeWidth = 2.5.dp,
+                        ringColor = palette.danger,
+                        trackColor = palette.danger.copy(alpha = 0.22f),
+                        containerColor = palette.interactive.copy(alpha = 0.78f),
+                        contentDescription = "Hold to stop and save session",
+                        onShortTap = {
+                            haptic.subtleTap()
+                            showHoldStopHint = true
+                        },
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Stop,
@@ -360,6 +394,25 @@ fun LivingChronometerCapsule(
                         )
                     }
                 }
+            }
+
+            // Razor-thin bottom Pomodoro / Countdown / Break progress hairline
+            if (liveTimerState.targetDurationMs != null && liveTimerState.targetDurationMs!! > 0L) {
+                LiveTargetProgressBar(
+                    liveTimerState = liveTimerState,
+                    clock = clock,
+                    activeColor = when {
+                        liveTimerState.isBreak -> palette.positive
+                        liveTimerState.isOvertime -> palette.warning
+                        else -> subjectSlot.accent
+                    },
+                    trackColor = palette.hairline.copy(alpha = 0.45f),
+                    height = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                )
             }
         }
     }

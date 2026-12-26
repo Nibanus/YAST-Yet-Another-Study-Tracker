@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -67,12 +66,13 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nibanus.studytracker.core.designsystem.components.EmptyStateMotif
+import com.nibanus.studytracker.core.designsystem.components.GeometricEmptyState
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.SUBJECT_COLOR_SLOT_COUNT
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
 import com.nibanus.studytracker.core.model.DDayGoal
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.Subject
@@ -123,6 +123,7 @@ fun PinnedDDayPill(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val countdown = remember(goal.targetDayKey, todayKey) {
         goal.formatCountdownLabel(todayKey)
     }
@@ -133,9 +134,9 @@ fun PinnedDDayPill(
     Row(
         modifier = modifier
             .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shapes.pill)
             .background(palette.raised)
-            .border(0.5.dp, palette.hairline, RoundedCornerShape(999.dp))
+            .border(0.5.dp, palette.hairline, shapes.pill)
             .tactilePressScale(pressedScale = 0.96f)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -170,7 +171,7 @@ fun PinnedDDayPill(
 }
 
 /**
- * Quiet "+ D-Day" trigger pill shown in Today's top strip when no goal is currently pinned.
+ * Quiet "+ D-Day" trigger pill available for optional compact headers.
  */
 @Composable
 fun AddDDayPill(
@@ -179,13 +180,14 @@ fun AddDDayPill(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
 
     Row(
         modifier = modifier
             .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shapes.pill)
             .background(palette.elevated)
-            .border(0.5.dp, palette.hairline, RoundedCornerShape(999.dp))
+            .border(0.5.dp, palette.hairline, shapes.pill)
             .tactilePressScale(pressedScale = 0.96f)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -208,9 +210,8 @@ fun AddDDayPill(
 }
 
 /**
- * Non-blurred modal bottom sheet for managing D-Day Goals:
- * list all goals, pin/unpin to Today & widgets, create/edit/delete goals with Material 3
- * DatePickerDialog (`StudyDayKey`), optional cumulative target hours, and multi-subject linking.
+ * Non-blurred modal bottom sheet for managing D-Day Goals with G2 squircle grouping and
+ * editorial [GeometricEmptyState].
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -234,6 +235,7 @@ fun DDayGoalsSheet(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -250,7 +252,7 @@ fun DDayGoalsSheet(
         containerColor = if (palette.isDark) palette.elevated else palette.raised,
         contentColor = palette.inkPrimary,
         scrimColor = palette.scrim,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = shapes.sheet,
     ) {
         if (isEditing) {
             DDayGoalEditorContent(
@@ -301,7 +303,7 @@ fun DDayGoalsSheet(
                     Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(shapes.pill)
                             .background(palette.accentContainer)
                             .tactilePressScale(pressedScale = 0.94f)
                             .clickable(role = Role.Button) {
@@ -332,20 +334,33 @@ fun DDayGoalsSheet(
                 }
 
                 if (goals.isEmpty()) {
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .clip(shapes.card)
+                            .background(palette.ground.copy(alpha = if (palette.isDark) 0.45f else 0.55f))
+                            .border(0.5.dp, palette.hairline, shapes.card),
                     ) {
-                        Text(
-                            text = "Track exam dates, milestones, and cumulative hour targets. Pin one to show a countdown on Today and your Home Screen widget.",
-                            style = typography.body,
-                            color = palette.inkSecondary,
+                        GeometricEmptyState(
+                            headline = "No D-Day goals yet",
+                            supportingText = "Track exam dates, milestones, and cumulative hour targets. Pin one to Today and your Home Screen widget.",
+                            motif = EmptyStateMotif.CHRONOMETER_DIAL,
+                            actionLabel = "Create D-Day",
+                            onActionClick = {
+                                editingGoalId = null
+                                isEditing = true
+                            },
                         )
                     }
                 } else {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shapes.card)
+                            .background(palette.ground.copy(alpha = if (palette.isDark) 0.45f else 0.55f))
+                            .border(0.5.dp, palette.hairline, shapes.card)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
                         goals.forEachIndexed { index, goal ->
                             val countdown = goal.formatCountdownLabel(todayKey)
                             val dateFormatted = remember(goal.targetDayKey) {
@@ -371,12 +386,11 @@ fun DDayGoalsSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                // Countdown badge
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(shapes.chip)
                                         .background(goalColor.copy(alpha = if (palette.isDark) 0.18f else 0.12f))
-                                        .border(0.5.dp, goalColor.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                        .border(0.5.dp, goalColor.copy(alpha = 0.45f), shapes.chip)
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -421,7 +435,6 @@ fun DDayGoalsSheet(
                                     )
                                 }
 
-                                // Pin / Unpin toggle
                                 Box(
                                     modifier = Modifier
                                         .size(48.dp)
@@ -448,7 +461,6 @@ fun DDayGoalsSheet(
                                     )
                                 }
 
-                                // Edit icon
                                 Box(
                                     modifier = Modifier
                                         .size(48.dp)
@@ -503,6 +515,7 @@ private fun DDayGoalEditorContent(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
 
     var title by rememberSaveable(existingGoal?.id) { mutableStateOf(existingGoal?.title.orEmpty()) }
@@ -546,7 +559,7 @@ private fun DDayGoalEditorContent(
     val formattedTargetDate = remember(targetDayKey) {
         targetDayKey.toLocalDate().format(DDAY_TARGET_DATE_FORMAT)
     }
-    val selectedSlotColor = subjectColorForSlot(selectedColorSlot, palette.isDark)
+    val selectedSlotColor = StudyTrackerThemeTokens.subjectColorFor(selectedColorSlot)
     val parsedTargetHours = targetHoursText.trim().toDoubleOrNull()?.takeIf { it > 0.0 }
     val canSubmit = title.trim().isNotEmpty()
 
@@ -612,7 +625,7 @@ private fun DDayGoalEditorContent(
                 )
             },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = shapes.control,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = selectedSlotColor.accent,
                 unfocusedBorderColor = palette.hairline,
@@ -651,9 +664,9 @@ private fun DDayGoalEditorContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(shapes.control)
                     .background(palette.interactive.copy(alpha = 0.55f))
-                    .border(0.5.dp, palette.hairline, RoundedCornerShape(14.dp))
+                    .border(0.5.dp, palette.hairline, shapes.control)
                     .tactilePressScale(pressedScale = 0.985f)
                     .clickable(role = Role.Button) {
                         haptic.subtleTap()
@@ -697,14 +710,14 @@ private fun DDayGoalEditorContent(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(shapes.chip)
                             .background(
                                 if (isSelected) selectedSlotColor.container else palette.interactive.copy(alpha = 0.45f),
                             )
                             .border(
                                 width = if (isSelected) 1.dp else 0.5.dp,
                                 color = if (isSelected) selectedSlotColor.accent else palette.hairline,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = shapes.chip,
                             )
                             .tactilePressScale(pressedScale = 0.96f)
                             .clickable(role = Role.Button) {
@@ -741,14 +754,14 @@ private fun DDayGoalEditorContent(
                     Box(
                         modifier = Modifier
                             .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(shapes.chip)
                             .background(
                                 if (isSelected) selectedSlotColor.container else palette.interactive.copy(alpha = 0.55f),
                             )
                             .border(
                                 width = if (isSelected) 1.dp else 0.5.dp,
                                 color = if (isSelected) selectedSlotColor.accent else palette.hairline,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = shapes.chip,
                             )
                             .tactilePressScale(pressedScale = 0.96f)
                             .clickable(role = Role.RadioButton) {
@@ -788,7 +801,7 @@ private fun DDayGoalEditorContent(
                     )
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = shapes.control,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = selectedSlotColor.accent,
                     unfocusedBorderColor = palette.hairline,
@@ -824,14 +837,14 @@ private fun DDayGoalEditorContent(
                     Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(shapes.control)
                             .background(
                                 if (allSelected) palette.accentContainer else palette.interactive.copy(alpha = 0.55f),
                             )
                             .border(
                                 width = if (allSelected) 1.dp else 0.5.dp,
                                 color = if (allSelected) palette.accent else palette.hairline,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = shapes.control,
                             )
                             .tactilePressScale(pressedScale = 0.96f)
                             .clickable(role = Role.Checkbox) {
@@ -849,19 +862,19 @@ private fun DDayGoalEditorContent(
                     }
 
                     activeSubjects.forEach { subject ->
-                        val slot = subjectColorForSlot(subject.colorSlotIndex, palette.isDark)
+                        val slot = StudyTrackerThemeTokens.subjectColorFor(subject.colorSlotIndex)
                         val isLinked = subject.id in selectedSubjectIds
                         Row(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(shapes.control)
                                 .background(
                                     if (isLinked) slot.container else palette.interactive.copy(alpha = 0.55f),
                                 )
                                 .border(
                                     width = if (isLinked) 1.dp else 0.5.dp,
                                     color = if (isLinked) slot.accent else palette.hairline,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = shapes.control,
                                 )
                                 .tactilePressScale(pressedScale = 0.96f)
                                 .semantics { selected = isLinked }
@@ -896,55 +909,65 @@ private fun DDayGoalEditorContent(
             }
         }
 
-        // Accent color picker (compact single-pass 6 swatches x 2 rows)
+        // Accent color picker
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "Badge Color",
                 style = typography.title,
                 color = palette.inkPrimary,
             )
-            for (row in 0 until 2) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    for (col in 0 until 6) {
-                        val idx = (row * 6 + col) % SUBJECT_COLOR_SLOT_COUNT
-                        val slot = subjectColorForSlot(idx, palette.isDark)
-                        val isSelected = selectedColorSlot == idx
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable(role = Role.RadioButton) {
-                                    if (selectedColorSlot != idx) {
-                                        selectedColorSlot = idx
-                                        haptic.modeDetent()
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shapes.card)
+                    .background(palette.ground.copy(alpha = if (palette.isDark) 0.45f else 0.55f))
+                    .border(0.5.dp, palette.hairline, shapes.card)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (row in 0 until 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        for (col in 0 until 6) {
+                            val idx = (row * 6 + col) % SUBJECT_COLOR_SLOT_COUNT
+                            val slot = StudyTrackerThemeTokens.subjectColorFor(idx)
+                            val isSelected = selectedColorSlot == idx
                             Box(
                                 modifier = Modifier
-                                    .size(if (isSelected) 32.dp else 26.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(slot.accent)
-                                    .then(
-                                        if (isSelected) {
-                                            Modifier.border(2.dp, palette.inkPrimary, CircleShape)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
+                                    .clickable(role = Role.RadioButton) {
+                                        if (selectedColorSlot != idx) {
+                                            selectedColorSlot = idx
+                                            haptic.modeDetent()
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = if (palette.isDark) palette.pureOledBlack else palette.raised,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (isSelected) 32.dp else 26.dp)
+                                        .clip(CircleShape)
+                                        .background(slot.accent)
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.border(2.dp, palette.inkPrimary, CircleShape)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = if (palette.isDark) palette.pureOledBlack else palette.raised,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1021,7 +1044,7 @@ private fun DDayGoalEditorContent(
                 .fillMaxWidth()
                 .height(52.dp)
                 .tactilePressScale(enabled = canSubmit),
-            shape = RoundedCornerShape(16.dp),
+            shape = shapes.control,
             colors = ButtonDefaults.buttonColors(
                 containerColor = palette.accent,
                 contentColor = palette.onAccent,

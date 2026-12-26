@@ -1,9 +1,17 @@
 package com.nibanus.studytracker.feature.timeline
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,14 +28,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,28 +43,34 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -65,10 +78,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
+import com.nibanus.studytracker.core.designsystem.components.TactileWheelTimePicker
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
 import com.nibanus.studytracker.core.model.DayBoundarySplitter
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.PauseSpan
@@ -111,13 +124,13 @@ private enum class ActiveTimePickerField {
 }
 
 /**
- * Non-blurred elevated [ModalBottomSheet] supporting all 3 session-editing workflows:
- * 1. **Add Manual Session** (subject, sub-topic, tags, start/end pickers, note)
- * 2. **Edit / Trim Session** (live `tnum` duration & delta readout, pause summary, delete w/ Undo)
- * 3. **Split Session** (interactive split-point slider, live `HH:MM` timestamp, Part 1/Part 2
- *    active-duration preview, optional second-half subject switcher)
- *
- * Strictly adheres to the zero-blur modal sheet budget (solid `elevated` / `raised` surface).
+ * Non-blurred elevated [ModalBottomSheet] supporting all 3 session-editing workflows
+ * (05-ui-ux-craft-upgrade.md §3 Hit #7):
+ * 1. **Add Manual Session** — inline expandable 3D [TactileWheelTimePicker] replacing modal
+ *    `AlertDialog(TimePicker)` while preserving exact DST-safe [mapWallClockToLogicalMinute].
+ * 2. **Edit / Trim Session** — live `tnum` duration & delta readout, pause summary, delete w/ Undo.
+ * 3. **Split Session** — visual proportional Canvas session bar displaying actual hatched pause
+ *    cutouts integrated directly into the split scrubber.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -158,6 +171,7 @@ fun SessionEditorSheet(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -175,7 +189,6 @@ fun SessionEditorSheet(
     val existingDetails = (mode as? SessionEditorMode.EditExisting)?.details
     val existingSession = existingDetails?.session
 
-    // Include archived subject in picker if the session being edited belonged to an archived subject.
     val selectableSubjects = remember(subjects, existingSession?.subjectId, allSubjectsById) {
         val base = subjects.toMutableList()
         val existingSubjectId = existingSession?.subjectId
@@ -185,7 +198,6 @@ fun SessionEditorSheet(
         base
     }
 
-    // Default range for manual entry: last 45m up to current minute on today, or 09:00–10:00 on past days.
     val (initialStartMin, initialEndMin) = remember(mode, dayStartUtcMs, dayDurationMinutes, nowUtcMs) {
         if (existingSession != null) {
             val sMin = (((existingSession.startUtcMs - dayStartUtcMs).toDouble() / MS_PER_MINUTE).toInt())
@@ -238,7 +250,6 @@ fun SessionEditorSheet(
     val initialSplitUtcMs = remember(existingSession) {
         if (existingSession != null) {
             val mid = existingSession.startUtcMs + (existingSession.endUtcMs - existingSession.startUtcMs) / 2L
-            // Snap to nearest minute when session >= 4 minutes for clean UX.
             if (existingSession.endUtcMs - existingSession.startUtcMs >= 4 * MS_PER_MINUTE) {
                 val snapped = ((mid + MS_PER_MINUTE / 2L) / MS_PER_MINUTE) * MS_PER_MINUTE
                 snapped.coerceIn(existingSession.startUtcMs + MS_PER_MINUTE, existingSession.endUtcMs - MS_PER_MINUTE)
@@ -254,7 +265,6 @@ fun SessionEditorSheet(
         mutableStateOf(existingSession?.subjectId ?: selectableSubjects.firstOrNull()?.id.orEmpty())
     }
 
-    // Clear sub-topic selection if subject switches to one that doesn't own it.
     val subjectSubTopics = remember(activeSubTopics, selectedSubjectId) {
         activeSubTopics.filter { it.subjectId == selectedSubjectId && !it.isArchived }
     }
@@ -316,111 +326,13 @@ fun SessionEditorSheet(
         selectedDayKey.toLocalDate().format(EDITOR_DATE_FORMAT)
     }
 
-    // Material 3 TimePicker dialog for exact minute selection on Start or End
-    if (activeTimePickerField != null) {
-        val currentLogicalMin = if (activeTimePickerField == ActiveTimePickerField.START) {
-            startLogicalMin
-        } else {
-            endLogicalMin.coerceAtMost(dayDurationMinutes - 1)
-        }
-        val currentWallZdt = remember(currentLogicalMin, dayStartUtcMs, zoneId) {
-            Instant.ofEpochMilli(dayStartUtcMs + currentLogicalMin.toLong() * MS_PER_MINUTE).atZone(zoneId)
-        }
-        val timePickerState = rememberTimePickerState(
-            initialHour = currentWallZdt.hour,
-            initialMinute = currentWallZdt.minute,
-            is24Hour = true,
-        )
-
-        AlertDialog(
-            onDismissRequest = { activeTimePickerField = null },
-            containerColor = if (palette.isDark) palette.elevated else palette.raised,
-            titleContentColor = palette.inkPrimary,
-            textContentColor = palette.inkPrimary,
-            title = {
-                Text(
-                    text = if (activeTimePickerField == ActiveTimePickerField.START) {
-                        "Select Start Time"
-                    } else {
-                        "Select End Time"
-                    },
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                )
-            },
-            text = {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    TimePicker(
-                        state = timePickerState,
-                        colors = TimePickerDefaults.colors(
-                            clockDialColor = palette.interactive,
-                            selectorColor = palette.accent,
-                            containerColor = if (palette.isDark) palette.elevated else palette.raised,
-                            timeSelectorSelectedContainerColor = palette.accentContainer,
-                            timeSelectorUnselectedContainerColor = palette.interactive,
-                            timeSelectorSelectedContentColor = palette.accent,
-                            timeSelectorUnselectedContentColor = palette.inkPrimary,
-                            clockDialSelectedContentColor = palette.onAccent,
-                            clockDialUnselectedContentColor = palette.inkPrimary,
-                        ),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        haptic.subtleTap()
-                        val isEndField = activeTimePickerField == ActiveTimePickerField.END
-                        val mappedLogicalMin = mapWallClockToLogicalMinute(
-                            hour = timePickerState.hour,
-                            minute = timePickerState.minute,
-                            selectedDayKey = selectedDayKey,
-                            dayStartUtcMs = dayStartUtcMs,
-                            dayDurationMinutes = dayDurationMinutes,
-                            dayResetMinutes = dayResetMinutes,
-                            zoneId = zoneId,
-                            isEndField = isEndField,
-                            startLogicalMin = startLogicalMin,
-                        )
-                        if (isEndField) {
-                            endLogicalMin = mappedLogicalMin
-                        } else {
-                            startLogicalMin = mappedLogicalMin
-                        }
-                        hasEditedTimes = true
-                        validationMessage = null
-                        activeTimePickerField = null
-                    },
-                ) {
-                    Text(
-                        text = "Apply",
-                        style = typography.label,
-                        color = palette.accent,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { activeTimePickerField = null }) {
-                    Text(
-                        text = "Cancel",
-                        style = typography.label,
-                        color = palette.inkSecondary,
-                    )
-                }
-            },
-        )
-    }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = if (palette.isDark) palette.elevated else palette.raised,
         contentColor = palette.inkPrimary,
         scrimColor = palette.scrim,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = shapes.sheet,
     ) {
         Column(
             modifier = Modifier
@@ -456,6 +368,7 @@ fun SessionEditorSheet(
                     selectedOption = activeTab,
                     onOptionSelected = { tab ->
                         activeTab = tab
+                        activeTimePickerField = null
                         validationMessage = null
                     },
                     labelProvider = { it.label },
@@ -517,7 +430,7 @@ fun SessionEditorSheet(
                             ) {
                                 selectableSubjects.forEach { subject ->
                                     val isSelected = subject.id == selectedSubjectId
-                                    val slot = subjectColorForSlot(subject.colorSlotIndex, palette.isDark)
+                                    val slot = StudyTrackerThemeTokens.subjectColorFor(subject.colorSlotIndex)
                                     SubjectChoiceChip(
                                         name = subject.name,
                                         dotColor = slot.accent,
@@ -538,7 +451,7 @@ fun SessionEditorSheet(
                         }
                     }
 
-                    // 2. Optional Sub-Topic Selector (only when the chosen subject has sub-topics)
+                    // 2. Optional Sub-Topic Selector
                     if (subjectSubTopics.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
@@ -575,7 +488,7 @@ fun SessionEditorSheet(
                         }
                     }
 
-                    // 3. Cross-cutting Tags Selector (only when active tags exist)
+                    // 3. Cross-cutting Tags Selector
                     if (activeTags.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
@@ -606,7 +519,7 @@ fun SessionEditorSheet(
                         }
                     }
 
-                    // 4. Start & End Time Pickers + Live Tabular Duration & Delta Readout
+                    // 4. Start & End Time Pickers + Inline Expandable 3D Wheel Time Picker
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -659,9 +572,14 @@ fun SessionEditorSheet(
                                     dayResetMinutes = dayResetMinutes,
                                     zoneId = zoneId,
                                 ),
+                                isPickerOpen = activeTimePickerField == ActiveTimePickerField.START,
                                 onTapClock = {
                                     haptic.subtleTap()
-                                    activeTimePickerField = ActiveTimePickerField.START
+                                    activeTimePickerField = if (activeTimePickerField == ActiveTimePickerField.START) {
+                                        null
+                                    } else {
+                                        ActiveTimePickerField.START
+                                    }
                                 },
                                 onStepMinutes = { delta ->
                                     val next = (startLogicalMin + delta).coerceIn(0, dayDurationMinutes - 1)
@@ -687,9 +605,14 @@ fun SessionEditorSheet(
                                     dayResetMinutes = dayResetMinutes,
                                     zoneId = zoneId,
                                 ),
+                                isPickerOpen = activeTimePickerField == ActiveTimePickerField.END,
                                 onTapClock = {
                                     haptic.subtleTap()
-                                    activeTimePickerField = ActiveTimePickerField.END
+                                    activeTimePickerField = if (activeTimePickerField == ActiveTimePickerField.END) {
+                                        null
+                                    } else {
+                                        ActiveTimePickerField.END
+                                    }
                                 },
                                 onStepMinutes = { delta ->
                                     val next = (endLogicalMin + delta).coerceIn(1, dayDurationMinutes)
@@ -704,6 +627,87 @@ fun SessionEditorSheet(
                                 },
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+
+                        // Inline 3D Cylindrical Wheel Time Picker (replaces stock AlertDialog)
+                        AnimatedVisibility(
+                            visible = activeTimePickerField != null,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
+                            val activeField = activeTimePickerField
+                            if (activeField != null) {
+                                val isEndField = activeField == ActiveTimePickerField.END
+                                val currentLogicalMin = if (isEndField) {
+                                    endLogicalMin.coerceAtMost(dayDurationMinutes - 1)
+                                } else {
+                                    startLogicalMin
+                                }
+                                val currentWallZdt = Instant
+                                    .ofEpochMilli(dayStartUtcMs + currentLogicalMin.toLong() * MS_PER_MINUTE)
+                                    .atZone(zoneId)
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(shapes.card)
+                                        .background(palette.ground.copy(alpha = if (palette.isDark) 0.55f else 0.72f))
+                                        .border(0.5.dp, palette.hairline, shapes.card)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = if (isEndField) "End Time" else "Start Time",
+                                            style = typography.label,
+                                            color = palette.accent,
+                                        )
+                                        Text(
+                                            text = "Done",
+                                            style = typography.label,
+                                            color = palette.inkSecondary,
+                                            modifier = Modifier
+                                                .clip(shapes.chip)
+                                                .clickable(role = Role.Button) {
+                                                    haptic.subtleTap()
+                                                    activeTimePickerField = null
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
+
+                                    key(activeField) {
+                                        TactileWheelTimePicker(
+                                            hour = currentWallZdt.hour,
+                                            minute = currentWallZdt.minute,
+                                            onTimeChanged = { newHour, newMinute ->
+                                                val mappedLogicalMin = mapWallClockToLogicalMinute(
+                                                    hour = newHour,
+                                                    minute = newMinute,
+                                                    selectedDayKey = selectedDayKey,
+                                                    dayStartUtcMs = dayStartUtcMs,
+                                                    dayDurationMinutes = dayDurationMinutes,
+                                                    dayResetMinutes = dayResetMinutes,
+                                                    zoneId = zoneId,
+                                                    isEndField = isEndField,
+                                                    startLogicalMin = startLogicalMin,
+                                                )
+                                                if (isEndField) {
+                                                    endLogicalMin = mappedLogicalMin
+                                                } else {
+                                                    startLogicalMin = mappedLogicalMin
+                                                }
+                                                hasEditedTimes = true
+                                                validationMessage = null
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         if (existingDetails != null && existingDetails.pauses.isNotEmpty()) {
@@ -746,7 +750,7 @@ fun SessionEditorSheet(
                         },
                         minLines = 2,
                         maxLines = 4,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = shapes.control,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = palette.accent,
                             unfocusedBorderColor = palette.hairline,
@@ -797,7 +801,7 @@ fun SessionEditorSheet(
                             .fillMaxWidth()
                             .height(52.dp)
                             .tactilePressScale(enabled = editValidationError == null),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = shapes.control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.accent,
                             contentColor = palette.onAccent,
@@ -822,7 +826,7 @@ fun SessionEditorSheet(
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .tactilePressScale(),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = shapes.control,
                             border = BorderStroke(
                                 width = 1.dp,
                                 color = palette.danger.copy(alpha = 0.45f),
@@ -868,6 +872,7 @@ private fun SplitSessionContent(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
 
     val session = existingDetails.session
@@ -886,11 +891,8 @@ private fun SplitSessionContent(
     }
     val clampedSplitMs = splitUtcMs.coerceIn(minSplitMs.coerceAtMost(maxSplitMs), maxOf(minSplitMs, maxSplitMs))
 
-    val sliderFraction = if (maxSplitMs > minSplitMs) {
-        ((clampedSplitMs - minSplitMs).toFloat() / (maxSplitMs - minSplitMs).toFloat()).coerceIn(0f, 1f)
-    } else {
-        0.5f
-    }
+    val visualFraction = ((clampedSplitMs - session.startUtcMs).toFloat() / totalSpanMs.toFloat())
+        .coerceIn(0.02f, 0.98f)
 
     val startClock = remember(session.startUtcMs, zoneId) {
         Instant.ofEpochMilli(session.startUtcMs).atZone(zoneId).format(EDITOR_CLOCK_FORMAT)
@@ -904,17 +906,44 @@ private fun SplitSessionContent(
 
     val firstSubject = allSubjectsById[session.subjectId]
     val secondSubject = allSubjectsById[secondHalfSubjectId] ?: firstSubject
-    val firstSlot = subjectColorForSlot(firstSubject?.colorSlotIndex ?: 0, palette.isDark)
-    val secondSlot = subjectColorForSlot(secondSubject?.colorSlotIndex ?: 0, palette.isDark)
+    val firstSlot = StudyTrackerThemeTokens.subjectColorFor(firstSubject?.colorSlotIndex ?: 0)
+    val secondSlot = StudyTrackerThemeTokens.subjectColorFor(secondSubject?.colorSlotIndex ?: 0)
+
+    val normalizedPauseFractions = remember(existingDetails.pauses, session.startUtcMs, session.endUtcMs) {
+        val spans = existingDetails.pauses.map { PauseSpan(it.pauseStartUtcMs, it.pauseEndUtcMs, it.reason) }
+        DayBoundarySplitter.normalizePauses(session.startUtcMs, session.endUtcMs, spans).map { pause ->
+            val pStart = ((pause.startUtcMs - session.startUtcMs).toFloat() / totalSpanMs.toFloat()).coerceIn(0f, 1f)
+            val pEnd = ((pause.endUtcMs - session.startUtcMs).toFloat() / totalSpanMs.toFloat()).coerceIn(pStart, 1f)
+            pStart to pEnd
+        }
+    }
+
+    val latestSplitUtcMs by rememberUpdatedState(splitUtcMs)
+    val latestOnSplitChange by rememberUpdatedState(onSplitUtcMsChange)
+
+    fun applyScrubFraction(rawFraction: Float) {
+        val clampedFrac = rawFraction.coerceIn(0f, 1f)
+        val rawMs = session.startUtcMs + (totalSpanMs.toDouble() * clampedFrac).roundToLong()
+        val snappedMs = if (totalSpanMs >= 4 * MS_PER_MINUTE) {
+            (((rawMs + MS_PER_MINUTE / 2L) / MS_PER_MINUTE) * MS_PER_MINUTE)
+                .coerceIn(minSplitMs, maxSplitMs)
+        } else {
+            rawMs.coerceIn(minSplitMs, maxSplitMs)
+        }
+        if (snappedMs != latestSplitUtcMs) {
+            haptic.scrubTick()
+            latestOnSplitChange(snappedMs)
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        // Live Split Timestamp Hero + Nudge Buttons
+        // Live Split Timestamp Hero + Visual Pause-Cutout Proportional Scrubber + Nudge Buttons
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(shapes.card)
                 .background(palette.ground.copy(alpha = if (palette.isDark) 0.55f else 0.70f))
-                .border(0.5.dp, palette.hairline, RoundedCornerShape(16.dp))
+                .border(0.5.dp, palette.hairline, shapes.card)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -923,11 +952,20 @@ private fun SplitSessionContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Split At",
-                    style = typography.bodyCompact,
-                    color = palette.inkSecondary,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Split At",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
+                    )
+                    if (normalizedPauseFractions.isNotEmpty()) {
+                        Text(
+                            text = "Hatched bands mark recorded pauses",
+                            style = typography.caption,
+                            color = palette.inkTertiary,
+                        )
+                    }
+                }
                 Text(
                     text = splitClock,
                     style = typography.metric,
@@ -935,28 +973,127 @@ private fun SplitSessionContent(
                 )
             }
 
-            Slider(
-                value = sliderFraction,
-                enabled = canSplitSpan && maxSplitMs > minSplitMs,
-                onValueChange = { fraction ->
-                    val rawMs = minSplitMs + ((maxSplitMs - minSplitMs).toDouble() * fraction).roundToLong()
-                    val snappedMs = if (totalSpanMs >= 4 * MS_PER_MINUTE) {
-                        (((rawMs + MS_PER_MINUTE / 2L) / MS_PER_MINUTE) * MS_PER_MINUTE)
-                            .coerceIn(minSplitMs, maxSplitMs)
-                    } else {
-                        rawMs.coerceIn(minSplitMs, maxSplitMs)
+            // Visual proportional session scrubber displaying Part 1, Part 2 & hatched pause cutouts
+            val pauseFillColor = palette.ground.copy(alpha = if (palette.isDark) 0.88f else 0.90f)
+            val pauseHatchColor = palette.inkTertiary.copy(alpha = 0.50f)
+            val needleColor = palette.inkPrimary
+            val thumbBorderColor = palette.accent
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .semantics {
+                        contentDescription = "Split point scrubber at $splitClock"
                     }
-                    if (snappedMs != splitUtcMs) {
-                        haptic.scrubTick()
-                        onSplitUtcMsChange(snappedMs)
+                    .pointerInput(canSplitSpan, minSplitMs, maxSplitMs) {
+                        if (!canSplitSpan || maxSplitMs <= minSplitMs) return@pointerInput
+                        detectTapGestures { offset ->
+                            if (size.width > 0) {
+                                applyScrubFraction(offset.x / size.width.toFloat())
+                            }
+                        }
                     }
-                },
-                colors = SliderDefaults.colors(
-                    thumbColor = palette.accent,
-                    activeTrackColor = firstSlot.accent,
-                    inactiveTrackColor = secondSlot.accent.copy(alpha = 0.45f),
-                ),
-            )
+                    .pointerInput(canSplitSpan, minSplitMs, maxSplitMs) {
+                        if (!canSplitSpan || maxSplitMs <= minSplitMs) return@pointerInput
+                        detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            if (size.width > 0) {
+                                applyScrubFraction(change.position.x / size.width.toFloat())
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) {
+                    val barHeight = 28.dp.toPx()
+                    val barTop = (size.height - barHeight) / 2f
+                    val corner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                    val barRect = Rect(0f, barTop, size.width, barTop + barHeight)
+                    val barPath = Path().apply {
+                        addRoundRect(RoundRect(rect = barRect, cornerRadius = corner))
+                    }
+                    val splitX = (size.width * visualFraction).coerceIn(0f, size.width)
+
+                    clipPath(barPath) {
+                        // Part 1 span
+                        if (splitX > 0f) {
+                            drawRect(
+                                color = firstSlot.accent.copy(alpha = if (palette.isDark) 0.78f else 0.82f),
+                                topLeft = Offset(0f, barTop),
+                                size = Size(splitX, barHeight),
+                            )
+                        }
+                        // Part 2 span
+                        if (splitX < size.width) {
+                            drawRect(
+                                color = secondSlot.accent.copy(alpha = if (palette.isDark) 0.42f else 0.36f),
+                                topLeft = Offset(splitX, barTop),
+                                size = Size(size.width - splitX, barHeight),
+                            )
+                        }
+
+                        // Visual hatched pause cutouts so user avoids dropping split inside pauses
+                        val hatchStep = 5.dp.toPx()
+                        val hatchStroke = 0.9.dp.toPx()
+                        for ((pStart, pEnd) in normalizedPauseFractions) {
+                            val left = (pStart * size.width).coerceIn(0f, size.width)
+                            val width = ((pEnd - pStart) * size.width).coerceAtLeast(3.dp.toPx())
+                            val pRect = Rect(left, barTop, (left + width).coerceAtMost(size.width), barTop + barHeight)
+                            drawRect(
+                                color = pauseFillColor,
+                                topLeft = pRect.topLeft,
+                                size = pRect.size,
+                            )
+                            val pPath = Path().apply { addRect(pRect) }
+                            clipPath(pPath) {
+                                var hx = pRect.left - pRect.height
+                                while (hx < pRect.right) {
+                                    drawLine(
+                                        color = pauseHatchColor,
+                                        start = Offset(hx, pRect.bottom),
+                                        end = Offset(hx + pRect.height, pRect.top),
+                                        strokeWidth = hatchStroke,
+                                    )
+                                    hx += hatchStep
+                                }
+                            }
+                        }
+                    }
+
+                    // Hairline outline on bar
+                    drawRoundRect(
+                        color = palette.hairline,
+                        topLeft = barRect.topLeft,
+                        size = barRect.size,
+                        cornerRadius = corner,
+                        style = Stroke(width = 0.75.dp.toPx()),
+                    )
+
+                    // Vertical split needle + tactile thumb cap
+                    drawLine(
+                        color = needleColor,
+                        start = Offset(splitX, 4.dp.toPx()),
+                        end = Offset(splitX, size.height - 4.dp.toPx()),
+                        strokeWidth = 2.5.dp.toPx(),
+                    )
+                    drawCircle(
+                        color = palette.raised,
+                        radius = 8.dp.toPx(),
+                        center = Offset(splitX, size.height / 2f),
+                    )
+                    drawCircle(
+                        color = thumbBorderColor,
+                        radius = 8.dp.toPx(),
+                        center = Offset(splitX, size.height / 2f),
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -976,9 +1113,9 @@ private fun SplitSessionContent(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(shapes.chip)
                             .background(palette.interactive.copy(alpha = 0.65f))
-                            .border(0.5.dp, palette.hairline, RoundedCornerShape(10.dp))
+                            .border(0.5.dp, palette.hairline, shapes.chip)
                             .tactilePressScale(pressedScale = 0.95f)
                             .clickable(
                                 enabled = canSplitSpan,
@@ -1091,7 +1228,7 @@ private fun SplitSessionContent(
             ) {
                 selectableSubjects.forEach { subject ->
                     val isSelected = subject.id == secondHalfSubjectId
-                    val slot = subjectColorForSlot(subject.colorSlotIndex, palette.isDark)
+                    val slot = StudyTrackerThemeTokens.subjectColorFor(subject.colorSlotIndex)
                     SubjectChoiceChip(
                         name = subject.name,
                         dotColor = slot.accent,
@@ -1127,7 +1264,7 @@ private fun SplitSessionContent(
                 .fillMaxWidth()
                 .height(52.dp)
                 .tactilePressScale(enabled = splitEnabled),
-            shape = RoundedCornerShape(16.dp),
+            shape = shapes.control,
             colors = ButtonDefaults.buttonColors(
                 containerColor = palette.accent,
                 contentColor = palette.onAccent,
@@ -1153,18 +1290,24 @@ private fun SplitSessionContent(
 private fun TimeBoundaryControl(
     label: String,
     clockText: String,
+    isPickerOpen: Boolean,
     onTapClock: () -> Unit,
     onStepMinutes: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(shapes.control)
             .background(palette.ground.copy(alpha = if (palette.isDark) 0.50f else 0.65f))
-            .border(0.5.dp, palette.hairline, RoundedCornerShape(14.dp))
+            .border(
+                width = if (isPickerOpen) 1.dp else 0.5.dp,
+                color = if (isPickerOpen) palette.accent else palette.hairline,
+                shape = shapes.control,
+            )
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1172,7 +1315,7 @@ private fun TimeBoundaryControl(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(shapes.chip)
                 .tactilePressScale(pressedScale = 0.96f)
                 .clickable(role = Role.Button, onClick = onTapClock)
                 .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -1183,7 +1326,7 @@ private fun TimeBoundaryControl(
                 Text(
                     text = label,
                     style = typography.caption,
-                    color = palette.inkSecondary,
+                    color = if (isPickerOpen) palette.accent else palette.inkSecondary,
                 )
                 Text(
                     text = clockText,
@@ -1192,9 +1335,9 @@ private fun TimeBoundaryControl(
                 )
             }
             Icon(
-                imageVector = Icons.Rounded.Schedule,
+                imageVector = if (isPickerOpen) Icons.Rounded.ExpandLess else Icons.Rounded.Schedule,
                 contentDescription = "Pick $label time",
-                tint = palette.inkSecondary,
+                tint = if (isPickerOpen) palette.accent else palette.inkSecondary,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -1208,7 +1351,7 @@ private fun TimeBoundaryControl(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 36.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(shapes.tile)
                         .background(palette.interactive.copy(alpha = 0.60f))
                         .tactilePressScale(pressedScale = 0.93f)
                         .clickable(role = Role.Button) { onStepMinutes(step) },
@@ -1237,16 +1380,17 @@ private fun SubjectChoiceChip(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
 
     Row(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(shapes.control)
             .background(if (isSelected) selectedContainer else palette.interactive.copy(alpha = 0.50f))
             .border(
                 width = if (isSelected) 1.dp else 0.5.dp,
                 color = if (isSelected) selectedBorder else palette.hairline,
-                shape = RoundedCornerShape(14.dp),
+                shape = shapes.control,
             )
             .tactilePressScale(pressedScale = 0.96f)
             .semantics { selected = isSelected }
@@ -1279,16 +1423,17 @@ private fun FilterChoiceChip(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
 
     Box(
         modifier = Modifier
             .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shapes.chip)
             .background(if (isSelected) palette.accentContainer else palette.interactive.copy(alpha = 0.45f))
             .border(
                 width = if (isSelected) 1.dp else 0.5.dp,
                 color = if (isSelected) palette.accent else palette.hairline,
-                shape = RoundedCornerShape(12.dp),
+                shape = shapes.chip,
             )
             .tactilePressScale(pressedScale = 0.96f)
             .semantics { selected = isSelected }
@@ -1360,7 +1505,7 @@ private fun computeSplitPreview(
 }
 
 /**
- * Maps a wall-clock `(hour, minute)` chosen in the TimePicker onto the exact logical minute offset
+ * Maps a wall-clock `(hour, minute)` chosen in the inline wheel onto the exact logical minute offset
  * `[0..dayDurationMinutes]` of [selectedDayKey] in [zoneId], preserving wall-clock fidelity across
  * DST spring-forward (23h), DST fall-back (25h), and custom `dayResetMinutes > 0` boundaries.
  */

@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -18,12 +19,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nibanus.studytracker.core.database.preferences.UserPreferencesRepository
 import com.nibanus.studytracker.core.designsystem.components.LocalHazeState
 import com.nibanus.studytracker.core.designsystem.components.rememberStudyTrackerHazeState
-import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
-import com.nibanus.studytracker.core.designsystem.haptics.rememberHapticEngine
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerTheme
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.timer.TimerEngine
+import com.nibanus.studytracker.data.StudyTrackerRepository
 import com.nibanus.studytracker.ui.MainAppShell
 import com.nibanus.studytracker.ui.resolveAppTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -34,6 +34,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var userPreferencesRepository: UserPreferencesRepository
+
+    @Inject
+    lateinit var studyTrackerRepository: StudyTrackerRepository
 
     @Inject
     lateinit var timerEngine: TimerEngine
@@ -49,11 +52,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val preferences by userPreferencesRepository.preferences
                 .collectAsStateWithLifecycle(initialValue = UserPreferences())
+            val customThemes by studyTrackerRepository.observeCustomThemes()
+                .collectAsStateWithLifecycle(initialValue = emptyList())
             val isSystemDark = isSystemInDarkTheme()
-            val resolvedTheme = resolveAppTheme(
-                preferences = preferences,
-                isSystemDark = isSystemDark,
-            )
+            val resolvedTheme = remember(preferences, isSystemDark, customThemes) {
+                resolveAppTheme(
+                    preferences = preferences,
+                    isSystemDark = isSystemDark,
+                    customThemes = customThemes,
+                )
+            }
             var isFocusModeExpanded by rememberSaveable { mutableStateOf(false) }
 
             val useDarkSystemBars = resolvedTheme.darkTheme ||
@@ -77,14 +85,17 @@ class MainActivity : ComponentActivity() {
                 dynamicColor = resolvedTheme.dynamicColor,
                 reduceTransparency = resolvedTheme.reduceTransparency,
                 paletteOverride = resolvedTheme.palette,
+                cornerStyle = resolvedTheme.cornerStyle,
+                density = resolvedTheme.density,
+                typographyPairing = resolvedTheme.typographyPairing,
+                blurRadiusDp = resolvedTheme.blurRadiusDp,
+                customSubjectPalette = resolvedTheme.customSubjectPalette,
                 hapticsEnabled = preferences.hapticsEnabled,
             ) {
-                val hapticEngine = rememberHapticEngine(enabled = preferences.hapticsEnabled)
                 val hazeState = rememberStudyTrackerHazeState(
                     reduceTransparency = resolvedTheme.reduceTransparency,
                 )
                 CompositionLocalProvider(
-                    LocalHapticEngine provides hapticEngine,
                     LocalHazeState provides hazeState,
                 ) {
                     MainAppShell(

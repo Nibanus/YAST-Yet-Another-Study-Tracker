@@ -48,6 +48,7 @@ dependencies {
 
     api(libs.haze)
     implementation(libs.haze.materials)
+    api(libs.squircle.shape)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)

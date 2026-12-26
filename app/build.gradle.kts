@@ -106,6 +106,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    implementation(libs.reorderable)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.android.compiler)

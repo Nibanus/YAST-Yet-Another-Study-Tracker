@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -51,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -64,7 +64,6 @@ import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.SUBJECT_COLOR_SLOT_COUNT
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.SubTopic
 import com.nibanus.studytracker.core.model.Subject
@@ -90,10 +89,9 @@ private val WEEKLY_GOAL_PRESETS_MIN: List<Pair<Int, String>> = listOf(
 )
 
 /**
- * Full non-blurred modal bottom sheet for creating or editing a [Subject]:
- * - Name, 12-slot OKLCH color swatch, daily goal minutes, and weekly goal hours/minutes.
- * - Inline 1-level [SubTopic] manager (add, rename, archive).
- * - Non-destructive Archive / Restore toggle preserving all historical analytics.
+ * Full non-blurred modal bottom sheet for creating or editing a [Subject] with G2 continuous
+ * squircle surfaces (`shapes.sheet`, `shapes.card`, `shapes.control`, `shapes.chip`) and live
+ * active theme subject palette slots.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -123,6 +121,7 @@ fun SubjectEditorSheet(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -140,13 +139,12 @@ fun SubjectEditorSheet(
         mutableIntStateOf(((subject?.weeklyGoalSec ?: 0) / 60).coerceAtLeast(0))
     }
 
-    // Inline sub-topic draft state
     var newSubTopicDraft by rememberSaveable(subject?.id) { mutableStateOf("") }
     val pendingNewSubTopics = remember(subject?.id) { mutableStateListOf<String>() }
     var editingSubTopicId by remember { mutableStateOf<String?>(null) }
     var editingSubTopicName by remember { mutableStateOf("") }
 
-    val selectedColor = subjectColorForSlot(selectedSlot, palette.isDark)
+    val selectedColor = StudyTrackerThemeTokens.subjectColorFor(selectedSlot)
     val canSubmit = name.trim().isNotEmpty()
 
     fun addSubTopicFromDraft() {
@@ -198,7 +196,7 @@ fun SubjectEditorSheet(
         containerColor = if (palette.isDark) palette.elevated else palette.raised,
         contentColor = palette.inkPrimary,
         scrimColor = palette.scrim,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = shapes.sheet,
     ) {
         Column(
             modifier = Modifier
@@ -233,7 +231,7 @@ fun SubjectEditorSheet(
                     )
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = shapes.control,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = selectedColor.accent,
                     unfocusedBorderColor = palette.hairline,
@@ -269,7 +267,15 @@ fun SubjectEditorSheet(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shapes.card)
+                        .background(palette.ground.copy(alpha = if (palette.isDark) 0.45f else 0.55f))
+                        .border(0.5.dp, palette.hairline, shapes.card)
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     for (rowIndex in 0 until 2) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -277,7 +283,7 @@ fun SubjectEditorSheet(
                         ) {
                             for (colIndex in 0 until 6) {
                                 val slotIdx = rowIndex * 6 + colIndex
-                                val slot = subjectColorForSlot(slotIdx, palette.isDark)
+                                val slot = StudyTrackerThemeTokens.subjectColorFor(slotIdx)
                                 val isSelected = slotIdx == selectedSlot
                                 Box(
                                     modifier = Modifier
@@ -490,7 +496,7 @@ fun SubjectEditorSheet(
                             )
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = shapes.control,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = selectedColor.accent,
                             unfocusedBorderColor = palette.hairline,
@@ -533,7 +539,14 @@ fun SubjectEditorSheet(
 
                 if (subject != null) {
                     if (subTopics.isNotEmpty()) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shapes.card)
+                                .background(palette.ground.copy(alpha = if (palette.isDark) 0.45f else 0.55f))
+                                .border(0.5.dp, palette.hairline, shapes.card)
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
                             subTopics.forEachIndexed { idx, subTopic ->
                                 val isEditingThis = editingSubTopicId == subTopic.id
                                 if (isEditingThis) {
@@ -549,7 +562,7 @@ fun SubjectEditorSheet(
                                             onValueChange = { if (it.length <= 48) editingSubTopicName = it },
                                             modifier = Modifier.weight(1f),
                                             singleLine = true,
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = shapes.control,
                                             colors = OutlinedTextFieldDefaults.colors(
                                                 focusedBorderColor = selectedColor.accent,
                                                 unfocusedBorderColor = palette.hairline,
@@ -680,9 +693,9 @@ fun SubjectEditorSheet(
                             Row(
                                 modifier = Modifier
                                     .heightIn(min = 40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(shapes.chip)
                                     .background(selectedColor.container)
-                                    .border(0.5.dp, selectedColor.accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                    .border(0.5.dp, selectedColor.accent.copy(alpha = 0.5f), shapes.chip)
                                     .clickable(role = Role.Button) {
                                         haptic.subtleTap()
                                         pendingNewSubTopics.remove(pendingName)
@@ -716,7 +729,7 @@ fun SubjectEditorSheet(
                     .fillMaxWidth()
                     .height(52.dp)
                     .tactilePressScale(enabled = canSubmit),
-                shape = RoundedCornerShape(16.dp),
+                shape = shapes.control,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.accent,
                     contentColor = palette.onAccent,
@@ -738,9 +751,9 @@ fun SubjectEditorSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(shapes.control)
                         .background(palette.interactive.copy(alpha = 0.45f))
-                        .border(0.5.dp, palette.hairline, RoundedCornerShape(14.dp))
+                        .border(0.5.dp, palette.hairline, shapes.control)
                         .tactilePressScale(pressedScale = 0.985f)
                         .clickable(role = Role.Button) {
                             haptic.subtleTap()
@@ -788,25 +801,26 @@ fun SubjectEditorSheet(
 private fun GoalChoiceChip(
     label: String,
     isSelected: Boolean,
-    selectedContainer: androidx.compose.ui.graphics.Color,
-    selectedBorder: androidx.compose.ui.graphics.Color,
-    selectedText: androidx.compose.ui.graphics.Color,
+    selectedContainer: Color,
+    selectedBorder: Color,
+    selectedText: Color,
     onClick: () -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
 
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(shapes.control)
             .background(
                 if (isSelected) selectedContainer else palette.interactive.copy(alpha = 0.55f),
             )
             .border(
                 width = if (isSelected) 1.dp else 0.5.dp,
                 color = if (isSelected) selectedBorder else palette.hairline,
-                shape = RoundedCornerShape(14.dp),
+                shape = shapes.control,
             )
             .tactilePressScale(pressedScale = 0.96f)
             .clickable(role = Role.RadioButton, onClick = onClick)

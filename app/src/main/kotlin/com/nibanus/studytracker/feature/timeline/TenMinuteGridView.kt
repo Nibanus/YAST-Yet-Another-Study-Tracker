@@ -1,5 +1,12 @@
 package com.nibanus.studytracker.feature.timeline
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,12 +23,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -37,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -47,14 +56,18 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
+import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
+import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.designsystem.theme.TABULAR_NUMERALS_FEATURE
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
+import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.TenMinuteCell
 import com.nibanus.studytracker.core.model.TenMinuteGrid
+import com.nibanus.studytracker.core.timer.MonotonicClock
+import kotlinx.coroutines.delay
 
 private const val GRID_ROWS = 24
 private const val GRID_COLS = 6
@@ -91,13 +104,14 @@ private data class GridHitGeometry(
 
 /**
  * YPT-inspired 24×6 (10-minute proportional color) grid rendered on a single zero-allocation
- * Jetpack Compose `Canvas` (`drawWithCache` + `onDrawBehind`).
+ * Jetpack Compose `Canvas` (`drawWithCache` + `onDrawBehind`)
+ * (05-ui-ux-craft-upgrade.md §3 Hit #10).
  *
- * - 24 rows anchored to `grid.dayResetMinutes` (`00..23` or shifted reset hour, `tnum` labels).
- * - 6 columns (`:00`, `:10`, `:20`, `:30`, `:40`, `:50`).
- * - Occupied cells render exact proportional horizontal OKLCH subject slices clipped cleanly
- *   inside `4.dp` rounded cells so micro-breaks and multi-subject transitions stay razor sharp.
- * - Tapping any occupied cell highlights it (`subtleTap()` haptic) and triggers [onCellTapped].
+ * Consumer craft upgrades:
+ * - G2 continuous squircle cells (`drawStudySquircle`) inside a `shapes.card` container.
+ * - Live current 10-minute slot accent squircle outline on Today with calm breathing pulse
+ *   (automatically static under [LocalPrefersReducedMotion]).
+ * - Smooth 160ms alpha & subtle vertical morph when switching between study days.
  */
 @Composable
 fun TenMinuteGridView(
@@ -108,10 +122,15 @@ fun TenMinuteGridView(
     onCellTapped: (TenMinuteCell) -> Unit,
     onAddManualSession: () -> Unit,
     modifier: Modifier = Modifier,
+    isViewingToday: Boolean = false,
+    clock: MonotonicClock? = null,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+    val subjectPalette = StudyTrackerThemeTokens.subjectPalette
     val haptic = LocalHapticEngine.current
+    val reducedMotion = LocalPrefersReducedMotion.current
     val textMeasurer = rememberTextMeasurer()
 
     val axisStyle = remember(typography, palette) {
@@ -126,6 +145,59 @@ fun TenMinuteGridView(
         List(GRID_COLS) { col ->
             ":%02d".format((baseMin + col * 10) % 60)
         }
+    }
+
+    // Smooth day-switch transition morph (draw-phase graphicsLayer)
+    val dayMorphProgress = remember { Animatable(1f) }
+    LaunchedEffect(grid.studyDayKey, reducedMotion) {
+        if (reducedMotion) {
+            dayMorphProgress.snapTo(1f)
+        } else {
+            dayMorphProgress.snapTo(0.45f)
+            dayMorphProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 160, easing = StudyTrackerMotion.DecelerateEasing),
+            )
+        }
+    }
+
+    // Live current 10-minute slot `(rowIndex, colIndex)` on Today (refreshed every 30s)
+    val liveSlotState = remember(grid.studyDayKey, isViewingToday, clock) {
+        mutableStateOf(
+            if (isViewingToday && clock != null) {
+                computeLiveTenMinuteSlot(grid = grid, clock = clock)
+            } else {
+                null
+            },
+        )
+    }
+
+    LaunchedEffect(grid.studyDayKey, grid.dayResetMinutes, isViewingToday, clock) {
+        if (!isViewingToday || clock == null) {
+            liveSlotState.value = null
+            return@LaunchedEffect
+        }
+        while (true) {
+            liveSlotState.value = computeLiveTenMinuteSlot(grid = grid, clock = clock)
+            delay(30_000L)
+        }
+    }
+
+    // Calm breathing pulse alpha for Today's live 10-minute cell outline (static when Reduced Motion)
+    val livePulseAlpha: Float = if (isViewingToday && clock != null && !reducedMotion) {
+        val pulseTransition = rememberInfiniteTransition(label = "tenMinLiveSlotPulse")
+        val anim by pulseTransition.animateFloat(
+            initialValue = 0.52f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1_500, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "tenMinLiveSlotAlpha",
+        )
+        anim
+    } else {
+        0.92f
     }
 
     val hitGeometryHolder = remember { mutableStateOf<GridHitGeometry?>(null) }
@@ -145,14 +217,21 @@ fun TenMinuteGridView(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 24×6 Canvas Matrix inside a single clean Level-1 tonal surface
+        // 24×6 Canvas Matrix inside a single clean Level-1 G2 squircle surface
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(canvasHeightDp)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(shapes.card)
                 .background(palette.raised)
-                .border(0.5.dp, palette.hairline, RoundedCornerShape(18.dp))
+                .border(0.5.dp, palette.hairline, shapes.card)
+                .graphicsLayer {
+                    val m = dayMorphProgress.value
+                    alpha = m
+                    if (!reducedMotion) {
+                        translationY = (1f - m) * 6.dp.toPx()
+                    }
+                }
                 .semantics { contentDescription = a11yDescription }
                 .pointerInput(grid) {
                     detectTapGestures { offset ->
@@ -186,9 +265,10 @@ fun TenMinuteGridView(
                     val gridTop = padV + headerH
                     val gridWidth = (size.width - gridLeft - padH).coerceAtLeast(1f)
                     val cellWidth = ((gridWidth - colGap * (GRID_COLS - 1)) / GRID_COLS).coerceAtLeast(1f)
-                    val cornerRadiusPx = 4.dp.toPx()
+                    val cornerRadiusPx = 4.5.dp.toPx()
                     val cellCorner = CornerRadius(cornerRadiusPx, cornerRadiusPx)
                     val emptyStroke = Stroke(width = 0.5.dp.toPx())
+                    val liveStroke = Stroke(width = 1.5.dp.toPx())
                     val selectedStroke = Stroke(width = 1.75.dp.toPx())
                     val hatchStrokeWidth = 0.75.dp.toPx()
                     val hatchStep = 5.dp.toPx()
@@ -207,8 +287,8 @@ fun TenMinuteGridView(
                     val dstGapFill = palette.interactive.copy(alpha = 0.45f)
                     val dstHatchColor = palette.inkTertiary.copy(alpha = 0.30f)
                     val selectedOutlineColor = palette.inkPrimary
+                    val liveAccentColor = palette.accent
 
-                    // Pre-measure column headers (:00..:50)
                     val cachedColLabels = ArrayList<CachedGridLabel>(GRID_COLS)
                     for (col in 0 until GRID_COLS) {
                         val layout = textMeasurer.measure(
@@ -226,7 +306,6 @@ fun TenMinuteGridView(
                         )
                     }
 
-                    // Pre-measure row hour labels & 144 cells
                     val cachedRowLabels = ArrayList<CachedGridLabel>(grid.rows.size)
                     val cachedCells = ArrayList<CachedGridCellDraw>(GRID_ROWS * GRID_COLS)
 
@@ -264,7 +343,8 @@ fun TenMinuteGridView(
                             } else {
                                 cell.slices.map { slice ->
                                     val subject = subjectsById[slice.subjectId]
-                                    val slot = subjectColorForSlot(subject?.colorSlotIndex ?: 0, palette.isDark)
+                                    val slotIdx = Math.floorMod(subject?.colorSlotIndex ?: 0, subjectPalette.size)
+                                    val slot = subjectPalette[slotIdx]
                                     val sliceLeft = cellLeft + (slice.startFraction.coerceIn(0f, 1f) * cellWidth)
                                     val sliceRight = cellLeft + (slice.endFraction.coerceIn(0f, 1f) * cellWidth)
                                     val sliceWidth = (sliceRight - sliceLeft).coerceAtLeast(1.5.dp.toPx())
@@ -288,7 +368,6 @@ fun TenMinuteGridView(
                         }
                     }
 
-                    // Optional midnight crossing divider when dayResetMinutes > 0
                     val midnightRowY = if (grid.dayResetMinutes > 0) {
                         val midnightRowIdx = grid.rows.indexOfFirst { it.logicalHourIndex > 0 && it.wallClockHour == 0 }
                         if (midnightRowIdx > 0) {
@@ -325,14 +404,16 @@ fun TenMinuteGridView(
                             )
                         }
 
-                        // 3. 24×6 rounded cells + proportional subject color slices
+                        val liveSlot = liveSlotState.value
+
+                        // 3. 24×6 G2 squircle cells + proportional subject slices + live slot accent
                         for (i in 0 until cachedCells.size) {
                             val cell = cachedCells[i]
-                            drawRoundRect(
+                            drawStudySquircle(
                                 color = if (cell.isDstGap) dstGapFill else emptyCellFill,
                                 topLeft = cell.rect.topLeft,
                                 size = cell.rect.size,
-                                cornerRadius = cellCorner,
+                                topLeftCornerPx = cornerRadiusPx,
                             )
 
                             if (cell.isDstGap && !cell.isOccupied) {
@@ -364,22 +445,46 @@ fun TenMinuteGridView(
                             val isSelected = selectedCell != null &&
                                 selectedCell.first == cell.rowIndex &&
                                 selectedCell.second == cell.colIndex
-                            if (isSelected) {
-                                drawRoundRect(
-                                    color = selectedOutlineColor,
-                                    topLeft = cell.rect.topLeft,
-                                    size = cell.rect.size,
-                                    cornerRadius = cellCorner,
-                                    style = selectedStroke,
-                                )
-                            } else if (!cell.isOccupied) {
-                                drawRoundRect(
-                                    color = emptyCellBorder,
-                                    topLeft = cell.rect.topLeft,
-                                    size = cell.rect.size,
-                                    cornerRadius = cellCorner,
-                                    style = emptyStroke,
-                                )
+                            val isLiveCurrent = liveSlot != null &&
+                                liveSlot.first == cell.rowIndex &&
+                                liveSlot.second == cell.colIndex
+
+                            when {
+                                isSelected -> {
+                                    drawStudySquircle(
+                                        color = selectedOutlineColor,
+                                        topLeft = cell.rect.topLeft,
+                                        size = cell.rect.size,
+                                        topLeftCornerPx = cornerRadiusPx,
+                                        style = selectedStroke,
+                                    )
+                                }
+                                isLiveCurrent -> {
+                                    if (!cell.isOccupied) {
+                                        drawStudySquircle(
+                                            color = liveAccentColor.copy(alpha = 0.14f * livePulseAlpha),
+                                            topLeft = cell.rect.topLeft,
+                                            size = cell.rect.size,
+                                            topLeftCornerPx = cornerRadiusPx,
+                                        )
+                                    }
+                                    drawStudySquircle(
+                                        color = liveAccentColor.copy(alpha = livePulseAlpha),
+                                        topLeft = cell.rect.topLeft,
+                                        size = cell.rect.size,
+                                        topLeftCornerPx = cornerRadiusPx,
+                                        style = liveStroke,
+                                    )
+                                }
+                                !cell.isOccupied -> {
+                                    drawStudySquircle(
+                                        color = emptyCellBorder,
+                                        topLeft = cell.rect.topLeft,
+                                        size = cell.rect.size,
+                                        topLeftCornerPx = cornerRadiusPx,
+                                        style = emptyStroke,
+                                    )
+                                }
                             }
                         }
                     }
@@ -396,12 +501,12 @@ fun TenMinuteGridView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 subjectSummaries.forEach { summary ->
-                    val slot = subjectColorForSlot(summary.colorSlotIndex, palette.isDark)
+                    val slot = StudyTrackerThemeTokens.subjectColorFor(summary.colorSlotIndex)
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(shapes.chip)
                             .background(palette.raised)
-                            .border(0.5.dp, palette.hairline, RoundedCornerShape(10.dp))
+                            .border(0.5.dp, palette.hairline, shapes.chip)
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -431,9 +536,9 @@ fun TenMinuteGridView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(shapes.control)
                     .background(palette.raised)
-                    .border(0.5.dp, palette.hairline, RoundedCornerShape(14.dp))
+                    .border(0.5.dp, palette.hairline, shapes.control)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -446,7 +551,7 @@ fun TenMinuteGridView(
                 Row(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(shapes.chip)
                         .tactilePressScale(pressedScale = 0.95f)
                         .clickable(role = Role.Button) {
                             haptic.subtleTap()
@@ -471,4 +576,18 @@ fun TenMinuteGridView(
             }
         }
     }
+}
+
+private fun computeLiveTenMinuteSlot(
+    grid: TenMinuteGrid,
+    clock: MonotonicClock,
+): Pair<Int, Int>? {
+    val zoneId = clock.systemZoneId()
+    val dayStartUtcMs = grid.studyDayKey.dayStartUtcMs(zoneId, grid.dayResetMinutes)
+    val elapsedMinutes = ((clock.currentWallUtcMs() - dayStartUtcMs) / 60_000L).toInt()
+    if (elapsedMinutes < 0) return null
+    val row = elapsedMinutes / 60
+    val col = (elapsedMinutes % 60) / 10
+    if (row !in grid.rows.indices || col !in 0 until GRID_COLS) return null
+    return row to col
 }

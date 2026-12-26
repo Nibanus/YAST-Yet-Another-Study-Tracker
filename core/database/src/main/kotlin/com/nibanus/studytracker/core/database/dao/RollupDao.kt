@@ -56,6 +56,17 @@ interface RollupDao {
     @Query(
         """
         SELECT * FROM daily_subject_rollups
+        ORDER BY study_day_key ASC, total_active_ms DESC
+        """,
+    )
+    suspend fun getAllDailyRollups(): List<DailySubjectRollupEntity>
+
+    @Query("SELECT MIN(study_day_key) FROM daily_subject_rollups")
+    suspend fun getEarliestStudyDayKey(): Int?
+
+    @Query(
+        """
+        SELECT * FROM daily_subject_rollups
         WHERE subject_id = :subjectId AND study_day_key BETWEEN :startDayKey AND :endDayKey
         ORDER BY study_day_key ASC
         """,
@@ -74,6 +85,30 @@ interface RollupDao {
         """,
     )
     fun observeActiveSegmentsForDay(studyDayKey: Int): Flow<List<ActiveSegmentEntity>>
+
+    @Query(
+        """
+        SELECT * FROM active_segments
+        WHERE study_day_key BETWEEN :startDayKey AND :endDayKey
+        ORDER BY study_day_key ASC, start_minute_of_day ASC, start_utc_ms ASC
+        """,
+    )
+    fun observeActiveSegmentsInRange(
+        startDayKey: Int,
+        endDayKey: Int,
+    ): Flow<List<ActiveSegmentEntity>>
+
+    @Query(
+        """
+        SELECT * FROM active_segments
+        WHERE study_day_key BETWEEN :startDayKey AND :endDayKey
+        ORDER BY study_day_key ASC, start_minute_of_day ASC, start_utc_ms ASC
+        """,
+    )
+    suspend fun getActiveSegmentsInRange(
+        startDayKey: Int,
+        endDayKey: Int,
+    ): List<ActiveSegmentEntity>
 
     @Query(
         """

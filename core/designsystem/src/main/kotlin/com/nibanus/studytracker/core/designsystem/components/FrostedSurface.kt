@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -22,13 +21,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -217,12 +217,15 @@ fun rememberDeviceBlurCapability(): DeviceBlurCapability {
 fun FrostedSurface(
     hazeState: HazeState? = LocalHazeState.current,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(28.dp),
-    blurRadius: Dp = DefaultFrostedBlurRadius,
+    shape: Shape = StudyTrackerThemeTokens.shapes.capsule,
+    blurRadius: Dp = StudyTrackerThemeTokens.blurRadius,
     surfaceColor: Color = StudyTrackerThemeTokens.palette.elevated,
     borderColor: Color = StudyTrackerThemeTokens.palette.hairline,
     specularTopColor: Color = StudyTrackerThemeTokens.palette.specularTopEdge,
     reduceTransparency: Boolean = StudyTrackerThemeTokens.reduceTransparency,
+    ambientGlowColor: Color = Color.Transparent,
+    enableSurfaceGrain: Boolean = true,
+    shadowElevation: Dp = Dp.Unspecified,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
@@ -240,17 +243,27 @@ fun FrostedSurface(
         requestedTier
     }
 
-    val specularRimBrush = remember(specularTopColor, borderColor) {
-        Brush.verticalGradient(
-            0.0f to specularTopColor,
-            0.35f to borderColor,
-            1.0f to borderColor,
+    val resolvedShadowElevation = when {
+        effectiveTier == FrostedRenderTier.OPAQUE_REDUCED_TRANSPARENCY -> 0.dp
+        shadowElevation.isSpecified -> shadowElevation.coerceAtLeast(0.dp)
+        palette.isDark -> 4.dp
+        else -> 10.dp
+    }
+    val shadowModifier = if (resolvedShadowElevation > 0.dp) {
+        Modifier.shadow(
+            elevation = resolvedShadowElevation,
+            shape = shape,
+            clip = false,
+            ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.24f else 0.08f),
+            spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.30f else 0.10f),
         )
+    } else {
+        Modifier
     }
 
     val surfaceModifier = when (effectiveTier) {
         FrostedRenderTier.GPU_FROSTED -> {
-            val activeTintAlpha = if (palette.isDark) 0.72f else 0.78f
+            val activeTintAlpha = if (palette.isDark) 0.68f else 0.76f
             val fallbackTintAlpha = if (palette.isDark) 0.90f else 0.93f
             val style = remember(surfaceColor, clampedBlur, activeTintAlpha, fallbackTintAlpha) {
                 HazeStyle(
@@ -262,20 +275,39 @@ fun FrostedSurface(
                 )
             }
             Modifier
+                .then(shadowModifier)
                 .clip(shape)
                 .hazeEffect(state = checkNotNull(hazeState), style = style) {
                     blurEnabled = true
                     this.blurRadius = clampedBlur
                 }
-                .border(width = 0.5.dp, brush = specularRimBrush, shape = shape)
+                .subtleSurfaceGrain(
+                    opacity = if (palette.isDark) 0.020f else 0.014f,
+                    enabled = enableSurfaceGrain,
+                    reduceTransparency = false,
+                )
+                .opticalSpecularRim(
+                    shape = shape,
+                    borderWidth = 0.5.dp,
+                    highlightColor = specularTopColor,
+                    borderColor = borderColor,
+                    ambientGlowColor = ambientGlowColor,
+                )
         }
 
         FrostedRenderTier.TRANSLUCENT_FALLBACK -> {
             val fallbackAlpha = if (palette.isDark) 0.90f else 0.93f
             Modifier
+                .then(shadowModifier)
                 .clip(shape)
                 .background(color = surfaceColor.copy(alpha = fallbackAlpha), shape = shape)
-                .border(width = 0.5.dp, brush = specularRimBrush, shape = shape)
+                .opticalSpecularRim(
+                    shape = shape,
+                    borderWidth = 0.5.dp,
+                    highlightColor = specularTopColor,
+                    borderColor = borderColor,
+                    ambientGlowColor = ambientGlowColor,
+                )
         }
 
         FrostedRenderTier.OPAQUE_REDUCED_TRANSPARENCY -> {

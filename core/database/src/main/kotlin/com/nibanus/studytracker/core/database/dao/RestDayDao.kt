@@ -34,6 +34,9 @@ interface RestDayDao {
     )
     suspend fun getRestDayKeysInRange(startDayKey: Int, endDayKey: Int): List<Int>
 
+    @Query("SELECT * FROM rest_days ORDER BY study_day_key ASC")
+    suspend fun getAllRestDays(): List<RestDayEntity>
+
     @Query("SELECT EXISTS(SELECT 1 FROM rest_days WHERE study_day_key = :studyDayKey)")
     suspend fun isRestDay(studyDayKey: Int): Boolean
 

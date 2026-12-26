@@ -1,9 +1,17 @@
 package com.nibanus.studytracker.feature.insights
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,155 +19,118 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.compose.ui.unit.sp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import com.nibanus.studytracker.core.designsystem.components.ConicalActivityRing
+import com.nibanus.studytracker.core.designsystem.components.EmptyStateMotif
+import com.nibanus.studytracker.core.designsystem.components.GeometricEmptyState
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
+import com.nibanus.studytracker.core.designsystem.components.RollingTabularText
+import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
 import com.nibanus.studytracker.core.designsystem.components.VerticalHairlineDivider
+import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
+import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
+import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
+import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
 import com.nibanus.studytracker.core.model.DurationFormatter
-import com.nibanus.studytracker.core.model.StudyDayKey
-import com.nibanus.studytracker.core.model.TimerDefaults
-import com.nibanus.studytracker.core.timer.MonotonicClock
-import com.nibanus.studytracker.data.StudyTrackerRepository
-import com.nibanus.studytracker.data.observeCurrentStudyDayKey
-import com.nibanus.studytracker.feature.timer.PulsingSubjectDot
-import dagger.hilt.android.lifecycle.HiltViewModel
-import java.time.format.DateTimeFormatter
+import com.nibanus.studytracker.core.model.analytics.AnalyticsPeriod
+import com.nibanus.studytracker.core.model.analytics.DDayPaceReadout
+import com.nibanus.studytracker.core.model.analytics.FocusQualityMetrics
+import com.nibanus.studytracker.core.model.analytics.HeatmapMode
+import com.nibanus.studytracker.core.model.analytics.MomentumMetrics
+import com.nibanus.studytracker.core.model.analytics.PeriodBreakdown
+import com.nibanus.studytracker.core.model.analytics.SubjectShare
 import java.util.Locale
-import javax.inject.Inject
+import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 
-private val INSIGHTS_DATE_FORMAT: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
-
-@Immutable
-data class SubjectBreakdownItem(
-    val subjectId: String,
-    val subjectName: String,
-    val colorSlotIndex: Int,
-    val totalActiveMs: Long,
-    val sessionCount: Int,
-    val shareFraction: Float,
-)
-
-@Immutable
-data class InsightsUiState(
-    val todayKey: StudyDayKey,
-    val totalActiveMs: Long = 0L,
-    val totalSessions: Int = 0,
-    val longestUninterruptedMs: Long = 0L,
-    val deepWork25RatioPercent: Int = 0,
-    val breakdown: List<SubjectBreakdownItem> = emptyList(),
-    val isLoaded: Boolean = false,
-)
-
-@OptIn(ExperimentalCoroutinesApi::class)
-@HiltViewModel
-class InsightsViewModel @Inject constructor(
-    private val repository: StudyTrackerRepository,
-    private val clock: MonotonicClock,
-) : ViewModel() {
-
-    private val todayKeyFlow = observeCurrentStudyDayKey(repository.preferences, clock)
-
-    private val todayDayAndRollupsFlow = todayKeyFlow.flatMapLatest { dayKey ->
-        repository.observeDailyRollupsForDay(dayKey).map { rollups -> dayKey to rollups }
-    }
-
-    val uiState: StateFlow<InsightsUiState> = combine(
-        todayDayAndRollupsFlow,
-        repository.observeAllSubjects(),
-    ) { (todayKey, rollups), subjects ->
-        val subjectMap = subjects.associateBy { it.id }
-        val totalMs = rollups.sumOf { it.totalActiveMs }
-        val deep25Ms = rollups.sumOf { it.deepWorkMs25m }
-        val totalSessions = rollups.sumOf { it.sessionCount }
-        val longestMs = rollups.maxOfOrNull { it.longestUninterruptedMs } ?: 0L
-        val deepRatio = if (totalMs > 0L) {
-            ((deep25Ms.toDouble() / totalMs.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
-        } else {
-            0
-        }
-
-        val items = rollups
-            .filter { it.totalActiveMs > 0L }
-            .sortedByDescending { it.totalActiveMs }
-            .map { rollup ->
-                val subject = subjectMap[rollup.subjectId]
-                SubjectBreakdownItem(
-                    subjectId = rollup.subjectId,
-                    subjectName = subject?.name ?: "Study Subject",
-                    colorSlotIndex = subject?.colorSlotIndex ?: 0,
-                    totalActiveMs = rollup.totalActiveMs,
-                    sessionCount = rollup.sessionCount,
-                    shareFraction = if (totalMs > 0L) {
-                        (rollup.totalActiveMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    },
-                )
-            }
-
-        InsightsUiState(
-            todayKey = todayKey,
-            totalActiveMs = totalMs,
-            totalSessions = totalSessions,
-            longestUninterruptedMs = longestMs,
-            deepWork25RatioPercent = deepRatio,
-            breakdown = items,
-            isLoaded = true,
-        )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = InsightsUiState(
-            todayKey = StudyDayKey.fromInstant(
-                instantUtcMs = clock.currentWallUtcMs(),
-                zoneId = clock.systemZoneId(),
-                dayResetMinutes = TimerDefaults.DEFAULT_DAY_RESET_MINUTES,
-            ),
-        ),
-    )
-}
-
+/**
+ * Phase 3 Advanced Deterministic Analytics Hub (`Insights` tab).
+ *
+ * Preserves the exact public signature called by `MainShell.kt` (`uiState`, `bottomContentPadding`,
+ * `modifier`) while binding cleanly to the activity-scoped [InsightsViewModel].
+ */
 @Composable
 fun InsightsScreen(
     uiState: InsightsUiState,
     bottomContentPadding: Dp,
+    modifier: Modifier = Modifier,
+    viewModel: InsightsViewModel = hiltViewModel(),
+) {
+    InsightsScreenContent(
+        uiState = uiState,
+        bottomContentPadding = bottomContentPadding,
+        onSelectPeriod = viewModel::selectPeriod,
+        onPreviousPeriod = viewModel::previousPeriod,
+        onNextPeriod = viewModel::nextPeriod,
+        onJumpToToday = viewModel::jumpToToday,
+        onSelectSubject = viewModel::selectSubject,
+        onToggleSubject = viewModel::toggleSubjectFilter,
+        onSetHeatmapMode = viewModel::setHeatmapMode,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun InsightsScreenContent(
+    uiState: InsightsUiState,
+    bottomContentPadding: Dp,
+    onSelectPeriod: (AnalyticsPeriod) -> Unit,
+    onPreviousPeriod: () -> Unit,
+    onNextPeriod: () -> Unit,
+    onJumpToToday: () -> Unit,
+    onSelectSubject: (String?) -> Unit,
+    onToggleSubject: (String) -> Unit,
+    onSetHeatmapMode: (HeatmapMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val spacing = StudyTrackerThemeTokens.spacing
 
-    val formattedDate = remember(uiState.todayKey) {
-        uiState.todayKey.toLocalDate().format(INSIGHTS_DATE_FORMAT)
+    // Resolve active tint color: selected subject's OKLCH slot, or active theme accent for All.
+    val activeAccentColor = if (uiState.selectedSubjectColorSlot != null) {
+        StudyTrackerThemeTokens.subjectColorFor(uiState.selectedSubjectColorSlot).accent
+    } else {
+        palette.accent
     }
+
+    val breakdown = uiState.periodBreakdown
+    val momentum = uiState.momentum
+    val focusQuality = uiState.focusQuality
+    val heatmap = uiState.heatmap
 
     LazyColumn(
         modifier = modifier
@@ -171,129 +142,623 @@ fun InsightsScreen(
             top = 12.dp,
             bottom = bottomContentPadding,
         ),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "insights_header") {
-            Row(
+        // 1. Header + Period Segmented Pill Bar + < Range > Stepper + Subject Filter Strip
+        item(key = "insights_header_controls") {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(bottom = 20.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Text(
-                    text = "Insights",
-                    style = typography.headline,
-                    color = palette.inkPrimary,
-                )
-                Text(
-                    text = formattedDate,
-                    style = typography.bodyCompact,
-                    color = palette.inkSecondary,
-                )
-            }
-        }
-
-        // Deterministic Today KPI Strip (editorial typographic row, zero card-grid bloat)
-        item(key = "insights_kpi_strip") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
+                    .statusBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = DurationFormatter.formatCompact(uiState.totalActiveMs),
-                    style = typography.metric,
-                    color = palette.inkPrimary,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Insights",
+                        style = typography.headline,
+                        color = palette.inkPrimary,
+                    )
+
+                    AnimatedVisibility(
+                        visible = !uiState.isViewingCurrentPeriod,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(150)),
+                    ) {
+                        TodayJumpChip(onClick = onJumpToToday)
+                    }
+                }
+
+                SegmentedPillBar(
+                    options = AnalyticsPeriod.entries,
+                    selectedOption = uiState.selectedPeriod,
+                    onOptionSelected = onSelectPeriod,
+                    labelProvider = ::periodDisplayLabel,
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    CompactKpiStat(
-                        label = "Sessions",
-                        value = "${uiState.totalSessions}",
-                        modifier = Modifier.weight(1f),
-                    )
-                    VerticalHairlineDivider(topIndent = 6.dp, bottomIndent = 6.dp)
-                    CompactKpiStat(
-                        label = "Longest",
-                        value = DurationFormatter.formatCompact(uiState.longestUninterruptedMs),
-                        modifier = Modifier.weight(1f),
-                    )
-                    VerticalHairlineDivider(topIndent = 6.dp, bottomIndent = 6.dp)
-                    CompactKpiStat(
-                        label = "Deep >=25m",
-                        value = "${uiState.deepWork25RatioPercent}%",
-                        modifier = Modifier.weight(1f),
+                RangeStepperRow(
+                    rangeLabel = uiState.rangeLabel,
+                    canNavigateNext = uiState.canNavigateNext,
+                    onPrevious = onPreviousPeriod,
+                    onNext = onNextPeriod,
+                )
+
+                if (uiState.filterSubjects.isNotEmpty()) {
+                    SubjectFilterStrip(
+                        subjects = uiState.filterSubjects,
+                        selectedSubjectId = uiState.selectedSubjectId,
+                        onSelectSubject = onSelectSubject,
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
-            HairlineDivider()
-            Spacer(modifier = Modifier.height(20.dp))
         }
 
-        item(key = "breakdown_header") {
-            Text(
-                text = "Subject Breakdown",
-                style = typography.title,
-                color = palette.inkPrimary,
-                modifier = Modifier.padding(bottom = 12.dp),
+        // 2. Empty state when zero study telemetry exists in the selected range
+        if (uiState.isLoaded && !uiState.hasAnyStudyInPeriod) {
+            item(key = "insights_empty_period") {
+                InsightsCardSurface {
+                    val emptyHeadline = if (uiState.selectedSubjectName != null) {
+                        "No ${uiState.selectedSubjectName} sessions"
+                    } else {
+                        "No study sessions in ${uiState.rangeLabel}"
+                    }
+                    val emptySupporting = if (uiState.selectedSubjectName != null) {
+                        "No sessions recorded for ${uiState.selectedSubjectName} during this ${periodLowerName(uiState.selectedPeriod)}."
+                    } else {
+                        "Complete a session on Today to populate deterministic rollups, focus-quality quantiles, and rolling trends."
+                    }
+                    GeometricEmptyState(
+                        headline = emptyHeadline,
+                        supportingText = emptySupporting,
+                        motif = EmptyStateMotif.INSIGHTS_SPARK,
+                        actionLabel = if (uiState.selectedSubjectId != null) {
+                            "Show All Subjects"
+                        } else if (!uiState.isViewingCurrentPeriod) {
+                            "Jump to Today"
+                        } else {
+                            null
+                        },
+                        onActionClick = if (uiState.selectedSubjectId != null) {
+                            { onSelectSubject(null) }
+                        } else if (!uiState.isViewingCurrentPeriod) {
+                            onJumpToToday
+                        } else {
+                            null
+                        },
+                        accentColor = activeAccentColor,
+                    )
+                }
+            }
+        }
+
+        // 3. Apple-Fitness Hero Summary Card (ConicalActivityRing 144.dp + RollingTabularText + Streak)
+        if (breakdown != null && uiState.hasAnyStudyInPeriod) {
+            item(key = "insights_hero_card") {
+                HeroSummaryCard(
+                    breakdown = breakdown,
+                    momentum = momentum,
+                    period = uiState.selectedPeriod,
+                    goalProgress = uiState.goalProgress,
+                    periodGoalMs = uiState.periodGoalMs,
+                    accentColor = activeAccentColor,
+                )
+            }
+
+            // 4. Interactive Study Trend & Rolling Momentum Card
+            item(key = "insights_trend_card") {
+                StudyTrendAndMomentumCard(
+                    breakdown = breakdown,
+                    momentum = momentum,
+                    period = uiState.selectedPeriod,
+                    dailyGoalMs = uiState.dailyGoalMs,
+                    seriesSma7Ms = uiState.seriesSma7Ms,
+                    accentColor = activeAccentColor,
+                )
+            }
+
+            // 5. Subject Breakdown Card (Multi-segment G2 bar + Hamilton exact-100% rows + 1-tap filter)
+            if (breakdown.subjectBreakdown.isNotEmpty()) {
+                item(key = "insights_subject_breakdown") {
+                    SubjectBreakdownCard(
+                        shares = breakdown.subjectBreakdown,
+                        selectedSubjectId = uiState.selectedSubjectId,
+                        onToggleSubject = onToggleSubject,
+                        onClearFilter = { onSelectSubject(null) },
+                    )
+                }
+            }
+        }
+
+        // 6. Contribution Calendar Heatmap (16-week / 112-day subject-filterable matrix)
+        if (heatmap != null && (uiState.hasAnyHistoricalStudy || heatmap.restDaysCount > 0)) {
+            item(key = "insights_heatmap_card") {
+                InsightsCardSurface {
+                    ContributionHeatmapCanvas(
+                        heatmap = heatmap,
+                        mode = uiState.heatmapMode,
+                        onModeChange = onSetHeatmapMode,
+                        tintColor = activeAccentColor,
+                    )
+                }
+            }
+        }
+
+        // 7. Focus Quality 2x2 Editorial Grid
+        if (focusQuality != null && uiState.hasAnyStudyInPeriod) {
+            item(key = "insights_focus_quality") {
+                FocusQualityGridCard(
+                    focusQuality = focusQuality,
+                    accentColor = activeAccentColor,
+                )
+            }
+        }
+
+        // 8. D-Day Daily Pace Cards (shown whenever active D-Day goals have target hours)
+        if (uiState.dDayPaceReadouts.isNotEmpty()) {
+            item(key = "insights_dday_header") {
+                Text(
+                    text = "D-Day Daily Pace",
+                    style = typography.title,
+                    color = palette.inkPrimary,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            items(
+                items = uiState.dDayPaceReadouts,
+                key = { readout -> "dday_${readout.goalId}" },
+            ) { readout ->
+                DDayPaceCard(readout = readout)
+            }
+        }
+
+        // Subtle spacing guard at list bottom
+        item(key = "insights_bottom_spacer") {
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}
+
+/**
+ * Level-1 G2 squircle card surface (`palette.raised` + `0.5.dp` hairline, ZERO backdrop blur).
+ */
+@Composable
+private fun InsightsCardSurface(
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(18.dp),
+    content: @Composable () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val shapes = StudyTrackerThemeTokens.shapes
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shapes.card)
+            .background(palette.raised, shapes.card)
+            .border(0.5.dp, palette.hairline, shapes.card)
+            .padding(contentPadding),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun TodayJumpChip(onClick: () -> Unit) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+    val haptic = LocalHapticEngine.current
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .tactilePressScale(interactionSource = interactionSource)
+            .clip(shapes.pill)
+            .background(palette.accentContainer, shapes.pill)
+            .border(0.5.dp, palette.accent.copy(alpha = 0.35f), shapes.pill)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    haptic.modeDetent()
+                    onClick()
+                },
+            )
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "Today",
+            style = typography.label,
+            color = palette.accent,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun RangeStepperRow(
+    rangeLabel: String,
+    canNavigateNext: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+    val haptic = LocalHapticEngine.current
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StepperIconButton(
+            contentDesc = "Previous period",
+            enabled = true,
+            onClick = {
+                haptic.modeDetent()
+                onPrevious()
+            },
+            shape = shapes.control,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronLeft,
+                contentDescription = null,
+                tint = palette.inkPrimary,
+                modifier = Modifier.size(22.dp),
             )
         }
 
-        if (uiState.isLoaded && uiState.breakdown.isEmpty()) {
-            item(key = "breakdown_empty") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, RoundedCornerShape(16.dp))
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "No study telemetry yet today",
-                        style = typography.title,
-                        color = palette.inkPrimary,
-                    )
-                    Text(
-                        text = "Complete a session of at least 15 seconds on Today to populate deterministic rollups and focus-quality metrics here.",
-                        style = typography.body,
-                        color = palette.inkSecondary,
-                    )
-                }
-            }
-        } else {
-            itemsIndexed(
-                items = uiState.breakdown,
-                key = { _, item -> item.subjectId },
-            ) { index, item ->
-                SubjectBreakdownRow(item = item)
-                if (index < uiState.breakdown.lastIndex) {
-                    HairlineDivider(startIndent = 22.dp)
-                }
-            }
-        }
+        Text(
+            text = rangeLabel,
+            style = typography.sectionLabel.copy(fontFeatureSettings = "tnum, lnum"),
+            color = palette.inkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
 
-        item(key = "insights_phase3_note") {
-            Spacer(modifier = Modifier.height(24.dp))
-            Text(
-                text = "Phase 3 expands Insights with Week, Month & Year interactive Canvas charts, Rolling 7d/30d Momentum, and D-Day daily pacing.",
-                style = typography.bodyCompact,
-                color = palette.inkTertiary,
+        StepperIconButton(
+            contentDesc = "Next period",
+            enabled = canNavigateNext,
+            onClick = {
+                if (canNavigateNext) {
+                    haptic.modeDetent()
+                    onNext()
+                }
+            },
+            shape = shapes.control,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = if (canNavigateNext) palette.inkPrimary else palette.inkTertiary.copy(alpha = 0.40f),
+                modifier = Modifier.size(22.dp),
             )
         }
     }
 }
 
 @Composable
-private fun CompactKpiStat(
+private fun StepperIconButton(
+    contentDesc: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    shape: androidx.compose.ui.graphics.Shape,
+    icon: @Composable () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .tactilePressScale(enabled = enabled, interactionSource = interactionSource)
+            .clip(shape)
+            .background(if (enabled) palette.raised else Color.Transparent, shape)
+            .border(
+                width = 0.5.dp,
+                color = if (enabled) palette.hairline else Color.Transparent,
+                shape = shape,
+            )
+            .semantics { contentDescription = contentDesc }
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        icon()
+    }
+}
+
+@Composable
+private fun SubjectFilterStrip(
+    subjects: List<InsightsFilterSubject>,
+    selectedSubjectId: String?,
+    onSelectSubject: (String?) -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val haptic = LocalHapticEngine.current
+
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        item(key = "filter_all") {
+            SubjectFilterChip(
+                label = "All",
+                dotColor = null,
+                accentColor = palette.accent,
+                isSelected = selectedSubjectId == null,
+                onClick = {
+                    if (selectedSubjectId != null) {
+                        haptic.subtleTap()
+                        onSelectSubject(null)
+                    }
+                },
+            )
+        }
+        items(
+            items = subjects,
+            key = { it.id },
+        ) { subject ->
+            val slot = StudyTrackerThemeTokens.subjectColorFor(subject.colorSlotIndex)
+            val isSelected = selectedSubjectId == subject.id
+            SubjectFilterChip(
+                label = subject.name,
+                dotColor = slot.accent,
+                accentColor = slot.accent,
+                isSelected = isSelected,
+                onClick = {
+                    haptic.subtleTap()
+                    onSelectSubject(if (isSelected) null else subject.id)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubjectFilterChip(
+    label: String,
+    dotColor: Color?,
+    accentColor: Color,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val bgColor by animateColorAsState(
+        targetValue = if (isSelected) accentColor.copy(alpha = if (palette.isDark) 0.22f else 0.14f) else palette.raised,
+        animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
+        label = "subjectChipBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) accentColor.copy(alpha = 0.55f) else palette.hairline,
+        animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
+        label = "subjectChipBorder",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isSelected) palette.inkPrimary else palette.inkSecondary,
+        animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
+        label = "subjectChipText",
+    )
+
+    Row(
+        modifier = Modifier
+            .heightIn(min = 38.dp)
+            .tactilePressScale(interactionSource = interactionSource)
+            .clip(shapes.chip)
+            .background(bgColor, shapes.chip)
+            .border(0.5.dp, borderColor, shapes.chip)
+            .semantics { selected = isSelected }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor, CircleShape),
+            )
+        }
+        Text(
+            text = label,
+            style = typography.label,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Apple-Fitness Hero Summary Card:
+ * `144.dp` [ConicalActivityRing] (>100% overlap drop-shadow) + [RollingTabularText] total duration,
+ * period delta badge, Rest-Day-aware Current/Best Streak pill, and `tnum` Daily Avg / Active Days / Sessions.
+ */
+@Composable
+private fun HeroSummaryCard(
+    breakdown: PeriodBreakdown,
+    momentum: MomentumMetrics?,
+    period: AnalyticsPeriod,
+    goalProgress: Float,
+    periodGoalMs: Long,
+    accentColor: Color,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+
+    val goalPercent = (goalProgress * 100f).roundToInt()
+    val totalFormatted = remember(breakdown.totalActiveMs) {
+        DurationFormatter.formatCompact(breakdown.totalActiveMs)
+    }
+    val endRingColor = remember(accentColor, palette.isDark) {
+        lerp(accentColor, Color.White, if (palette.isDark) 0.28f else 0.18f)
+    }
+
+    InsightsCardSurface {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ConicalActivityRing(
+                    progress = goalProgress,
+                    size = 144.dp,
+                    strokeWidth = 14.dp,
+                    startColor = accentColor,
+                    endColor = endRingColor,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "$goalPercent%",
+                            style = typography.metric.copy(fontSize = 24.sp),
+                            color = palette.inkPrimary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "of ${DurationFormatter.formatCompact(periodGoalMs)}",
+                            style = typography.caption,
+                            color = palette.inkSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "${periodDisplayLabel(period).uppercase(Locale.US)} TOTAL",
+                        style = typography.caption,
+                        color = palette.inkTertiary,
+                    )
+
+                    RollingTabularText(
+                        textProvider = { totalFormatted },
+                        style = typography.metric,
+                        color = palette.inkPrimary,
+                        autoSizeMinFontSize = 20.sp,
+                    )
+
+                    // Prior-period delta pill (calm positive green or neutral inkSecondary — zero guilt red).
+                    if (breakdown.priorPeriodActiveMs > 0L) {
+                        val deltaSigned = DurationFormatter.formatSignedDelta(breakdown.deltaMs)
+                        val pctText = breakdown.deltaPercent?.let { pct ->
+                            val rounded = pct.roundToInt()
+                            if (rounded > 0) " · +$rounded%" else " · $rounded%"
+                        } ?: ""
+                        val isPositive = breakdown.deltaMs >= 0L
+                        Text(
+                            text = "$deltaSigned$pctText vs prev",
+                            style = typography.caption,
+                            color = if (isPositive) palette.positive else palette.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    // Rest-Day-aware Current / Best Streak pill
+                    if (momentum != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(shapes.chip)
+                                .background(palette.elevated, shapes.chip)
+                                .border(0.5.dp, palette.hairline, shapes.chip)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (momentum.currentStreakDays > 0) palette.positive else palette.inkTertiary,
+                                        CircleShape,
+                                    ),
+                            )
+                            Text(
+                                text = "${momentum.currentStreakDays}d streak · Best ${momentum.longestStreakDays}d",
+                                style = typography.caption,
+                                color = palette.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            HairlineDivider()
+
+            // 3-column tabular KPI strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HeroKpiColumn(
+                    label = if (period == AnalyticsPeriod.DAY) "Longest Block" else "Daily Avg",
+                    value = if (period == AnalyticsPeriod.DAY) {
+                        DurationFormatter.formatCompact(breakdown.longestUninterruptedMs)
+                    } else {
+                        DurationFormatter.formatCompact(breakdown.dailyAverageMs)
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                VerticalHairlineDivider(topIndent = 4.dp, bottomIndent = 4.dp)
+                HeroKpiColumn(
+                    label = "Active Days",
+                    value = "${breakdown.activeDays}/${breakdown.totalDaysInRange}",
+                    modifier = Modifier.weight(1f),
+                )
+                VerticalHairlineDivider(topIndent = 4.dp, bottomIndent = 4.dp)
+                HeroKpiColumn(
+                    label = "Sessions",
+                    value = "${breakdown.totalSessions}",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroKpiColumn(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
@@ -319,31 +784,333 @@ private fun CompactKpiStat(
     }
 }
 
+/**
+ * Interactive Study Trend & Momentum Card:
+ * [StudyTrendChartCanvas] + compact `SMA_7`, `SMA_30`, Momentum Ratio (`1.14×`), and `CR_30` pills.
+ */
 @Composable
-private fun SubjectBreakdownRow(item: SubjectBreakdownItem) {
+private fun StudyTrendAndMomentumCard(
+    breakdown: PeriodBreakdown,
+    momentum: MomentumMetrics?,
+    period: AnalyticsPeriod,
+    dailyGoalMs: Long,
+    seriesSma7Ms: List<Long>,
+    accentColor: Color,
+) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
-    val slot = subjectColorForSlot(item.colorSlotIndex, palette.isDark)
-    val sharePct = (item.shareFraction * 100f).roundToInt()
+    val showSmaLegend = (period == AnalyticsPeriod.WEEK || period == AnalyticsPeriod.MONTH) &&
+        seriesSma7Ms.any { it > 0L }
+
+    InsightsCardSurface {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Study Trend",
+                    style = typography.title,
+                    color = palette.inkPrimary,
+                )
+
+                if (showSmaLegend) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 12.dp, height = 2.5.dp)
+                                .clip(CircleShape)
+                                .background(palette.positive),
+                        )
+                        Text(
+                            text = "7d SMA",
+                            style = typography.caption,
+                            color = palette.inkSecondary,
+                        )
+                    }
+                }
+            }
+
+            StudyTrendChartCanvas(
+                buckets = breakdown.series,
+                period = period,
+                dailyGoalMs = dailyGoalMs,
+                dailyAverageMs = breakdown.dailyAverageMs,
+                accentColor = accentColor,
+                seriesSma7Ms = seriesSma7Ms,
+                showSma7Curve = showSmaLegend,
+            )
+
+            if (momentum != null) {
+                HairlineDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MomentumStatPill(
+                        label = "SMA 7d",
+                        value = DurationFormatter.formatCompact(momentum.sma7Ms),
+                        modifier = Modifier.weight(1f),
+                    )
+                    MomentumStatPill(
+                        label = "SMA 30d",
+                        value = DurationFormatter.formatCompact(momentum.sma30Ms),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val ratio = momentum.momentumRatio
+                    val ratioText = ratio?.let { r ->
+                        String.format(Locale.US, "%.2f×", r)
+                    } ?: "—"
+                    val ratioColor = when {
+                        ratio == null -> palette.inkSecondary
+                        ratio >= 1.0f -> palette.positive
+                        else -> palette.inkPrimary
+                    }
+                    MomentumStatPill(
+                        label = "Momentum",
+                        value = ratioText,
+                        valueColor = ratioColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val crPct = (momentum.consistencyRate30 * 100f).roundToInt().coerceIn(0, 100)
+                    MomentumStatPill(
+                        label = "CR 30d",
+                        value = "$crPct%",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MomentumStatPill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = StudyTrackerThemeTokens.palette.inkPrimary,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+
+    Row(
+        modifier = modifier
+            .clip(shapes.chip)
+            .background(palette.elevated, shapes.chip)
+            .border(0.5.dp, palette.hairline, shapes.chip)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = typography.caption,
+            color = palette.inkTertiary,
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            style = typography.label.copy(fontFeatureSettings = "tnum, lnum"),
+            color = valueColor,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Subject Breakdown Card:
+ * Multi-segment G2 squircle distribution bar + ranked subject rows with exact-100% Hamilton
+ * percentages, durations, drift pp, and 1-tap row filter!
+ */
+@Composable
+private fun SubjectBreakdownCard(
+    shares: List<SubjectShare>,
+    selectedSubjectId: String?,
+    onToggleSubject: (String) -> Unit,
+    onClearFilter: () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+    val haptic = LocalHapticEngine.current
+
+    val segmentColors = shares.map { share ->
+        StudyTrackerThemeTokens.subjectColorFor(share.colorSlotIndex).accent
+    }
+
+    InsightsCardSurface {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Subject Breakdown",
+                    style = typography.title,
+                    color = palette.inkPrimary,
+                )
+
+                if (selectedSubjectId != null) {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .clip(shapes.pill)
+                            .background(palette.elevated, shapes.pill)
+                            .border(0.5.dp, palette.hairline, shapes.pill)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = {
+                                    haptic.subtleTap()
+                                    onClearFilter()
+                                },
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Clear filter",
+                            style = typography.caption,
+                            color = palette.inkSecondary,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear subject filter",
+                            tint = palette.inkSecondary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Tap row to filter",
+                        style = typography.caption,
+                        color = palette.inkTertiary,
+                    )
+                }
+            }
+
+            // Multi-segment G2 squircle proportional distribution bar
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp),
+            ) {
+                val gapPx = 2.dp.toPx()
+                val visibleCount = shares.size
+                val totalGap = gapPx * (visibleCount - 1).coerceAtLeast(0)
+                val usableWidth = (size.width - totalGap).coerceAtLeast(1f)
+                val cornerPx = size.height / 2f
+                var cursorX = 0f
+
+                for (i in shares.indices) {
+                    val fraction = shares[i].shareFraction.coerceIn(0f, 1f)
+                    val segWidth = if (i == shares.lastIndex) {
+                        (size.width - cursorX).coerceAtLeast(3.dp.toPx())
+                    } else {
+                        (usableWidth * fraction).coerceAtLeast(3.dp.toPx())
+                    }
+                    val clampedW = segWidth.coerceAtMost((size.width - cursorX).coerceAtLeast(0f))
+                    if (clampedW > 0f) {
+                        drawStudySquircle(
+                            color = segmentColors[i],
+                            topLeft = Offset(cursorX, 0f),
+                            size = Size(clampedW, size.height),
+                            topLeftCornerPx = cornerPx.coerceAtMost(clampedW / 2f),
+                        )
+                    }
+                    cursorX += clampedW + gapPx
+                }
+            }
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                shares.forEachIndexed { index, share ->
+                    val colorSlot = StudyTrackerThemeTokens.subjectColorFor(share.colorSlotIndex)
+                    val isSelected = selectedSubjectId == share.subjectId
+                    SubjectBreakdownRow(
+                        share = share,
+                        accentColor = colorSlot.accent,
+                        isSelected = isSelected,
+                        onClick = {
+                            haptic.subtleTap()
+                            onToggleSubject(share.subjectId)
+                        },
+                    )
+                    if (index < shares.lastIndex) {
+                        HairlineDivider(startIndent = 20.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubjectBreakdownRow(
+    share: SubjectShare,
+    accentColor: Color,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val rowBg by animateColorAsState(
+        targetValue = if (isSelected) accentColor.copy(alpha = 0.12f) else Color.Transparent,
+        animationSpec = tween(150, easing = StudyTrackerMotion.DecelerateEasing),
+        label = "breakdownRowBg",
+    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .clip(shapes.chip)
+            .background(rowBg, shapes.chip)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(vertical = 11.dp, horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PulsingSubjectDot(
-                color = slot.accent,
-                isPulsing = false,
-                dotSize = 10.dp,
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(accentColor, CircleShape),
             )
             Text(
-                text = item.subjectName,
+                text = share.subjectName,
                 style = typography.sectionLabel,
                 color = palette.inkPrimary,
                 maxLines = 1,
@@ -351,12 +1118,12 @@ private fun SubjectBreakdownRow(item: SubjectBreakdownItem) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = DurationFormatter.formatCompact(item.totalActiveMs),
+                text = DurationFormatter.formatCompact(share.activeMs),
                 style = typography.capsuleTimer,
                 color = palette.inkPrimary,
             )
             Text(
-                text = "$sharePct%",
+                text = "${share.sharePercent}%",
                 style = typography.bodyCompact,
                 color = palette.inkSecondary,
             )
@@ -366,34 +1133,364 @@ private fun SubjectBreakdownRow(item: SubjectBreakdownItem) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Canvas(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(4.dp),
-            ) {
-                val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                drawRoundRect(
-                    color = palette.elevated,
-                    size = size,
-                    cornerRadius = corner,
-                )
-                val fillW = (size.width * item.shareFraction).coerceAtLeast(2.dp.toPx())
-                drawRoundRect(
-                    color = slot.accent,
-                    size = Size(fillW.coerceAtMost(size.width), size.height),
-                    cornerRadius = corner,
-                )
-            }
-
-            val sessionWord = if (item.sessionCount == 1) "1 session" else "${item.sessionCount} sessions"
+            val sessionLabel = if (share.sessionCount == 1) "1 session" else "${share.sessionCount} sessions"
             Text(
-                text = sessionWord,
+                text = sessionLabel,
                 style = typography.caption,
                 color = palette.inkTertiary,
             )
+
+            val drift = share.driftTenthsPp
+            if (drift != null && drift != 0) {
+                val sign = if (drift > 0) "+" else "-"
+                val formattedPp = String.format(Locale.US, "%s%.1fpp", sign, abs(drift) / 10.0)
+                Text(
+                    text = formattedPp,
+                    style = typography.caption,
+                    color = if (drift > 0) palette.positive else palette.inkTertiary,
+                )
+            }
         }
     }
+}
+
+/**
+ * Focus Quality 2×2 Editorial Grid inside a single hairline-divided G2 squircle card
+ * (zero nested cards!):
+ * - Median Block (w/ P90 subtitle)
+ * - Longest Uninterrupted
+ * - Deep Work (`>=25m` / `>=45m`)
+ * - Pauses / hr + `<10m` Fragmentation indicator
+ */
+@Composable
+private fun FocusQualityGridCard(
+    focusQuality: FocusQualityMetrics,
+    accentColor: Color,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+
+    val dwr25Pct = (focusQuality.deepWorkRatio25m * 100f).roundToInt().coerceIn(0, 100)
+    val dwr45Pct = (focusQuality.deepWorkRatio45m * 100f).roundToInt().coerceIn(0, 100)
+    val frag10Pct = (focusQuality.microFragmentationRatio * 100f).roundToInt().coerceIn(0, 100)
+    val pausesPerHrText = focusQuality.pausesPerHour?.let { rate ->
+        String.format(Locale.US, "%.1f /hr", rate)
+    } ?: "—"
+
+    InsightsCardSurface {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Focus Quality",
+                    style = typography.title,
+                    color = palette.inkPrimary,
+                )
+                Text(
+                    text = "${focusQuality.totalSegments} blocks",
+                    style = typography.caption,
+                    color = palette.inkTertiary,
+                )
+            }
+
+            // Row 1: Median Block | Longest Uninterrupted
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                FocusQualityCell(
+                    label = "Median Block",
+                    primaryValue = DurationFormatter.formatCompact(focusQuality.medianBlockMs),
+                    secondaryText = "P90 · ${DurationFormatter.formatCompact(focusQuality.p90BlockMs)}",
+                    modifier = Modifier.weight(1f),
+                )
+                VerticalHairlineDivider(topIndent = 4.dp, bottomIndent = 4.dp)
+                FocusQualityCell(
+                    label = "Longest Uninterrupted",
+                    primaryValue = DurationFormatter.formatCompact(focusQuality.longestUninterruptedMs),
+                    secondaryText = "${focusQuality.totalSessions} sessions",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            HairlineDivider()
+
+            // Row 2: Deep Work (>=25m / >=45m) | Pauses/hr + <10m Fragmentation
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(72.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Deep Work",
+                        style = typography.caption,
+                        color = palette.inkTertiary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "$dwr25Pct% ≥25m",
+                        style = typography.sectionLabel.copy(fontFeatureSettings = "tnum, lnum"),
+                        color = palette.inkPrimary,
+                        maxLines = 1,
+                    )
+                    // Micro proportional deep-work bar
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp),
+                    ) {
+                        val corner = size.height / 2f
+                        drawStudySquircle(
+                            color = palette.elevated,
+                            size = size,
+                            topLeftCornerPx = corner,
+                        )
+                        val fill25 = size.width * focusQuality.deepWorkRatio25m.coerceIn(0f, 1f)
+                        if (fill25 > 0f) {
+                            drawStudySquircle(
+                                color = accentColor.copy(alpha = 0.55f),
+                                size = Size(fill25, size.height),
+                                topLeftCornerPx = corner,
+                            )
+                        }
+                        val fill45 = size.width * focusQuality.deepWorkRatio45m.coerceIn(0f, 1f)
+                        if (fill45 > 0f) {
+                            drawStudySquircle(
+                                color = accentColor,
+                                size = Size(fill45, size.height),
+                                topLeftCornerPx = corner,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "$dwr45Pct% ≥45m",
+                        style = typography.caption,
+                        color = palette.inkSecondary,
+                        maxLines = 1,
+                    )
+                }
+
+                VerticalHairlineDivider(topIndent = 4.dp, bottomIndent = 4.dp)
+
+                FocusQualityCell(
+                    label = "Pauses / hr",
+                    primaryValue = pausesPerHrText,
+                    secondaryText = "<10m frag · $frag10Pct%",
+                    secondaryColor = if (frag10Pct >= 25) palette.warning else palette.inkSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusQualityCell(
+    label: String,
+    primaryValue: String,
+    secondaryText: String,
+    modifier: Modifier = Modifier,
+    secondaryColor: Color = StudyTrackerThemeTokens.palette.inkSecondary,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            text = label,
+            style = typography.caption,
+            color = palette.inkTertiary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = primaryValue,
+            style = typography.sectionLabel.copy(fontFeatureSettings = "tnum, lnum"),
+            color = palette.inkPrimary,
+            maxLines = 1,
+        )
+        Text(
+            text = secondaryText,
+            style = typography.caption,
+            color = secondaryColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Deterministic D-Day Daily Pace Card:
+ * Progress bar, completed vs remaining hours, required daily pace vs 7d rolling pace,
+ * and crisp signed delta (`+0.4h/d ahead` / `-0.3h/d behind`).
+ */
+@Composable
+private fun DDayPaceCard(readout: DDayPaceReadout) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+
+    val countdownLabel = when {
+        readout.daysLeft > 0 -> "D-${readout.daysLeft}"
+        readout.daysLeft == 0 -> "D-Day"
+        else -> "D+${-readout.daysLeft}"
+    }
+    val statusTint = if (readout.isOnTrack) palette.positive else palette.warning
+    val statusContainer = statusTint.copy(alpha = if (palette.isDark) 0.16f else 0.12f)
+
+    InsightsCardSurface {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(shapes.chip)
+                        .background(palette.accentContainer, shapes.chip)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = countdownLabel,
+                        style = typography.caption,
+                        color = palette.accent,
+                        maxLines = 1,
+                    )
+                }
+
+                Text(
+                    text = readout.title,
+                    style = typography.sectionLabel,
+                    color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(shapes.chip)
+                        .background(statusContainer, shapes.chip)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = readout.formattedPaceDelta,
+                        style = typography.caption,
+                        color = statusTint,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Progress bar
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp),
+            ) {
+                val corner = size.height / 2f
+                drawStudySquircle(
+                    color = palette.elevated,
+                    size = size,
+                    topLeftCornerPx = corner,
+                )
+                val fillW = (size.width * readout.progressFraction.coerceIn(0f, 1f))
+                if (fillW > 0f) {
+                    drawStudySquircle(
+                        color = statusTint,
+                        size = Size(fillW.coerceAtLeast(4.dp.toPx()).coerceAtMost(size.width), size.height),
+                        topLeftCornerPx = corner,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "%.1fh / %.0fh completed",
+                        readout.completedHours,
+                        readout.targetTotalHours,
+                    ),
+                    style = typography.bodyCompact,
+                    color = palette.inkPrimary,
+                )
+                Text(
+                    text = String.format(Locale.US, "%.1fh left", readout.remainingHours),
+                    style = typography.caption,
+                    color = palette.inkSecondary,
+                )
+            }
+
+            HairlineDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HeroKpiColumn(
+                    label = "Need (${readout.remainingStudyDays}d)",
+                    value = String.format(Locale.US, "%.1fh/d", readout.requiredDailyHours),
+                    modifier = Modifier.weight(1f),
+                )
+                VerticalHairlineDivider(topIndent = 4.dp, bottomIndent = 4.dp)
+                HeroKpiColumn(
+                    label = "7d Rolling Pace",
+                    value = String.format(Locale.US, "%.1fh/d", readout.rolling7dDailyHours),
+                    modifier = Modifier.weight(1f),
+                )
+                VerticalHairlineDivider(topIndent = 4.dp, bottomIndent = 4.dp)
+                HeroKpiColumn(
+                    label = "14d Avg",
+                    value = String.format(Locale.US, "%.1fh/d", readout.rolling14dDailyHours),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+private fun periodDisplayLabel(period: AnalyticsPeriod): String = when (period) {
+    AnalyticsPeriod.DAY -> "Day"
+    AnalyticsPeriod.WEEK -> "Week"
+    AnalyticsPeriod.MONTH -> "Month"
+    AnalyticsPeriod.YEAR -> "Year"
+}
+
+private fun periodLowerName(period: AnalyticsPeriod): String = when (period) {
+    AnalyticsPeriod.DAY -> "day"
+    AnalyticsPeriod.WEEK -> "week"
+    AnalyticsPeriod.MONTH -> "month"
+    AnalyticsPeriod.YEAR -> "year"
 }

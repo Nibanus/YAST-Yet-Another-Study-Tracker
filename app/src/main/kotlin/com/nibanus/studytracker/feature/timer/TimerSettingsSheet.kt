@@ -1,11 +1,18 @@
 package com.nibanus.studytracker.feature.timer
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,24 +22,24 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,9 +48,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
+import com.nibanus.studytracker.core.designsystem.components.TactilePillSlider
+import com.nibanus.studytracker.core.designsystem.components.TactileRulerPicker
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
+import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.TimerDefaults
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.feature.planner.rememberIsBatteryUnrestricted
@@ -56,11 +66,55 @@ private val OLED_DIM_TIMEOUT_OPTIONS: List<Pair<Int?, String>> = listOf(
     120 to "2m",
 )
 
+private enum class ExpandedRulerSetting {
+    DAY_RESET,
+    DAILY_GOAL,
+    POMODORO_FOCUS,
+    POMODORO_BREAK,
+    COUNTDOWN_DEFAULT,
+}
+
+private val DAILY_GOAL_QUICK_PRESETS_MIN: List<Pair<Int, String>> = listOf(
+    0 to "Off",
+    120 to "2h",
+    240 to "4h",
+    360 to "6h",
+    480 to "8h",
+)
+
+private val POMODORO_FOCUS_PRESETS_MIN: List<Pair<Int, String>> = listOf(
+    25 to "25m",
+    45 to "45m",
+    50 to "50m",
+    60 to "60m",
+    90 to "90m",
+)
+
+private val POMODORO_BREAK_PRESETS_MIN: List<Pair<Int, String>> = listOf(
+    5 to "5m",
+    10 to "10m",
+    15 to "15m",
+)
+
+private val COUNTDOWN_PRESETS_MIN: List<Pair<Int, String>> = listOf(
+    15 to "15m",
+    30 to "30m",
+    45 to "45m",
+    60 to "1h",
+    90 to "1h 30m",
+)
+
 /**
- * Non-blurred modal bottom sheet for configuring study day boundary, Pomodoro cadence,
- * Countdown default, Calm OLED Dim behavior, ad-hoc Rest Day toggle, and OEM Battery Reliability.
+ * Non-blurred modal bottom sheet for configuring study day boundary, daily study goal,
+ * Pomodoro cadence, Countdown default, Calm OLED Dim behavior, ad-hoc Rest Day toggle,
+ * and OEM Battery Reliability.
+ *
+ * Consumer craft controls (05-ui-ux-craft-upgrade.md §3 Hit #6):
+ * - Expandable inline [TactileRulerPicker] vernier dials with 1-tap preset chips replacing
+ *   repetitive `+/-` steppers.
+ * - [TactilePillSlider] with embedded live `#000000` OLED clock preview for Dim Luminance.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TimerSettingsSheet(
     preferences: UserPreferences,
@@ -75,15 +129,19 @@ fun TimerSettingsSheet(
     onOledDimNightAmberChange: (Boolean) -> Unit,
     onOledDimHideSecondsChange: (Boolean) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
+    onDailyTotalGoalSecChange: (Int) -> Unit = {},
     isRestDayToday: Boolean = false,
     onToggleRestDay: () -> Unit = {},
     onOpenBatteryReliability: () -> Unit = {},
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isBatteryUnrestricted = rememberIsBatteryUnrestricted()
+
+    var expandedRuler by rememberSaveable { mutableStateOf<ExpandedRulerSetting?>(null) }
 
     val selectedDimIndex = if (!preferences.oledDimEnabled) {
         0
@@ -95,13 +153,20 @@ fun TimerSettingsSheet(
         }
     }
 
+    val dailyGoalMinutes = ((preferences.dailyTotalGoalSec / 60) / 15 * 15).coerceIn(0, 720)
+
+    fun toggleRuler(setting: ExpandedRulerSetting) {
+        haptic.subtleTap()
+        expandedRuler = if (expandedRuler == setting) null else setting
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = if (palette.isDark) palette.elevated else palette.raised,
         contentColor = palette.inkPrimary,
         scrimColor = palette.scrim,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = shapes.sheet,
     ) {
         Column(
             modifier = Modifier
@@ -117,14 +182,15 @@ fun TimerSettingsSheet(
                 color = palette.inkPrimary,
             )
 
-            // 1. Day-Reset Boundary (00:00 - 06:00 in 30m steps)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 1. Study Day Boundary & Daily Study Goal
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Study Day Boundary",
+                    text = "Study Day & Goal",
                     style = typography.title,
                     color = palette.inkPrimary,
                 )
-                SettingsStepperRow(
+
+                ExpandableRulerRow(
                     title = "Day-Reset Hour",
                     subtitle = if (preferences.dayResetMinutes == 0) {
                         "Midnight default (00:00)"
@@ -132,68 +198,134 @@ fun TimerSettingsSheet(
                         "Sessions before ${formatDayResetTime(preferences.dayResetMinutes)} count toward the previous day"
                     },
                     valueText = formatDayResetTime(preferences.dayResetMinutes),
-                    canDecrement = preferences.dayResetMinutes > TimerDefaults.MIN_DAY_RESET_MINUTES,
-                    canIncrement = preferences.dayResetMinutes < TimerDefaults.MAX_DAY_RESET_MINUTES,
-                    onDecrement = {
-                        haptic.modeDetent()
-                        onDayResetMinutesChange(
-                            (preferences.dayResetMinutes - TimerDefaults.DAY_RESET_STEP_MINUTES)
-                                .coerceAtLeast(TimerDefaults.MIN_DAY_RESET_MINUTES),
-                        )
+                    isExpanded = expandedRuler == ExpandedRulerSetting.DAY_RESET,
+                    onToggleExpand = { toggleRuler(ExpandedRulerSetting.DAY_RESET) },
+                ) {
+                    TactileRulerPicker(
+                        value = preferences.dayResetMinutes,
+                        onValueChange = { onDayResetMinutesChange(it) },
+                        minValue = TimerDefaults.MIN_DAY_RESET_MINUTES,
+                        maxValue = TimerDefaults.MAX_DAY_RESET_MINUTES,
+                        step = TimerDefaults.DAY_RESET_STEP_MINUTES,
+                        majorTickInterval = 2,
+                        tickSpacing = 18.dp,
+                        showHeaderReadout = false,
+                        labelFormatter = { formatDayResetTime(it) },
+                        majorTickLabelFormatter = { formatDayResetTime(it) },
+                    )
+                }
+
+                ExpandableRulerRow(
+                    title = "Daily Study Goal",
+                    subtitle = "Target ring & progress bar benchmark on Today",
+                    valueText = if (dailyGoalMinutes <= 0) {
+                        "Off"
+                    } else {
+                        DurationFormatter.formatCompact(dailyGoalMinutes * 60_000L)
                     },
-                    onIncrement = {
-                        haptic.modeDetent()
-                        onDayResetMinutesChange(
-                            (preferences.dayResetMinutes + TimerDefaults.DAY_RESET_STEP_MINUTES)
-                                .coerceAtMost(TimerDefaults.MAX_DAY_RESET_MINUTES),
+                    isExpanded = expandedRuler == ExpandedRulerSetting.DAILY_GOAL,
+                    onToggleExpand = { toggleRuler(ExpandedRulerSetting.DAILY_GOAL) },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickPresetChipRow(
+                            presets = DAILY_GOAL_QUICK_PRESETS_MIN,
+                            selectedValue = dailyGoalMinutes,
+                            onSelect = { minutes ->
+                                haptic.modeDetent()
+                                onDailyTotalGoalSecChange(minutes * 60)
+                            },
                         )
-                    },
-                )
+                        TactileRulerPicker(
+                            value = dailyGoalMinutes,
+                            onValueChange = { onDailyTotalGoalSecChange(it * 60) },
+                            minValue = 0,
+                            maxValue = 720,
+                            step = 15,
+                            majorTickInterval = 4,
+                            tickSpacing = 12.dp,
+                            showHeaderReadout = false,
+                            labelFormatter = { m ->
+                                if (m <= 0) "Off" else DurationFormatter.formatCompact(m * 60_000L)
+                            },
+                            majorTickLabelFormatter = { m ->
+                                if (m == 0) "0h" else "${m / 60}h"
+                            },
+                        )
+                    }
+                }
             }
 
             HairlineDivider()
 
-            // 2. Pomodoro & Countdown
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // 2. Pomodoro & Countdown (TactileRulerPicker vernier dials)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Pomodoro & Countdown",
                     style = typography.title,
                     color = palette.inkPrimary,
                 )
 
-                SettingsStepperRow(
+                ExpandableRulerRow(
                     title = "Pomodoro Focus",
                     subtitle = "Focus block target duration",
                     valueText = "${preferences.pomodoroFocusMin}m",
-                    canDecrement = preferences.pomodoroFocusMin > 5,
-                    canIncrement = preferences.pomodoroFocusMin < 120,
-                    onDecrement = {
-                        haptic.modeDetent()
-                        onPomodoroFocusMinChange((preferences.pomodoroFocusMin - 5).coerceAtLeast(5))
-                    },
-                    onIncrement = {
-                        haptic.modeDetent()
-                        onPomodoroFocusMinChange((preferences.pomodoroFocusMin + 5).coerceAtMost(120))
-                    },
-                )
+                    isExpanded = expandedRuler == ExpandedRulerSetting.POMODORO_FOCUS,
+                    onToggleExpand = { toggleRuler(ExpandedRulerSetting.POMODORO_FOCUS) },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickPresetChipRow(
+                            presets = POMODORO_FOCUS_PRESETS_MIN,
+                            selectedValue = preferences.pomodoroFocusMin,
+                            onSelect = { minutes ->
+                                haptic.modeDetent()
+                                onPomodoroFocusMinChange(minutes)
+                            },
+                        )
+                        TactileRulerPicker(
+                            value = preferences.pomodoroFocusMin,
+                            onValueChange = onPomodoroFocusMinChange,
+                            minValue = 5,
+                            maxValue = 120,
+                            step = 5,
+                            majorTickInterval = 3,
+                            tickSpacing = 14.dp,
+                            showHeaderReadout = false,
+                            labelFormatter = { "${it}m" },
+                            majorTickLabelFormatter = { "${it}m" },
+                        )
+                    }
+                }
 
-                SettingsStepperRow(
+                ExpandableRulerRow(
                     title = "Pomodoro Break",
                     subtitle = "Rest countdown between focus blocks",
                     valueText = "${preferences.pomodoroBreakMin}m",
-                    canDecrement = preferences.pomodoroBreakMin > 1,
-                    canIncrement = preferences.pomodoroBreakMin < 30,
-                    onDecrement = {
-                        haptic.modeDetent()
-                        val step = if (preferences.pomodoroBreakMin > 5) 5 else 1
-                        onPomodoroBreakMinChange((preferences.pomodoroBreakMin - step).coerceAtLeast(1))
-                    },
-                    onIncrement = {
-                        haptic.modeDetent()
-                        val step = if (preferences.pomodoroBreakMin >= 5) 5 else 1
-                        onPomodoroBreakMinChange((preferences.pomodoroBreakMin + step).coerceAtMost(30))
-                    },
-                )
+                    isExpanded = expandedRuler == ExpandedRulerSetting.POMODORO_BREAK,
+                    onToggleExpand = { toggleRuler(ExpandedRulerSetting.POMODORO_BREAK) },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickPresetChipRow(
+                            presets = POMODORO_BREAK_PRESETS_MIN,
+                            selectedValue = preferences.pomodoroBreakMin,
+                            onSelect = { minutes ->
+                                haptic.modeDetent()
+                                onPomodoroBreakMinChange(minutes)
+                            },
+                        )
+                        TactileRulerPicker(
+                            value = preferences.pomodoroBreakMin,
+                            onValueChange = onPomodoroBreakMinChange,
+                            minValue = 1,
+                            maxValue = 30,
+                            step = 1,
+                            majorTickInterval = 5,
+                            tickSpacing = 14.dp,
+                            showHeaderReadout = false,
+                            labelFormatter = { "${it}m" },
+                            majorTickLabelFormatter = { "${it}m" },
+                        )
+                    }
+                }
 
                 SettingsSwitchRow(
                     title = "Pomodoro Auto-Overtime",
@@ -205,26 +337,43 @@ fun TimerSettingsSheet(
                     },
                 )
 
-                SettingsStepperRow(
+                ExpandableRulerRow(
                     title = "Countdown Default",
                     subtitle = "Target duration when starting Countdown mode",
-                    valueText = "${preferences.countdownDefaultMin}m",
-                    canDecrement = preferences.countdownDefaultMin > 5,
-                    canIncrement = preferences.countdownDefaultMin < 240,
-                    onDecrement = {
-                        haptic.modeDetent()
-                        onCountdownDefaultMinChange((preferences.countdownDefaultMin - 5).coerceAtLeast(5))
-                    },
-                    onIncrement = {
-                        haptic.modeDetent()
-                        onCountdownDefaultMinChange((preferences.countdownDefaultMin + 5).coerceAtMost(240))
-                    },
-                )
+                    valueText = DurationFormatter.formatCompact(preferences.countdownDefaultMin * 60_000L),
+                    isExpanded = expandedRuler == ExpandedRulerSetting.COUNTDOWN_DEFAULT,
+                    onToggleExpand = { toggleRuler(ExpandedRulerSetting.COUNTDOWN_DEFAULT) },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickPresetChipRow(
+                            presets = COUNTDOWN_PRESETS_MIN,
+                            selectedValue = preferences.countdownDefaultMin,
+                            onSelect = { minutes ->
+                                haptic.modeDetent()
+                                onCountdownDefaultMinChange(minutes)
+                            },
+                        )
+                        TactileRulerPicker(
+                            value = preferences.countdownDefaultMin,
+                            onValueChange = onCountdownDefaultMinChange,
+                            minValue = 5,
+                            maxValue = 240,
+                            step = 5,
+                            majorTickInterval = 6,
+                            tickSpacing = 12.dp,
+                            showHeaderReadout = false,
+                            labelFormatter = { "${it}m" },
+                            majorTickLabelFormatter = { m ->
+                                if (m % 60 == 0) "${m / 60}h" else "${m}m"
+                            },
+                        )
+                    }
+                }
             }
 
             HairlineDivider()
 
-            // 3. Calm OLED Dim & Focus Display
+            // 3. Calm OLED Dim & Focus Display (TactilePillSlider w/ live dark preview!)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = "Focus Mode & Calm OLED Dim",
@@ -252,62 +401,38 @@ fun TimerSettingsSheet(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val luminance = preferences.oledDimLuminance.coerceIn(0.15f, 0.45f)
-                    val previewTint = if (preferences.oledDimNightAmber) {
-                        Color(0xFFFFB266).copy(alpha = luminance)
-                    } else {
-                        Color(0xFFF5F7FA).copy(alpha = luminance)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Dim Clock Luminance",
-                            style = typography.sectionLabel,
-                            color = palette.inkPrimary,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                val luminance = preferences.oledDimLuminance.coerceIn(0.15f, 0.45f)
+                val previewTint = if (preferences.oledDimNightAmber) {
+                    Color(0xFFFFB266).copy(alpha = luminance)
+                } else {
+                    Color(0xFFF5F7FA).copy(alpha = luminance)
+                }
+                TactilePillSlider(
+                    value = luminance,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 100f).roundToInt() / 100f
+                        onOledDimLuminanceChange(snapped.coerceIn(0.15f, 0.45f))
+                    },
+                    label = "Dim Clock Luminance",
+                    valueText = "${(luminance * 100f).roundToInt()}%",
+                    valueRange = 0.15f..0.45f,
+                    steps = 29,
+                    leadingPreview = {
+                        Box(
+                            modifier = Modifier
+                                .clip(shapes.tile)
+                                .background(palette.pureOledBlack)
+                                .border(0.5.dp, Color.White.copy(alpha = 0.18f), shapes.tile)
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(palette.pureOledBlack)
-                                    .border(0.5.dp, palette.hairline, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                            ) {
-                                Text(
-                                    text = "12:45",
-                                    style = typography.caption,
-                                    color = previewTint,
-                                )
-                            }
                             Text(
-                                text = "${(luminance * 100f).roundToInt()}%",
-                                style = typography.bodyCompact,
-                                color = palette.inkSecondary,
+                                text = "12:45",
+                                style = typography.caption,
+                                color = previewTint,
                             )
                         }
-                    }
-
-                    Slider(
-                        value = luminance,
-                        onValueChange = { raw ->
-                            val snapped = (raw * 100f).roundToInt() / 100f
-                            onOledDimLuminanceChange(snapped.coerceIn(0.15f, 0.45f))
-                        },
-                        valueRange = 0.15f..0.45f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accent,
-                            activeTrackColor = palette.accent,
-                            inactiveTrackColor = palette.interactive,
-                        ),
-                    )
-                }
+                    },
+                )
 
                 SettingsSwitchRow(
                     title = "Night Amber Tint",
@@ -364,7 +489,7 @@ fun TimerSettingsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(shapes.control)
                         .tactilePressScale(pressedScale = 0.985f)
                         .clickable(role = Role.Button) {
                             haptic.subtleTap()
@@ -414,108 +539,141 @@ fun TimerSettingsSheet(
 }
 
 @Composable
-private fun SettingsStepperRow(
+private fun ExpandableRulerRow(
     title: String,
     subtitle: String,
     valueText: String,
-    canDecrement: Boolean,
-    canIncrement: Boolean,
-    onDecrement: () -> Unit,
-    onIncrement: () -> Unit,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    rulerContent: @Composable () -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shapes.control)
+            .background(
+                if (isExpanded) {
+                    palette.ground.copy(alpha = if (palette.isDark) 0.50f else 0.60f)
+                } else {
+                    Color.Transparent
+                },
+            )
+            .then(
+                if (isExpanded) {
+                    Modifier.border(0.5.dp, palette.hairline, shapes.control)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = if (isExpanded) 12.dp else 0.dp, vertical = if (isExpanded) 10.dp else 2.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(shapes.chip)
+                .clickable(role = Role.Button, onClick = onToggleExpand)
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = title,
-                style = typography.sectionLabel,
-                color = palette.inkPrimary,
-            )
-            Text(
-                text = subtitle,
-                style = typography.bodyCompact,
-                color = palette.inkSecondary,
-            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = typography.sectionLabel,
+                    color = palette.inkPrimary,
+                )
+                Text(
+                    text = subtitle,
+                    style = typography.bodyCompact,
+                    color = palette.inkSecondary,
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(shapes.chip)
+                    .background(if (isExpanded) palette.accentContainer else palette.interactive)
+                    .border(
+                        width = 0.5.dp,
+                        color = if (isExpanded) palette.accent.copy(alpha = 0.5f) else palette.hairline,
+                        shape = shapes.chip,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = valueText,
+                    style = typography.capsuleTimer,
+                    color = if (isExpanded) palette.accent else palette.inkPrimary,
+                )
+                Icon(
+                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = if (isExpanded) palette.accent else palette.inkSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
         ) {
-            StepperIconButton(
-                enabled = canDecrement,
-                contentDescription = "Decrease $title",
-                onClick = onDecrement,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Remove,
-                    contentDescription = null,
-                    tint = if (canDecrement) palette.inkPrimary else palette.inkTertiary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            Text(
-                text = valueText,
-                style = typography.capsuleTimer,
-                color = palette.inkPrimary,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-
-            StepperIconButton(
-                enabled = canIncrement,
-                contentDescription = "Increase $title",
-                onClick = onIncrement,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    tint = if (canIncrement) palette.inkPrimary else palette.inkTertiary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            rulerContent()
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StepperIconButton(
-    enabled: Boolean,
-    contentDescription: String,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit,
+private fun QuickPresetChipRow(
+    presets: List<Pair<Int, String>>,
+    selectedValue: Int,
+    onSelect: (Int) -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .tactilePressScale(pressedScale = 0.92f, enabled = enabled)
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClickLabel = contentDescription,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(palette.interactive)
-                .border(0.5.dp, palette.hairline, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            content()
+        presets.forEach { (value, label) ->
+            val isSelected = selectedValue == value
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .clip(shapes.chip)
+                    .background(if (isSelected) palette.accentContainer else palette.interactive.copy(alpha = 0.55f))
+                    .border(
+                        width = if (isSelected) 1.dp else 0.5.dp,
+                        color = if (isSelected) palette.accent else palette.hairline,
+                        shape = shapes.chip,
+                    )
+                    .tactilePressScale(pressedScale = 0.95f)
+                    .clickable(role = Role.RadioButton) { onSelect(value) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = typography.caption,
+                    color = if (isSelected) palette.accent else palette.inkSecondary,
+                )
+            }
         }
     }
 }

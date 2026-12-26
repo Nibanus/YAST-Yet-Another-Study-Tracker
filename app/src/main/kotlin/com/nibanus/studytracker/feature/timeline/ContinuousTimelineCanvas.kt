@@ -11,15 +11,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.Icon
@@ -28,8 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -60,6 +60,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nibanus.studytracker.core.designsystem.components.EmptyStateMotif
+import com.nibanus.studytracker.core.designsystem.components.GeometricEmptyState
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
@@ -67,7 +69,7 @@ import com.nibanus.studytracker.core.designsystem.motion.respectingReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.designsystem.theme.TABULAR_NUMERALS_FEATURE
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
+import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.SubTopic
 import com.nibanus.studytracker.core.model.Subject
@@ -86,11 +88,13 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
+internal const val DEFAULT_TIMELINE_HOUR_HEIGHT_DP = 56f
+internal const val TIMELINE_TOP_PADDING_DP = 12f
 private const val MIN_HOUR_HEIGHT_DP = 36f
-private const val DEFAULT_HOUR_HEIGHT_DP = 56f
 private const val ZOOMED_2X_HOUR_HEIGHT_DP = 112f
 private const val MAX_HOUR_HEIGHT_DP = 120f
 private const val PAUSE_CUTOUT_VISIBILITY_THRESHOLD_MS = 15_000L
+private const val SCRUB_HOLD_ENGAGE_MS = 110L
 
 private val BLOCK_TIME_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
@@ -118,9 +122,11 @@ private data class CachedPauseCutoutRect(
 
 private data class CachedBlockDrawItem(
     val sessionId: String,
+    val subjectName: String,
     val rect: Rect,
-    val fillColor: Color,
+    val porcelainBrush: Brush,
     val borderColor: Color,
+    val specularTopColor: Color,
     val dotColor: Color,
     val dotCenter: Offset,
     val dotRadiusPx: Float,
@@ -136,15 +142,45 @@ private data class CachedBlockDrawItem(
 )
 
 /**
- * High-FPS custom Canvas 24-hour continuous timeline anchored to `dayLayout.dayResetMinutes`.
+ * Computes the smart auto-scroll target logical minute when opening Timeline or switching days:
+ * - If blocks exist, lands `45m` before the first study block so work is centered immediately.
+ * - Otherwise on Today, lands `2h` before current time (`now - 120m`).
+ * - Otherwise `0f`.
+ */
+internal fun computeSmartTimelineTargetMinute(
+    dayLayout: TimelineDayLayout,
+    isViewingToday: Boolean,
+    nowUtcMs: Long,
+): Float {
+    val firstStart = dayLayout.blocks.minOfOrNull { it.startMinuteOfLogicalDay }
+    if (firstStart != null) {
+        return (firstStart - 45f).coerceAtLeast(0f)
+    }
+    if (isViewingToday) {
+        val nowMin = computeCurrentLogicalMinute(
+            nowUtcMs = nowUtcMs,
+            dayStartUtcMs = dayLayout.dayStartUtcMs,
+            dayDurationMinutes = dayLayout.dayDurationMinutes,
+        )
+        if (nowMin >= 0f) {
+            return (nowMin - 120f).coerceAtLeast(0f)
+        }
+    }
+    return 0f
+}
+
+/**
+ * High-FPS custom Canvas 24-hour continuous timeline anchored to `dayLayout.dayResetMinutes`
+ * (05-ui-ux-craft-upgrade.md §3 Hit #9).
  *
- * Performance & gesture guarantees:
- * - Multi-touch pinch-to-zoom (`36.dp/hr`..`120.dp/hr`) activates strictly on `>= 2` pointers
- *   so single-finger vertical scrolling never stutters or competes with zoom.
- * - Zero object allocation inside `onDrawBehind` — all geometry, `Path`s, `PathEffect`s, and
- *   `TextLayoutResult`s are precomputed in `drawWithCache`.
- * - Explicit pause cutouts (`> 15s`) render as hatched recessed bands inside study blocks.
- * - Live current-time accent needle reads a draw-phase `MutableFloatState` updated every 30s.
+ * Consumer craft upgrades:
+ * - Porcelain G2 continuous squircle study blocks with subtle vertical luminance gradient +
+ *   `1.dp` top inner specular catchlight.
+ * - 120Hz draw-phase press-and-hold (`110ms`) vertical scrub hairline cursor displaying live
+ *   `tnum` wall-clock timestamp pill + hovered subject/pause readout with `haptic.scrubTick()`
+ *   on 10-minute notches — yielding cleanly to normal 1-finger vertical scrolling!
+ * - Multi-touch pinch-to-zoom (`36..120 dp/hr`) activating strictly on `>= 2` pointers.
+ * - Editorial [GeometricEmptyState] with `TIMELINE_HORIZON` motif when empty.
  */
 @Composable
 fun ContinuousTimelineCanvas(
@@ -160,12 +196,14 @@ fun ContinuousTimelineCanvas(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+    val subjectPalette = StudyTrackerThemeTokens.subjectPalette
     val haptic = LocalHapticEngine.current
     val reducedMotion = LocalPrefersReducedMotion.current
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
 
-    var rawHourHeightDp by rememberSaveable { mutableFloatStateOf(DEFAULT_HOUR_HEIGHT_DP) }
+    var rawHourHeightDp by rememberSaveable { mutableFloatStateOf(DEFAULT_TIMELINE_HOUR_HEIGHT_DP) }
     var isPinchingNow by remember { mutableStateOf(false) }
 
     val animatedHourHeightDp by animateFloatAsState(
@@ -173,8 +211,8 @@ fun ContinuousTimelineCanvas(
         animationSpec = StudyTrackerMotion.SpringSettle.respectingReducedMotion(reducedMotion),
         label = "timelineHourHeight",
     )
-    // Bypass spring while fingers are actively pinching so zoom tracks 1:1 with zero lag.
     val effectiveHourHeightDp = if (isPinchingNow) rawHourHeightDp else animatedHourHeightDp
+    val currentEffectiveHourHeightDp by rememberUpdatedState(effectiveHourHeightDp)
 
     if (dayLayout.blocks.isEmpty()) {
         ContinuousTimelineEmptyState(
@@ -205,6 +243,10 @@ fun ContinuousTimelineCanvas(
         )
     }
 
+    // 120Hz press-and-hold vertical scrub cursor state (read strictly in Draw phase).
+    val scrubMinuteState = remember(dayLayout.studyDayKey) { mutableFloatStateOf(-1f) }
+    var lastScrubTenMinNotch by remember(dayLayout.studyDayKey) { mutableIntStateOf(-1) }
+
     LaunchedEffect(isViewingToday, dayLayout.dayStartUtcMs, dayLayout.dayDurationMinutes) {
         if (!isViewingToday) {
             currentLogicalMinute.floatValue = -1f
@@ -220,13 +262,10 @@ fun ContinuousTimelineCanvas(
         }
     }
 
-    // Precompute non-overlapping horizontal lanes so DST fall-back or overlapping manual logs
-    // sit cleanly side-by-side instead of obscuring each other.
     val positionedBlocks = remember(dayLayout.blocks) {
         assignHorizontalLanes(dayLayout.blocks)
     }
 
-    // Exact midnight logical minute when dayResetMinutes > 0 (e.g. 04:00 reset -> midnight at 1200m).
     val midnightLogicalMinute = remember(dayLayout.studyDayKey, dayLayout.dayResetMinutes, dayLayout.dayStartUtcMs, zoneId) {
         if (dayLayout.dayResetMinutes > 0) {
             val nextMidnightUtcMs = dayLayout.studyDayKey.plusDays(1).dayStartUtcMs(zoneId, 0)
@@ -238,16 +277,15 @@ fun ContinuousTimelineCanvas(
     }
 
     val totalHours = ceil(dayLayout.dayDurationMinutes / 60.0).toInt().coerceAtLeast(24)
-    val topPaddingDp = 12.dp
+    val topPaddingDp = TIMELINE_TOP_PADDING_DP.dp
     val bottomPaddingDp = 16.dp
     val canvasHeightDp = topPaddingDp + bottomPaddingDp + (totalHours * effectiveHourHeightDp).dp
 
-    // Mutable holder populated inside drawWithCache so tap hit-testing matches drawn rects 1:1.
     val hitTestHolder = remember { mutableStateOf<List<Pair<String, Rect>>>(emptyList()) }
 
     val isZoomedIn = rawHourHeightDp >= 84f
     val zoomChipLabel = remember(rawHourHeightDp) {
-        val rounded = (rawHourHeightDp / DEFAULT_HOUR_HEIGHT_DP * 10f).roundToInt() / 10f
+        val rounded = (rawHourHeightDp / DEFAULT_TIMELINE_HOUR_HEIGHT_DP * 10f).roundToInt() / 10f
         if (abs(rounded - 1.0f) < 0.08f) "1×"
         else if (abs(rounded - 2.0f) < 0.1f) "2×"
         else "${rounded}×"
@@ -263,6 +301,20 @@ fun ContinuousTimelineCanvas(
         typography.caption.copy(
             color = palette.inkSecondary,
             fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        )
+    }
+    val scrubPillStyle = remember(typography, palette) {
+        typography.caption.copy(
+            color = palette.onAccent,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        )
+    }
+    val scrubInfoStyle = remember(typography, palette) {
+        typography.caption.copy(
+            color = palette.inkPrimary,
+            fontWeight = FontWeight.Medium,
             fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
         )
     }
@@ -305,7 +357,7 @@ fun ContinuousTimelineCanvas(
         } else {
             ""
         }
-        "24-hour continuous timeline with $count study ${if (count == 1) "block" else "blocks"}$resetNote. Pinch with two fingers to zoom, tap any block to edit."
+        "24-hour continuous timeline with $count study ${if (count == 1) "block" else "blocks"}$resetNote. Pinch with two fingers to zoom, hold to scrub exact times, tap any block to edit."
     }
 
     Column(
@@ -326,7 +378,7 @@ fun ContinuousTimelineCanvas(
                     dayLayout.dstRepeatedStartMinute != null -> " · 25h DST"
                     else -> ""
                 }
-                "$startClock – $endClock$dstNote"
+                "$startClock – $endClock$dstNote · Hold to scrub"
             }
             Text(
                 text = rangeLabel,
@@ -338,9 +390,9 @@ fun ContinuousTimelineCanvas(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .padding(vertical = 6.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(shapes.chip)
                     .background(palette.elevated)
-                    .border(0.5.dp, palette.hairline, RoundedCornerShape(12.dp))
+                    .border(0.5.dp, palette.hairline, shapes.chip)
                     .tactilePressScale(pressedScale = 0.95f)
                     .semantics {
                         contentDescription = "Timeline zoom $zoomChipLabel. Tap to toggle 1x and 2x scale."
@@ -348,7 +400,7 @@ fun ContinuousTimelineCanvas(
                     .clickable(role = Role.Button) {
                         haptic.modeDetent()
                         rawHourHeightDp = if (isZoomedIn) {
-                            DEFAULT_HOUR_HEIGHT_DP
+                            DEFAULT_TIMELINE_HOUR_HEIGHT_DP
                         } else {
                             ZOOMED_2X_HOUR_HEIGHT_DP
                         }
@@ -371,26 +423,40 @@ fun ContinuousTimelineCanvas(
             }
         }
 
-        // Main 24-hour Canvas container (single flat Level-1 tonal surface, zero nested cards)
+        // Main 24-hour Canvas container (single flat Level-1 tonal G2 squircle surface, zero blur)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(canvasHeightDp)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(shapes.card)
                 .background(palette.raised)
-                .border(0.5.dp, palette.hairline, RoundedCornerShape(18.dp))
+                .border(0.5.dp, palette.hairline, shapes.card)
                 .semantics { contentDescription = a11ySummary }
-                // Scroll-safe 2-finger pinch-to-zoom: NEVER consumes single-finger scroll!
-                .pointerInput(Unit) {
+                // Scroll-safe 2-finger pinch-to-zoom + 110ms press-and-hold 120Hz scrub cursor
+                .pointerInput(dayLayout.studyDayKey, dayLayout.dayDurationMinutes) {
+                    val topPadPx = topPaddingDp.toPx()
+                    val touchSlopPx = viewConfiguration.touchSlop
+
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downPos = down.position
+                        val downTime = down.uptimeMillis
                         var prevSpan = 0f
                         var pinchActive = false
+                        var scrubActive = false
+                        var abandonedHold = false
                         try {
                             do {
                                 val event = awaitPointerEvent()
                                 val pressed = event.changes.filter { it.pressed }
+
                                 if (pressed.size >= 2) {
+                                    // Multi-touch pinch takes priority over hold-scrub.
+                                    if (scrubActive) {
+                                        scrubActive = false
+                                        scrubMinuteState.floatValue = -1f
+                                    }
+                                    abandonedHold = true
                                     val p0 = pressed[0].position
                                     val p1 = pressed[1].position
                                     val span = hypot(p1.x - p0.x, p1.y - p0.y)
@@ -408,18 +474,54 @@ fun ContinuousTimelineCanvas(
                                             prevSpan = span
                                         }
                                     }
-                                    // Consume only while 2+ fingers are down so outer vertical scroll pauses cleanly.
                                     pressed.forEach { it.consume() }
-                                } else {
+                                } else if (pressed.size == 1) {
                                     if (pinchActive) {
                                         pinchActive = false
                                         isPinchingNow = false
+                                        prevSpan = 0f
                                     }
-                                    prevSpan = 0f
+                                    val pointer = pressed[0]
+                                    if (!scrubActive && !abandonedHold) {
+                                        val moved = hypot(
+                                            pointer.position.x - downPos.x,
+                                            pointer.position.y - downPos.y,
+                                        )
+                                        if (moved > touchSlopPx) {
+                                            // User started scrolling before hold threshold -> yield cleanly!
+                                            abandonedHold = true
+                                        } else if (pointer.uptimeMillis - downTime >= SCRUB_HOLD_ENGAGE_MS) {
+                                            scrubActive = true
+                                            haptic.modeDetent()
+                                            val pxPerMinute = (currentEffectiveHourHeightDp.dp.toPx() / 60f)
+                                                .coerceAtLeast(0.1f)
+                                            val minute = ((pointer.position.y - topPadPx) / pxPerMinute)
+                                                .coerceIn(0f, dayLayout.dayDurationMinutes.toFloat())
+                                            scrubMinuteState.floatValue = minute
+                                            lastScrubTenMinNotch = (minute / 10f).toInt()
+                                            pointer.consume()
+                                        }
+                                    } else if (scrubActive) {
+                                        pointer.consume()
+                                        val pxPerMinute = (currentEffectiveHourHeightDp.dp.toPx() / 60f)
+                                            .coerceAtLeast(0.1f)
+                                        val minute = ((pointer.position.y - topPadPx) / pxPerMinute)
+                                            .coerceIn(0f, dayLayout.dayDurationMinutes.toFloat())
+                                        scrubMinuteState.floatValue = minute
+                                        val notch = (minute / 10f).toInt()
+                                        if (notch != lastScrubTenMinNotch) {
+                                            lastScrubTenMinNotch = notch
+                                            haptic.scrubTick()
+                                        }
+                                    }
                                 }
                             } while (event.changes.any { it.pressed })
                         } finally {
                             isPinchingNow = false
+                            if (scrubActive || scrubMinuteState.floatValue >= 0f) {
+                                scrubMinuteState.floatValue = -1f
+                                lastScrubTenMinNotch = -1
+                            }
                         }
                     }
                 }
@@ -446,10 +548,10 @@ fun ContinuousTimelineCanvas(
                     val laneEndPx = (size.width - 12.dp.toPx()).coerceAtLeast(laneStartPx + 24.dp.toPx())
                     val laneTotalWidthPx = (laneEndPx - laneStartPx).coerceAtLeast(1f)
                     val laneGapPx = 4.dp.toPx()
-                    val cornerRadiusPx = 8.dp.toPx()
-                    val blockCornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx)
+                    val blockCornerPx = shapes.blockCornerDp.toPx().coerceIn(4.dp.toPx(), 14.dp.toPx())
                     val hairlinePx = 0.5.dp.toPx()
-                    val blockBorderStroke = Stroke(width = 1.dp.toPx())
+                    val blockBorderStroke = Stroke(width = 0.85.dp.toPx())
+                    val specularTopStrokePx = 1.dp.toPx()
                     val hatchStrokeWidthPx = 0.75.dp.toPx()
                     val hatchSpacingPx = 6.dp.toPx()
                     val dotRadiusPx = 3.5.dp.toPx()
@@ -538,7 +640,7 @@ fun ContinuousTimelineCanvas(
                         )
                     }
 
-                    // 5. Precompute study block geometry, pause cutouts, and adaptive text layouts
+                    // 5. Precompute porcelain G2 squircle study blocks, pause cutouts & text layouts
                     val blockDrawItems = ArrayList<CachedBlockDrawItem>(positionedBlocks.size)
                     val hitTargets = ArrayList<Pair<String, Rect>>(positionedBlocks.size)
 
@@ -550,7 +652,8 @@ fun ContinuousTimelineCanvas(
                     for (pos in positionedBlocks) {
                         val block = pos.block
                         val subject = subjectsById[block.subjectId]
-                        val slot = subjectColorForSlot(subject?.colorSlotIndex ?: 0, palette.isDark)
+                        val slotIdx = Math.floorMod(subject?.colorSlotIndex ?: 0, subjectPalette.size)
+                        val slot = subjectPalette[slotIdx]
 
                         val perLaneWidth = (laneTotalWidthPx - laneGapPx * (pos.laneCount - 1)) / pos.laneCount
                         val left = laneStartPx + pos.laneIndex * (perLaneWidth + laneGapPx)
@@ -562,7 +665,6 @@ fun ContinuousTimelineCanvas(
 
                         hitTargets += block.sessionId to rect
 
-                        // Explicit pause cutouts (> 15s) inside the block
                         val cutouts = block.pauseCutouts
                             .filter { it.durationMs > PAUSE_CUTOUT_VISIBILITY_THRESHOLD_MS }
                             .mapNotNull { pause ->
@@ -686,7 +788,6 @@ fun ContinuousTimelineCanvas(
                                     y = line1Top + titleLayout.size.height + 2.dp.toPx(),
                                 )
 
-                                // Show sub-topic / tags / note when zoomed in and block height permits
                                 if (canShowLine3) {
                                     val subTopicName = block.subTopicId?.let { subTopicsById[it]?.name }
                                     val tagText = block.tagIds.mapNotNull { tagsById[it]?.name }
@@ -720,11 +821,24 @@ fun ContinuousTimelineCanvas(
                             rect.center.y
                         }
 
+                        // Subtle vertical porcelain gradient + luminous top edge catchlight
+                        val topAlpha = if (palette.isDark) 0.28f else 0.21f
+                        val bottomAlpha = if (palette.isDark) 0.16f else 0.11f
+                        val porcelainBrush = Brush.verticalGradient(
+                            0.0f to slot.accent.copy(alpha = topAlpha),
+                            1.0f to slot.accent.copy(alpha = bottomAlpha),
+                            startY = rect.top,
+                            endY = rect.bottom,
+                        )
+                        val specularTopColor = Color.White.copy(alpha = if (palette.isDark) 0.22f else 0.56f)
+
                         blockDrawItems += CachedBlockDrawItem(
                             sessionId = block.sessionId,
+                            subjectName = subjectName,
                             rect = rect,
-                            fillColor = slot.accent.copy(alpha = if (palette.isDark) 0.22f else 0.16f),
-                            borderColor = slot.accent.copy(alpha = if (palette.isDark) 0.65f else 0.52f),
+                            porcelainBrush = porcelainBrush,
+                            borderColor = slot.accent.copy(alpha = if (palette.isDark) 0.62f else 0.48f),
+                            specularTopColor = specularTopColor,
                             dotColor = slot.accent,
                             dotCenter = Offset(dotCenterX, dotCenterY),
                             dotRadiusPx = dotRadiusPx,
@@ -745,6 +859,9 @@ fun ContinuousTimelineCanvas(
                     val accentColor = palette.accent
                     val labelRightPadPx = 6.dp.toPx()
                     val midnightBadgeBg = palette.elevated
+                    val scrubBadgeBg = palette.interactive
+                    val scrubBadgeBorder = palette.specularTopEdge
+                    val scrubBadgeCornerPx = 6.dp.toPx()
 
                     onDrawBehind {
                         // 1. Sub-hour ticks (when zoomed in)
@@ -823,11 +940,11 @@ fun ContinuousTimelineCanvas(
                                 val badgeH = midnightBadgeLayout.size.height + badgePadV * 2f
                                 val badgeLeft = laneEndPx - badgeW
                                 val badgeTop = midnightYPx - badgeH * 0.5f
-                                drawRoundRect(
+                                drawStudySquircle(
                                     color = midnightBadgeBg,
                                     topLeft = Offset(badgeLeft, badgeTop),
                                     size = Size(badgeW, badgeH),
-                                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                                    topLeftCornerPx = 4.dp.toPx(),
                                 )
                                 drawText(
                                     textLayoutResult = midnightBadgeLayout,
@@ -836,14 +953,16 @@ fun ContinuousTimelineCanvas(
                             }
                         }
 
-                        // 5. Study session blocks + explicit hatched pause cutouts (>15s)
+                        // 5. Porcelain G2 squircle study blocks + top specular hairline + pause cutouts
                         for (i in 0 until blockDrawItems.size) {
                             val item = blockDrawItems[i]
-                            drawRoundRect(
-                                color = item.fillColor,
+                            val effCorner = blockCornerPx.coerceAtMost(item.rect.height / 2f)
+
+                            drawStudySquircle(
+                                brush = item.porcelainBrush,
                                 topLeft = item.rect.topLeft,
                                 size = item.rect.size,
-                                cornerRadius = blockCornerRadius,
+                                topLeftCornerPx = effCorner,
                             )
 
                             // Pause cutouts drawn as hatched recessed bands inside the study block
@@ -868,13 +987,26 @@ fun ContinuousTimelineCanvas(
                                 }
                             }
 
-                            drawRoundRect(
+                            // Crisp perimeter G2 squircle outline
+                            drawStudySquircle(
                                 color = item.borderColor,
                                 topLeft = item.rect.topLeft,
                                 size = item.rect.size,
-                                cornerRadius = blockCornerRadius,
+                                topLeftCornerPx = effCorner,
                                 style = blockBorderStroke,
                             )
+
+                            // Subtle top inner specular hairline catchlight
+                            if (item.rect.width > effCorner * 2.2f && item.rect.height >= 12.dp.toPx()) {
+                                val insetX = (effCorner * 0.65f).coerceAtLeast(4.dp.toPx())
+                                val specY = item.rect.top + specularTopStrokePx
+                                drawLine(
+                                    color = item.specularTopColor,
+                                    start = Offset(item.rect.left + insetX, specY),
+                                    end = Offset(item.rect.right - insetX, specY),
+                                    strokeWidth = specularTopStrokePx,
+                                )
+                            }
 
                             if (item.titleLayout != null) {
                                 drawCircle(
@@ -923,6 +1055,90 @@ fun ContinuousTimelineCanvas(
                                 strokeWidth = nowLineStrokePx,
                             )
                         }
+
+                        // 7. 120Hz Press-and-hold floating time scrub cursor (draw-phase read)
+                        val scrubMin = scrubMinuteState.floatValue
+                        if (scrubMin >= 0f && scrubMin <= dayLayout.dayDurationMinutes.toFloat()) {
+                            val scrubY = topPadPx + scrubMin * pxPerMinute
+                            drawLine(
+                                color = accentColor,
+                                start = Offset(laneStartPx, scrubY),
+                                end = Offset(laneEndPx, scrubY),
+                                strokeWidth = 1.5.dp.toPx(),
+                            )
+
+                            val clockLabel = TimelineGridCalculator.formatLogicalMinuteLabel(
+                                logicalMinute = scrubMin.roundToInt(),
+                                dayStartUtcMs = dayLayout.dayStartUtcMs,
+                                zoneId = zoneId,
+                            )
+                            val pillLayout = textMeasurer.measure(
+                                text = clockLabel,
+                                style = scrubPillStyle,
+                                maxLines = 1,
+                            )
+                            val pillPadH = 6.dp.toPx()
+                            val pillPadV = 3.dp.toPx()
+                            val pillW = pillLayout.size.width + pillPadH * 2f
+                            val pillH = pillLayout.size.height + pillPadV * 2f
+                            val pillLeft = (axisRailWidthPx - pillW - 3.dp.toPx()).coerceAtLeast(3.dp.toPx())
+                            val pillTop = (scrubY - pillH * 0.5f)
+                                .coerceIn(2.dp.toPx(), (size.height - pillH - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
+                            drawStudySquircle(
+                                color = accentColor,
+                                topLeft = Offset(pillLeft, pillTop),
+                                size = Size(pillW, pillH),
+                                topLeftCornerPx = scrubBadgeCornerPx,
+                            )
+                            drawText(
+                                textLayoutResult = pillLayout,
+                                topLeft = Offset(pillLeft + pillPadH, pillTop + pillPadV),
+                            )
+
+                            // Contextual subject / pause readout pill floating cleanly above the scrub hairline
+                            val hoveredBlock = blockDrawItems.lastOrNull { scrubY in it.rect.top..it.rect.bottom }
+                            if (hoveredBlock != null) {
+                                val inPause = hoveredBlock.pauseCutouts.any { scrubY in it.rect.top..it.rect.bottom }
+                                val readoutText = if (inPause) {
+                                    "${hoveredBlock.subjectName} · Paused"
+                                } else {
+                                    hoveredBlock.subjectName
+                                }
+                                val infoLayout = textMeasurer.measure(
+                                    text = readoutText,
+                                    style = scrubInfoStyle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    constraints = Constraints(
+                                        maxWidth = (laneTotalWidthPx * 0.72f).roundToInt().coerceAtLeast(48),
+                                    ),
+                                )
+                                val infoPadH = 8.dp.toPx()
+                                val infoPadV = 4.dp.toPx()
+                                val infoW = infoLayout.size.width + infoPadH * 2f
+                                val infoH = infoLayout.size.height + infoPadV * 2f
+                                val infoLeft = laneEndPx - infoW - 4.dp.toPx()
+                                val infoTop = (scrubY - infoH - 6.dp.toPx())
+                                    .coerceAtLeast(4.dp.toPx())
+                                drawStudySquircle(
+                                    color = scrubBadgeBg,
+                                    topLeft = Offset(infoLeft, infoTop),
+                                    size = Size(infoW, infoH),
+                                    topLeftCornerPx = scrubBadgeCornerPx,
+                                )
+                                drawStudySquircle(
+                                    color = scrubBadgeBorder,
+                                    topLeft = Offset(infoLeft, infoTop),
+                                    size = Size(infoW, infoH),
+                                    topLeftCornerPx = scrubBadgeCornerPx,
+                                    style = Stroke(width = hairlinePx),
+                                )
+                                drawText(
+                                    textLayoutResult = infoLayout,
+                                    topLeft = Offset(infoLeft + infoPadH, infoTop + infoPadV),
+                                )
+                            }
+                        }
                     }
                 },
         )
@@ -937,62 +1153,28 @@ private fun ContinuousTimelineEmptyState(
     modifier: Modifier = Modifier,
 ) {
     val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
-    val haptic = LocalHapticEngine.current
+    val shapes = StudyTrackerThemeTokens.shapes
 
-    Column(
+    val bodyCopy = if (dayResetMinutes > 0) {
+        "Your 24-hour timeline runs from ${formatMinutesAsClock(dayResetMinutes)} to ${formatMinutesAsClock(dayResetMinutes)} (+1d). Start a timer on Today or log an offline block."
+    } else {
+        "Your 24-hour study blocks and pause cutouts will appear here automatically, or you can log an offline session manually."
+    }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(shapes.card)
             .background(palette.raised)
-            .border(0.5.dp, palette.hairline, RoundedCornerShape(18.dp))
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .border(0.5.dp, palette.hairline, shapes.card),
     ) {
-        Text(
-            text = if (isViewingToday) "No study blocks yet today" else "No sessions recorded",
-            style = typography.title,
-            color = palette.inkPrimary,
+        GeometricEmptyState(
+            headline = if (isViewingToday) "No study blocks yet today" else "No sessions recorded",
+            supportingText = bodyCopy,
+            motif = EmptyStateMotif.TIMELINE_HORIZON,
+            actionLabel = "Log a manual session",
+            onActionClick = onAddManualSession,
         )
-        val bodyCopy = if (dayResetMinutes > 0) {
-            "Your 24-hour timeline runs from ${formatMinutesAsClock(dayResetMinutes)} to ${formatMinutesAsClock(dayResetMinutes)} (+1d). Start a timer on Today or log an offline block."
-        } else {
-            "Your 24-hour study blocks and pause cutouts will appear here automatically as you study, or you can log an offline session manually."
-        }
-        Text(
-            text = bodyCopy,
-            style = typography.body,
-            color = palette.inkSecondary,
-        )
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        Row(
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(palette.accentContainer)
-                .tactilePressScale(pressedScale = 0.96f)
-                .clickable(role = Role.Button) {
-                    haptic.subtleTap()
-                    onAddManualSession()
-                }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = null,
-                tint = palette.accent,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = "Log a manual session",
-                style = typography.label,
-                color = palette.accent,
-            )
-        }
     }
 }
 

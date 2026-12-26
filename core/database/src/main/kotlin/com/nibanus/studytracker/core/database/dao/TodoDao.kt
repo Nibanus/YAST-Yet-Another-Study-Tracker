@@ -80,6 +80,15 @@ interface TodoDao {
     )
     fun observeAllActiveTodos(): Flow<List<TodoEntity>>
 
+    @Query(
+        """
+        SELECT * FROM todos
+        WHERE deleted_at_ms IS NULL
+        ORDER BY study_day_key ASC, sort_order ASC, created_at_ms ASC
+        """,
+    )
+    suspend fun getAllActiveTodos(): List<TodoEntity>
+
     @Query("SELECT * FROM todos WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): TodoEntity?
 

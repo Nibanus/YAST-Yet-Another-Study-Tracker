@@ -21,6 +21,24 @@ interface ThemeDao {
     @Query(
         """
         SELECT * FROM themes
+        WHERE deleted_at_ms IS NULL
+        ORDER BY is_builtin DESC, created_at_ms ASC
+        """,
+    )
+    fun observeAllThemes(): Flow<List<ThemeEntity>>
+
+    @Query(
+        """
+        SELECT * FROM themes
+        WHERE deleted_at_ms IS NULL
+        ORDER BY is_builtin DESC, created_at_ms ASC
+        """,
+    )
+    suspend fun getAllThemes(): List<ThemeEntity>
+
+    @Query(
+        """
+        SELECT * FROM themes
         WHERE is_active = 1 AND deleted_at_ms IS NULL
         LIMIT 1
         """,
@@ -30,8 +48,14 @@ interface ThemeDao {
     @Query("SELECT * FROM themes WHERE id = :id AND deleted_at_ms IS NULL LIMIT 1")
     suspend fun getById(id: String): ThemeEntity?
 
+    @Query("SELECT * FROM themes WHERE id = :id AND deleted_at_ms IS NULL LIMIT 1")
+    suspend fun getThemeById(id: String): ThemeEntity?
+
     @Upsert
     suspend fun upsert(theme: ThemeEntity)
+
+    @Upsert
+    suspend fun upsertTheme(theme: ThemeEntity)
 
     @Upsert
     suspend fun upsertAll(themes: List<ThemeEntity>)
@@ -44,4 +68,7 @@ interface ThemeDao {
 
     @Query("UPDATE themes SET deleted_at_ms = :deletedAtMs, updated_at_ms = :deletedAtMs, is_active = 0 WHERE id = :id")
     suspend fun softDelete(id: String, deletedAtMs: Long)
+
+    @Query("UPDATE themes SET deleted_at_ms = :deletedAtMs, updated_at_ms = :deletedAtMs, is_active = 0 WHERE id = :id")
+    suspend fun softDeleteTheme(id: String, deletedAtMs: Long)
 }

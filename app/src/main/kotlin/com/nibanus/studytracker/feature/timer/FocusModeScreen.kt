@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.WatchLater
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,8 +62,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,12 +74,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nibanus.studytracker.core.designsystem.components.DEFAULT_HOLD_CONFIRM_DURATION_MS
+import com.nibanus.studytracker.core.designsystem.components.HoldToConfirmButton
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
@@ -85,7 +92,6 @@ import com.nibanus.studytracker.core.designsystem.motion.respectingReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.rubberBandOffset
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.TimerMode
@@ -115,18 +121,22 @@ private val OLED_REDUCED_MOTION_PX_LOOP: List<Pair<Float, Float>> = listOf(
 private val NIGHT_AMBER_BASE: Color = Color(0xFFFFB266)
 private val DIM_NEUTRAL_BASE: Color = Color(0xFFF5F7FA)
 
+private val FOCUS_FACE_OPTIONS: List<Pair<TimerFaceId, String>> = listOf(
+    TimerFaceId.SWISS_MINIMALIST to "Swiss",
+    TimerFaceId.CHRONOMETER_RING to "Ring",
+    TimerFaceId.CALM_OLED_DIM to "OLED Dim",
+)
+
 /**
- * Full-screen Active Focus Mode & Burn-in-Safe Calm OLED Dim surface (03-design-system-ux.md §4.2).
+ * Full-screen Active Focus Mode & Burn-in-Safe Calm OLED Dim surface (03-design-system-ux.md §4.2
+ * & 05-ui-ux-craft-upgrade.md §3 Hit #3/#4).
  *
- * - Pure `#000000` OLED ground in dark mode (`#F7F6F3` in light mode); sets `FLAG_KEEP_SCREEN_ON`
- *   while running when `keepScreenOnInFocus = true`.
- * - 1:1 draggable downward collapse with momentum projection + [BackHandler] folding right back
- *   into [LivingChronometerCapsule] via [SharedTransitionScope].
- * - Landscape Desk Clock adaptation (wide horizontal clock + compact trailing rail).
- * - Swiss Minimalist & Chronometer Ring faces + burn-in-safe Calm OLED Dim Mode (auto timeout,
- *   tunable luminance, Night Amber, optional Hide Seconds `1/60Hz`, 12-point minute-rollover
- *   orbital drift, and accidental-tap-safe double-tap / upward-swipe wake).
- * - Zero parent 1Hz recomposition: all ticking is strictly inside leaf chronometer composables.
+ * - Ultra-subtle awake radial ambient subject aura (pure `#000000` strictly enforced in Calm OLED
+ *   Dim and when `oledTrueBlack` is active).
+ * - Rolling odometer hero digits with dimmed `:SS` and `autoSizeMinFontSize` clipping protection.
+ * - Upgraded `Chronometer Ring` face built on `ConicalActivityRing` + 60 illuminating dial ticks.
+ * - `600 ms` [HoldToConfirmButton] Stop protection + non-intrusive `"Hold to save & stop"` hint.
+ * - Crisp in-place Timer Face quick-switcher pill (*Swiss* / *Ring* / *OLED Dim*).
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -143,23 +153,25 @@ fun FocusModeScreen(
     onStop: () -> Unit,
     onStartBreak: () -> Unit,
     onFinishBreak: (startNextFocus: Boolean) -> Unit,
+    onTimerFaceChange: (TimerFaceId) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
     val haptic = LocalHapticEngine.current
     val reducedMotion = LocalPrefersReducedMotion.current
+    val oledTrueBlack = StudyTrackerThemeTokens.oledTrueBlack
     val density = LocalDensity.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    val subjectSlot = subjectColorForSlot(liveTimerState.subjectColorSlot, isDark = palette.isDark)
+    val subjectSlot = StudyTrackerThemeTokens.subjectColorFor(liveTimerState.subjectColorSlot)
 
     val isCalmOledFaceSelected = preferences.activeTimerFace == TimerFaceId.CALM_OLED_DIM
     var isDimMode by remember {
         mutableStateOf(isCalmOledFaceSelected && liveTimerState.isRunning)
     }
     var showWakePrompt by remember { mutableStateOf(false) }
+    var showHoldStopHint by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
 
     // Exit Focus Mode cleanly if timer becomes IDLE (e.g., Countdown completed or stopped from notification).
@@ -209,6 +221,14 @@ fun FocusModeScreen(
         }
     }
 
+    // Auto-hide "Hold to save & stop" micro-hint after 1.8 seconds.
+    LaunchedEffect(showHoldStopHint) {
+        if (showHoldStopHint) {
+            delay(1_800L)
+            showHoldStopHint = false
+        }
+    }
+
     // Manage Window FLAG_KEEP_SCREEN_ON cleanly while running in Focus Mode.
     DisposableEffect(context, liveTimerState.isRunning, preferences.keepScreenOnInFocus) {
         val window = context.findActivity()?.window
@@ -250,7 +270,7 @@ fun FocusModeScreen(
 
     val targetBackground = when {
         isDimMode || isCalmOledFaceSelected -> palette.pureOledBlack
-        palette.isDark -> palette.pureOledBlack
+        palette.isDark -> if (oledTrueBlack) palette.pureOledBlack else palette.ground
         else -> palette.ground
     }
     val animatedBackground by animateColorAsState(
@@ -258,6 +278,14 @@ fun FocusModeScreen(
         animationSpec = tween(durationMillis = 450, easing = StudyTrackerMotion.DecelerateEasing),
         label = "focusGroundColor",
     )
+
+    // Ultra-subtle radial ambient subject aura strictly in awake mode when OLED True Black is not strict.
+    val showAmbientAura = !isDimMode && !isCalmOledFaceSelected && !oledTrueBlack
+    val auraColor = when {
+        liveTimerState.isBreak -> palette.positive
+        liveTimerState.isOvertime -> palette.warning
+        else -> subjectSlot.accent
+    }
 
     val dragOffsetY = remember { Animatable(0f) }
     val collapseThresholdPx = with(density) { 140.dp.toPx() }
@@ -282,6 +310,16 @@ fun FocusModeScreen(
             liveTimerState.mode == TimerMode.POMODORO -> "Pomodoro · Focus ${liveTimerState.pomodoroCycleIndex + 1}"
             liveTimerState.mode == TimerMode.COUNTDOWN -> "Countdown"
             else -> "Stopwatch"
+        }
+    }
+
+    val handleSelectFace: (TimerFaceId) -> Unit = { face ->
+        interactionNonce++
+        haptic.modeDetent()
+        onTimerFaceChange(face)
+        if (face == TimerFaceId.CALM_OLED_DIM && liveTimerState.isRunning) {
+            isDimMode = true
+            showWakePrompt = false
         }
     }
 
@@ -362,7 +400,23 @@ fun FocusModeScreen(
                         shape = RoundedCornerShape((28f * progress).dp)
                     }
                 }
-                .background(animatedBackground),
+                .background(animatedBackground)
+                .drawBehind {
+                    if (showAmbientAura && size.width > 0f && size.height > 0f) {
+                        val center = Offset(size.width * 0.5f, size.height * 0.44f)
+                        val radius = size.minDimension * 0.72f
+                        val centerAlpha = if (palette.isDark) 0.10f else 0.08f
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                0.00f to auraColor.copy(alpha = centerAlpha),
+                                0.55f to auraColor.copy(alpha = centerAlpha * 0.30f),
+                                1.00f to Color.Transparent,
+                                center = center,
+                                radius = radius,
+                            ),
+                        )
+                    }
+                },
         ) {
             // Interactive Awake Focus Surface
             if (!isDimMode) {
@@ -381,6 +435,7 @@ fun FocusModeScreen(
                             todayKey = todayKey,
                             preferences = preferences,
                             statusText = statusText,
+                            showHoldStopHint = showHoldStopHint,
                             subjectAccent = subjectSlot.accent,
                             subjectContainer = subjectSlot.container,
                             subjectOnContainer = subjectSlot.onContainer,
@@ -396,14 +451,16 @@ fun FocusModeScreen(
                                 isDimMode = true
                                 showWakePrompt = false
                             },
+                            onSelectFace = handleSelectFace,
                             onTogglePauseResume = {
                                 interactionNonce++
                                 if (liveTimerState.isRunning) haptic.timerPause() else haptic.timerStart()
                                 onTogglePauseResume()
                             },
-                            onStop = {
-                                haptic.timerStop()
-                                onStop()
+                            onStop = onStop,
+                            onShortStopTap = {
+                                haptic.subtleTap()
+                                showHoldStopHint = true
                             },
                             onStartBreak = {
                                 interactionNonce++
@@ -423,6 +480,7 @@ fun FocusModeScreen(
                             todayKey = todayKey,
                             preferences = preferences,
                             statusText = statusText,
+                            showHoldStopHint = showHoldStopHint,
                             subjectAccent = subjectSlot.accent,
                             subjectContainer = subjectSlot.container,
                             subjectOnContainer = subjectSlot.onContainer,
@@ -438,14 +496,16 @@ fun FocusModeScreen(
                                 isDimMode = true
                                 showWakePrompt = false
                             },
+                            onSelectFace = handleSelectFace,
                             onTogglePauseResume = {
                                 interactionNonce++
                                 if (liveTimerState.isRunning) haptic.timerPause() else haptic.timerStart()
                                 onTogglePauseResume()
                             },
-                            onStop = {
-                                haptic.timerStop()
-                                onStop()
+                            onStop = onStop,
+                            onShortStopTap = {
+                                haptic.subtleTap()
+                                showHoldStopHint = true
                             },
                             onStartBreak = {
                                 interactionNonce++
@@ -497,6 +557,7 @@ private fun PortraitFocusLayout(
     todayKey: StudyDayKey,
     preferences: UserPreferences,
     statusText: String,
+    showHoldStopHint: Boolean,
     subjectAccent: Color,
     subjectContainer: Color,
     subjectOnContainer: Color,
@@ -505,13 +566,16 @@ private fun PortraitFocusLayout(
     animatedVisibilityScope: AnimatedVisibilityScope,
     onCollapse: () -> Unit,
     onEnterDim: () -> Unit,
+    onSelectFace: (TimerFaceId) -> Unit,
     onTogglePauseResume: () -> Unit,
     onStop: () -> Unit,
+    onShortStopTap: () -> Unit,
     onStartBreak: () -> Unit,
     onFinishBreak: (Boolean) -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val reducedMotion = LocalPrefersReducedMotion.current
     val timerFace = preferences.activeTimerFace
     val isCalmOledFace = timerFace == TimerFaceId.CALM_OLED_DIM
@@ -533,16 +597,16 @@ private fun PortraitFocusLayout(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar: Drag handle + Subject pill + Dim & Collapse actions
+            // Top bar: Drag handle + Subject pill + Dim & Collapse actions + Timer Face quick-switcher
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(shapes.pill)
                         .background(palette.hairline),
                 )
 
@@ -576,9 +640,9 @@ private fun PortraitFocusLayout(
                                 animatedVisibilityScope = animatedVisibilityScope,
                                 boundsTransform = { _, _ -> morphBoundsSpec },
                             )
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(shapes.pill)
                             .background(palette.raised)
-                            .border(0.5.dp, palette.hairline, RoundedCornerShape(999.dp))
+                            .border(0.5.dp, palette.hairline, shapes.pill)
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -614,6 +678,12 @@ private fun PortraitFocusLayout(
                         )
                     }
                 }
+
+                // Crisp in-place Timer Face quick-switcher pill
+                FocusTimerFaceSwitcherPill(
+                    activeFace = timerFace,
+                    onSelectFace = onSelectFace,
+                )
             }
 
             // Centerpiece: Optical Chronometer + Progress + Contextual Break Action
@@ -625,7 +695,7 @@ private fun PortraitFocusLayout(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = if (timerFace == TimerFaceId.CHRONOMETER_RING) {
-                        Modifier.size(264.dp)
+                        Modifier.size(268.dp)
                     } else {
                         Modifier.fillMaxWidth()
                     },
@@ -647,7 +717,7 @@ private fun PortraitFocusLayout(
                             clock = clock,
                             style = when (timerFace) {
                                 TimerFaceId.CHRONOMETER_RING ->
-                                    typography.focusHeroTimer.copy(fontSize = typography.todayHeroTimer.fontSize)
+                                    typography.focusHeroTimer.copy(fontSize = 38.sp, lineHeight = 42.sp)
                                 TimerFaceId.CALM_OLED_DIM ->
                                     typography.focusHeroTimer.copy(fontWeight = FontWeight.Light)
                                 else -> typography.focusHeroTimer
@@ -659,11 +729,16 @@ private fun PortraitFocusLayout(
                             },
                             showSeconds = !(isCalmOledFace && preferences.oledDimHideSeconds),
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.sharedElement(
-                                sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                boundsTransform = { _, _ -> morphBoundsSpec },
-                            ),
+                            useRollingDigits = !isCalmOledFace,
+                            dimTrailingSeconds = !isCalmOledFace,
+                            autoSizeMinFontSize = if (timerFace == TimerFaceId.CHRONOMETER_RING) 26.sp else 36.sp,
+                            modifier = Modifier
+                                .padding(horizontal = if (timerFace == TimerFaceId.CHRONOMETER_RING) 28.dp else 4.dp)
+                                .sharedElement(
+                                    sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    boundsTransform = { _, _ -> morphBoundsSpec },
+                                ),
                         )
                     }
                 }
@@ -671,7 +746,7 @@ private fun PortraitFocusLayout(
                 // Mode / Cycle / Overtime pill
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(shapes.pill)
                         .background(
                             if (liveTimerState.isOvertime) {
                                 palette.warning.copy(alpha = 0.16f)
@@ -682,7 +757,7 @@ private fun PortraitFocusLayout(
                         .border(
                             width = 0.5.dp,
                             color = if (liveTimerState.isOvertime) palette.warning.copy(alpha = 0.45f) else palette.hairline,
-                            shape = RoundedCornerShape(999.dp),
+                            shape = shapes.pill,
                         )
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 ) {
@@ -753,62 +828,141 @@ private fun PortraitFocusLayout(
                 }
             }
 
-            // Bottom primary tactile controls: Pause/Resume & Stop
-            Row(
+            // Bottom primary tactile controls: Pause/Resume & Hold-to-Stop (600ms safety ring)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(bottom = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .sharedElement(
-                            sharedContentState = rememberSharedContentState(key = TimerMorphKeys.PRIMARY_ACTION),
-                            animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = { _, _ -> morphBoundsSpec },
-                        )
-                        .clip(CircleShape)
-                        .background(if (liveTimerState.isRunning) subjectContainer else palette.accent)
-                        .border(
-                            width = 1.dp,
-                            color = if (liveTimerState.isRunning) subjectAccent.copy(alpha = 0.55f) else palette.accent,
-                            shape = CircleShape,
-                        )
-                        .tactilePressScale(pressedScale = 0.92f)
-                        .semantics {
-                            contentDescription = if (liveTimerState.isRunning) "Pause timer" else "Resume timer"
-                        }
-                        .clickable(role = Role.Button, onClick = onTogglePauseResume),
+                    modifier = Modifier.height(18.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = if (liveTimerState.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = if (liveTimerState.isRunning) subjectOnContainer else palette.onAccent,
-                        modifier = Modifier.size(32.dp),
-                    )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showHoldStopHint,
+                        enter = fadeIn(tween(140)),
+                        exit = fadeOut(tween(180)),
+                    ) {
+                        Text(
+                            text = "Hold Stop to save & finish session",
+                            style = typography.caption,
+                            color = palette.danger,
+                        )
+                    }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, CircleShape)
-                        .tactilePressScale(pressedScale = 0.92f)
-                        .semantics { contentDescription = "Stop and save session" }
-                        .clickable(role = Role.Button, onClick = onStop),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Stop,
-                        contentDescription = null,
-                        tint = palette.inkPrimary,
-                        modifier = Modifier.size(24.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .sharedElement(
+                                sharedContentState = rememberSharedContentState(key = TimerMorphKeys.PRIMARY_ACTION),
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                boundsTransform = { _, _ -> morphBoundsSpec },
+                            )
+                            .clip(CircleShape)
+                            .background(if (liveTimerState.isRunning) subjectContainer else palette.accent)
+                            .border(
+                                width = 1.dp,
+                                color = if (liveTimerState.isRunning) subjectAccent.copy(alpha = 0.55f) else palette.accent,
+                                shape = CircleShape,
+                            )
+                            .tactilePressScale(pressedScale = 0.92f)
+                            .semantics {
+                                contentDescription = if (liveTimerState.isRunning) "Pause timer" else "Resume timer"
+                            }
+                            .clickable(role = Role.Button, onClick = onTogglePauseResume),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (liveTimerState.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = if (liveTimerState.isRunning) subjectOnContainer else palette.onAccent,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+
+                    HoldToConfirmButton(
+                        onConfirm = onStop,
+                        holdDurationMs = DEFAULT_HOLD_CONFIRM_DURATION_MS,
+                        size = 56.dp,
+                        ringStrokeWidth = 3.dp,
+                        ringColor = palette.danger,
+                        trackColor = palette.danger.copy(alpha = 0.22f),
+                        containerColor = palette.raised,
+                        contentDescription = "Hold to stop and save session",
+                        onShortTap = onShortStopTap,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = null,
+                            tint = palette.inkPrimary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusTimerFaceSwitcherPill(
+    activeFace: TimerFaceId,
+    onSelectFace: (TimerFaceId) -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+
+    Row(
+        modifier = Modifier
+            .clip(shapes.pill)
+            .background(palette.raised.copy(alpha = 0.90f))
+            .border(0.5.dp, palette.hairline, shapes.pill)
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FOCUS_FACE_OPTIONS.forEach { (faceId, label) ->
+            val isSelected = activeFace == faceId
+            val bgColor by animateColorAsState(
+                targetValue = if (isSelected) palette.interactive else Color.Transparent,
+                animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
+                label = "focusFaceBg",
+            )
+            val textColor by animateColorAsState(
+                targetValue = if (isSelected) palette.inkPrimary else palette.inkTertiary,
+                animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
+                label = "focusFaceText",
+            )
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .clip(shapes.pill)
+                    .background(bgColor)
+                    .semantics {
+                        selected = isSelected
+                        contentDescription = "$label timer face"
+                    }
+                    .clickable(role = Role.Tab) {
+                        if (!isSelected) onSelectFace(faceId)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = typography.caption,
+                    color = textColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
@@ -822,6 +976,7 @@ private fun LandscapeDeskClockLayout(
     todayKey: StudyDayKey,
     preferences: UserPreferences,
     statusText: String,
+    showHoldStopHint: Boolean,
     subjectAccent: Color,
     subjectContainer: Color,
     subjectOnContainer: Color,
@@ -830,8 +985,10 @@ private fun LandscapeDeskClockLayout(
     animatedVisibilityScope: AnimatedVisibilityScope,
     onCollapse: () -> Unit,
     onEnterDim: () -> Unit,
+    onSelectFace: (TimerFaceId) -> Unit,
     onTogglePauseResume: () -> Unit,
     onStop: () -> Unit,
+    onShortStopTap: () -> Unit,
     onStartBreak: () -> Unit,
     onFinishBreak: (Boolean) -> Unit,
 ) {
@@ -908,6 +1065,9 @@ private fun LandscapeDeskClockLayout(
                         },
                         showSeconds = !(isCalmOledFace && preferences.oledDimHideSeconds),
                         textAlign = TextAlign.Center,
+                        useRollingDigits = !isCalmOledFace,
+                        dimTrailingSeconds = !isCalmOledFace,
+                        autoSizeMinFontSize = 44.sp,
                         modifier = Modifier.sharedElement(
                             sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
                             animatedVisibilityScope = animatedVisibilityScope,
@@ -933,23 +1093,31 @@ private fun LandscapeDeskClockLayout(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    if (showHoldStopHint) {
                         Text(
-                            text = "Today",
-                            style = typography.bodyCompact,
-                            color = palette.inkTertiary,
+                            text = "Hold Stop to save & finish",
+                            style = typography.caption,
+                            color = palette.danger,
                         )
-                        LiveTodayTotalText(
-                            baseCommittedTodayMs = todayCommittedTotalMs,
-                            todayKey = todayKey,
-                            liveTimerState = liveTimerState,
-                            clock = clock,
-                            style = typography.bodyCompact,
-                            color = palette.inkSecondary,
-                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Today",
+                                style = typography.bodyCompact,
+                                color = palette.inkTertiary,
+                            )
+                            LiveTodayTotalText(
+                                baseCommittedTodayMs = todayCommittedTotalMs,
+                                todayKey = todayKey,
+                                liveTimerState = liveTimerState,
+                                clock = clock,
+                                style = typography.bodyCompact,
+                                color = palette.inkSecondary,
+                            )
+                        }
                     }
 
                     if (liveTimerState.mode == TimerMode.POMODORO && liveTimerState.isOvertime && !liveTimerState.isBreak) {
@@ -977,7 +1145,7 @@ private fun LandscapeDeskClockLayout(
             // Compact trailing vertical Desk Clock control rail
             Column(
                 modifier = Modifier.fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
@@ -1027,21 +1195,43 @@ private fun LandscapeDeskClockLayout(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, CircleShape)
-                        .tactilePressScale(pressedScale = 0.92f)
-                        .semantics { contentDescription = "Stop and save session" }
-                        .clickable(role = Role.Button, onClick = onStop),
-                    contentAlignment = Alignment.Center,
+                HoldToConfirmButton(
+                    onConfirm = onStop,
+                    holdDurationMs = DEFAULT_HOLD_CONFIRM_DURATION_MS,
+                    size = 48.dp,
+                    ringStrokeWidth = 2.5.dp,
+                    ringColor = palette.danger,
+                    trackColor = palette.danger.copy(alpha = 0.22f),
+                    containerColor = palette.raised,
+                    contentDescription = "Hold to stop and save session",
+                    onShortTap = onShortStopTap,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Stop,
                         contentDescription = null,
                         tint = palette.inkPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                // Cycle Timer Face in Landscape rail
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .tactilePressScale(pressedScale = 0.90f)
+                        .semantics { contentDescription = "Switch timer face" }
+                        .clickable(role = Role.Button) {
+                            val idx = FOCUS_FACE_OPTIONS.indexOfFirst { it.first == preferences.activeTimerFace }
+                            val nextFace = FOCUS_FACE_OPTIONS[(idx + 1) % FOCUS_FACE_OPTIONS.size].first
+                            onSelectFace(nextFace)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WatchLater,
+                        contentDescription = null,
+                        tint = palette.inkSecondary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -1076,12 +1266,13 @@ private fun FocusContextualActionPill(
     onClick: () -> Unit,
 ) {
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     Row(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shapes.pill)
             .background(container)
-            .border(0.5.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+            .border(0.5.dp, accent.copy(alpha = 0.5f), shapes.pill)
             .tactilePressScale(pressedScale = 0.95f)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
@@ -1105,6 +1296,7 @@ private fun FocusContextualActionPill(
 /**
  * Burn-in-safe pure `#000000` Calm OLED Dim Mode overlay.
  *
+ * - Pure `#000000` background strictly enforced (zero ambient aura, zero rolling animations).
  * - Deterministic 12-point elliptical orbital drift (`±12.dp` X / `±16.dp` Y) on minute rollovers
  *   via draw-phase [graphicsLayer] (`1px / 120s` under Reduced Motion).
  * - Tunable luminance (`0.15..0.45`) or warm Night Amber tint.
@@ -1224,6 +1416,7 @@ private fun CalmOledDimOverlay(
                     color = dimClockColor,
                     showSeconds = !preferences.oledDimHideSeconds,
                     textAlign = TextAlign.Center,
+                    useRollingDigits = false,
                 )
             }
 

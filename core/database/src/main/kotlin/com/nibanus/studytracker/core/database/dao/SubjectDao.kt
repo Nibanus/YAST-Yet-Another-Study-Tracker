@@ -40,6 +40,36 @@ interface SubjectDao {
     )
     suspend fun getActiveSubjects(): List<SubjectEntity>
 
+    @Query(
+        """
+        SELECT * FROM subjects
+        WHERE deleted_at_ms IS NULL
+        ORDER BY is_archived ASC, sort_order ASC, created_at_ms ASC
+        """,
+    )
+    suspend fun getAllSubjects(): List<SubjectEntity>
+
+    @Query(
+        """
+        SELECT * FROM sub_topics
+        WHERE deleted_at_ms IS NULL
+        ORDER BY subject_id ASC, sort_order ASC, created_at_ms ASC
+        """,
+    )
+    suspend fun getAllSubTopics(): List<SubTopicEntity>
+
+    @Query(
+        """
+        SELECT * FROM tags
+        WHERE deleted_at_ms IS NULL
+        ORDER BY sort_order ASC, created_at_ms ASC
+        """,
+    )
+    suspend fun getAllTags(): List<TagEntity>
+
+    @Query("SELECT * FROM session_tags ORDER BY session_id ASC, tag_id ASC")
+    suspend fun getAllSessionTags(): List<SessionTagEntity>
+
     @Query("SELECT * FROM subjects WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): SubjectEntity?
 

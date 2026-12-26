@@ -873,6 +873,14 @@ class TodayViewModel @Inject constructor(
         viewModelScope.launch { repository.setCountdownDefaultMin(minutes) }
     }
 
+    fun setDailyTotalGoalSec(seconds: Int) {
+        viewModelScope.launch { repository.setDailyTotalGoalSec(seconds.coerceIn(0, 86_400)) }
+    }
+
+    fun setActiveTimerFace(faceId: com.nibanus.studytracker.core.model.TimerFaceId) {
+        viewModelScope.launch { repository.setActiveTimerFace(faceId) }
+    }
+
     fun setOledDimTimeoutOption(timeoutSec: Int?) {
         viewModelScope.launch {
             if (timeoutSec == null) {

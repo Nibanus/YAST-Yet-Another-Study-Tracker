@@ -25,6 +25,16 @@ interface DDayGoalDao {
     @Query(
         """
         SELECT * FROM dday_goals
+        WHERE deleted_at_ms IS NULL
+        ORDER BY is_pinned DESC, target_date_key ASC, sort_order ASC
+        """,
+    )
+    suspend fun getAllActiveGoalsWithSubjects(): List<DDayGoalWithSubjects>
+
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM dday_goals
         WHERE is_pinned = 1 AND deleted_at_ms IS NULL
         ORDER BY target_date_key ASC, sort_order ASC
         LIMIT 1

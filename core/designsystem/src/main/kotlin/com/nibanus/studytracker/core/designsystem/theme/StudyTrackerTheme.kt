@@ -11,10 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.nibanus.studytracker.core.designsystem.components.DefaultFrostedBlurRadius
+import com.nibanus.studytracker.core.designsystem.components.clampFrostedBlurDp
 import com.nibanus.studytracker.core.designsystem.haptics.HapticIntensity
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.haptics.rememberHapticEngine
@@ -42,7 +45,36 @@ data class StudyTrackerSpacing(
     val capsuleBottomGap: Dp = 10.dp,
     val navBarHeight: Dp = 64.dp,
     val hairline: Dp = 0.5.dp,
-)
+) {
+    companion object {
+        /**
+         * Scales vertical/card padding cleanly for [density] while strictly preserving
+         * `touchTargetMin = 48.dp` on all interactive controls.
+         */
+        fun forDensity(density: StudyTrackerDensity): StudyTrackerSpacing {
+            if (density == StudyTrackerDensity.COMFORTABLE) return DefaultStudyTrackerSpacing
+            val s = density.spacingScale
+            return StudyTrackerSpacing(
+                xxs = (4f * s).dp,
+                xs = (8f * s).dp,
+                sm = (12f * s).dp,
+                md = (16f * s).dp,
+                lg = (20f * s).dp,
+                xl = (24f * s).dp,
+                xxl = (32f * s).dp,
+                screenHorizontal = 20.dp,
+                sectionGap = (24f * s).dp,
+                cardPadding = (16f * s).dp,
+                rowHeight = density.rowHeightDp.dp,
+                touchTargetMin = 48.dp,
+                capsuleHeight = 56.dp,
+                capsuleBottomGap = 10.dp,
+                navBarHeight = 64.dp,
+                hairline = 0.5.dp,
+            )
+        }
+    }
+}
 
 val DefaultStudyTrackerSpacing = StudyTrackerSpacing()
 
@@ -53,6 +85,9 @@ val LocalStudyTrackerColors = LocalStudyTrackerPalette
 
 val LocalStudyTrackerTypography = staticCompositionLocalOf { DefaultStudyTrackerTypography }
 val LocalStudyTrackerSpacing = staticCompositionLocalOf { DefaultStudyTrackerSpacing }
+val LocalStudyTrackerDensity = staticCompositionLocalOf { StudyTrackerDensity.COMFORTABLE }
+val LocalStudyTrackerBlurRadius = staticCompositionLocalOf { DefaultFrostedBlurRadius }
+val LocalCustomSubjectPalette = staticCompositionLocalOf<List<SubjectColorSlot>?> { null }
 val LocalReduceTransparency = staticCompositionLocalOf { false }
 val LocalOledTrueBlack = staticCompositionLocalOf { false }
 
@@ -76,10 +111,42 @@ object StudyTrackerThemeTokens {
         @ReadOnlyComposable
         get() = LocalStudyTrackerTypography.current
 
+    val shapes: StudyTrackerShapes
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalStudyTrackerShapes.current
+
     val spacing: StudyTrackerSpacing
         @Composable
         @ReadOnlyComposable
         get() = LocalStudyTrackerSpacing.current
+
+    val density: StudyTrackerDensity
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalStudyTrackerDensity.current
+
+    /** Theme-level floating frosted blur radius, guaranteed `<= 20.dp`. */
+    val blurRadius: Dp
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalStudyTrackerBlurRadius.current
+
+    /** Active 12-slot WCAG-balanced subject color palette (custom ThemeSpec override or built-in). */
+    val subjectPalette: List<SubjectColorSlot>
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalCustomSubjectPalette.current?.takeIf { it.isNotEmpty() }
+            ?: if (LocalStudyTrackerPalette.current.isDark) DarkSubjectPalette else LightSubjectPalette
+
+    /** Resolves a subject color slot safely through the active theme's subject palette. */
+    @Composable
+    @ReadOnlyComposable
+    fun subjectColorFor(slotIndex: Int): SubjectColorSlot {
+        val active = subjectPalette
+        val index = Math.floorMod(slotIndex, active.size)
+        return active[index]
+    }
 
     val reduceTransparency: Boolean
         @Composable
@@ -180,7 +247,16 @@ fun StudyTrackerTheme(
     reduceTransparency: Boolean = false,
     paletteOverride: StudyTrackerPalette? = null,
     typography: StudyTrackerTypography = DefaultStudyTrackerTypography,
-    spacing: StudyTrackerSpacing = DefaultStudyTrackerSpacing,
+    spacing: StudyTrackerSpacing? = null,
+    cornerStyle: StudyTrackerCornerStyle = StudyTrackerCornerStyle.BALANCED_SQUIRCLE,
+    cornerRadiusScale: Float = 1.0f,
+    continuousCorners: Boolean = true,
+    shapesOverride: StudyTrackerShapes? = null,
+    density: StudyTrackerDensity = StudyTrackerDensity.COMFORTABLE,
+    typographyPairing: StudyTrackerTypographyPairing? = null,
+    slashedZero: Boolean = false,
+    blurRadiusDp: Float = DefaultFrostedBlurRadius.value,
+    customSubjectPalette: List<SubjectColorSlot>? = null,
     hapticsEnabled: Boolean = true,
     hapticIntensity: HapticIntensity = HapticIntensity.CRISP,
     prefersReducedMotionOverride: Boolean? = null,
@@ -217,6 +293,33 @@ fun StudyTrackerTheme(
         basePalette
     }
 
+    val resolvedShapes = shapesOverride ?: remember(cornerStyle, cornerRadiusScale, continuousCorners) {
+        StudyTrackerShapes.forStyle(
+            cornerStyle = cornerStyle,
+            radiusScale = cornerRadiusScale,
+            continuousCorners = continuousCorners,
+        )
+    }
+
+    val resolvedTypography = remember(typography, typographyPairing, slashedZero) {
+        if (typographyPairing != null) {
+            studyTrackerTypographyForPairing(
+                pairing = typographyPairing,
+                slashedZero = slashedZero,
+            )
+        } else {
+            typography
+        }
+    }
+
+    val resolvedSpacing = spacing ?: remember(density) {
+        StudyTrackerSpacing.forDensity(density)
+    }
+
+    val clampedBlurRadius = remember(blurRadiusDp) {
+        clampFrostedBlurDp(blurRadiusDp).dp
+    }
+
     val materialColorScheme = resolvedPalette.toMaterial3ColorScheme(dynamicSource = dynamicScheme)
     val systemReducedMotion = rememberPrefersReducedMotion()
     val effectiveReducedMotion = prefersReducedMotionOverride ?: systemReducedMotion
@@ -227,8 +330,12 @@ fun StudyTrackerTheme(
 
     CompositionLocalProvider(
         LocalStudyTrackerPalette provides resolvedPalette,
-        LocalStudyTrackerTypography provides typography,
-        LocalStudyTrackerSpacing provides spacing,
+        LocalStudyTrackerTypography provides resolvedTypography,
+        LocalStudyTrackerShapes provides resolvedShapes,
+        LocalStudyTrackerSpacing provides resolvedSpacing,
+        LocalStudyTrackerDensity provides density,
+        LocalStudyTrackerBlurRadius provides clampedBlurRadius,
+        LocalCustomSubjectPalette provides customSubjectPalette,
         LocalReduceTransparency provides reduceTransparency,
         LocalOledTrueBlack provides (oledTrueBlack && resolvedPalette.isDark),
         LocalPrefersReducedMotion provides effectiveReducedMotion,
@@ -236,7 +343,8 @@ fun StudyTrackerTheme(
     ) {
         MaterialTheme(
             colorScheme = materialColorScheme,
-            typography = typography.toMaterial3Typography(),
+            typography = resolvedTypography.toMaterial3Typography(),
+            shapes = resolvedShapes.toMaterial3Shapes(),
             content = content,
         )
     }

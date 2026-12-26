@@ -7,39 +7,56 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nibanus.studytracker.core.designsystem.components.ConicalActivityRing
+import com.nibanus.studytracker.core.designsystem.components.ConicalActivityRingSize
+import com.nibanus.studytracker.core.designsystem.components.LiveRollingTimerText
+import com.nibanus.studytracker.core.designsystem.components.RollingTabularText
 import com.nibanus.studytracker.core.designsystem.components.TabularFormattedText
 import com.nibanus.studytracker.core.designsystem.components.TabularTimerText
 import com.nibanus.studytracker.core.designsystem.components.formatElapsedMillis
 import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
+import com.nibanus.studytracker.core.designsystem.theme.SubjectColorSlot
+import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
+import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.StudyDayKey
+import com.nibanus.studytracker.core.model.SubjectTodayProgress
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
@@ -90,6 +107,12 @@ private fun countDownNextDelayMs(remainingMs: Long, showSeconds: Boolean): Long 
     return remainder + if (showSeconds) 16L else 50L
 }
 
+private fun isCountdownDisplayPhase(liveTimerState: LiveTimerState): Boolean =
+    liveTimerState.isBreak ||
+        ((liveTimerState.mode == TimerMode.POMODORO || liveTimerState.mode == TimerMode.COUNTDOWN) &&
+            liveTimerState.targetDurationMs != null &&
+            !liveTimerState.isOvertime)
+
 private fun formatLiveSessionClock(
     liveTimerState: LiveTimerState,
     nowElapsedMs: Long,
@@ -114,9 +137,7 @@ private fun formatLiveSessionClock(
         return "+$formatted"
     }
 
-    val isCountdownPhase = liveTimerState.isBreak ||
-        ((liveTimerState.mode == TimerMode.POMODORO || liveTimerState.mode == TimerMode.COUNTDOWN) &&
-            liveTimerState.targetDurationMs != null)
+    val isCountdownPhase = isCountdownDisplayPhase(liveTimerState)
 
     if (isCountdownPhase) {
         val remainingMs = liveTimerState.computeDisplayRemainingMs(nowElapsedMs) ?: 0L
@@ -158,6 +179,9 @@ fun LiveSessionClockText(
     showSeconds: Boolean = true,
     alwaysShowHoursForStopwatch: Boolean = true,
     textAlign: TextAlign? = null,
+    useRollingDigits: Boolean = false,
+    dimTrailingSeconds: Boolean = false,
+    autoSizeMinFontSize: TextUnit? = null,
 ) {
     val nowElapsedMs by rememberBoundaryAlignedTickMs(
         isTicking = liveTimerState.isRunning,
@@ -175,20 +199,40 @@ fun LiveSessionClockText(
         }
     }
 
-    TabularFormattedText(
-        textProvider = {
-            formatLiveSessionClock(
-                liveTimerState = liveTimerState,
-                nowElapsedMs = nowElapsedMs,
-                showSeconds = showSeconds,
-                alwaysShowHoursForStopwatch = alwaysShowHoursForStopwatch,
-            )
-        },
-        modifier = modifier,
-        style = style,
-        color = color,
-        textAlign = textAlign,
-    )
+    if (useRollingDigits) {
+        val rollUp = !isCountdownDisplayPhase(liveTimerState)
+        RollingTabularText(
+            textProvider = {
+                formatLiveSessionClock(
+                    liveTimerState = liveTimerState,
+                    nowElapsedMs = nowElapsedMs,
+                    showSeconds = showSeconds,
+                    alwaysShowHoursForStopwatch = alwaysShowHoursForStopwatch,
+                )
+            },
+            modifier = modifier,
+            style = style,
+            color = color,
+            rollUpOnIncrease = rollUp,
+            dimTrailingSeconds = dimTrailingSeconds && showSeconds,
+            autoSizeMinFontSize = autoSizeMinFontSize,
+        )
+    } else {
+        TabularFormattedText(
+            textProvider = {
+                formatLiveSessionClock(
+                    liveTimerState = liveTimerState,
+                    nowElapsedMs = nowElapsedMs,
+                    showSeconds = showSeconds,
+                    alwaysShowHoursForStopwatch = alwaysShowHoursForStopwatch,
+                )
+            },
+            modifier = modifier,
+            style = style,
+            color = color,
+            textAlign = textAlign,
+        )
+    }
 }
 
 /**
@@ -205,6 +249,9 @@ fun LiveTodayTotalText(
     style: TextStyle = StudyTrackerThemeTokens.typography.todayHeroTimer,
     color: Color = StudyTrackerThemeTokens.palette.inkPrimary,
     showSeconds: Boolean = true,
+    useRollingDigits: Boolean = false,
+    dimTrailingSeconds: Boolean = false,
+    autoSizeMinFontSize: TextUnit? = null,
 ) {
     val contributesToToday = liveTimerState.isActive &&
         !liveTimerState.isBreak &&
@@ -220,21 +267,222 @@ fun LiveTodayTotalText(
         countUpNextDelayMs(total, showSeconds)
     }
 
-    TabularTimerText(
-        elapsedMsProvider = {
-            val liveDelta = if (contributesToToday) {
-                liveTimerState.computeActiveElapsedMs(nowElapsedMs)
+    val elapsedProvider = {
+        val liveDelta = if (contributesToToday) {
+            liveTimerState.computeActiveElapsedMs(nowElapsedMs)
+        } else {
+            0L
+        }
+        baseCommittedTodayMs + liveDelta
+    }
+
+    if (useRollingDigits) {
+        LiveRollingTimerText(
+            elapsedMsProvider = elapsedProvider,
+            modifier = modifier,
+            style = style,
+            color = color,
+            showSeconds = showSeconds,
+            alwaysShowHours = true,
+            rollUpOnIncrease = true,
+            dimTrailingSeconds = dimTrailingSeconds && showSeconds,
+            autoSizeMinFontSize = autoSizeMinFontSize,
+        )
+    } else {
+        TabularTimerText(
+            elapsedMsProvider = elapsedProvider,
+            modifier = modifier,
+            style = style,
+            color = color,
+            showSeconds = showSeconds,
+            alwaysShowHours = true,
+        )
+    }
+}
+
+/**
+ * Leaf-isolated `48.dp` [ConicalActivityRing] + goal readout for `TodayHeroSection`.
+ * Updates live while a session is running without triggering any parent recomposition.
+ */
+@Composable
+fun LiveTodayGoalRing(
+    baseCommittedTodayMs: Long,
+    todayKey: StudyDayKey,
+    dailyGoalSec: Int,
+    liveTimerState: LiveTimerState,
+    clock: MonotonicClock,
+    modifier: Modifier = Modifier,
+) {
+    val goalMs = dailyGoalSec.toLong() * 1_000L
+    if (goalMs <= 0L) return
+
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val contributesToToday = liveTimerState.isActive &&
+        !liveTimerState.isBreak &&
+        (liveTimerState.studyDayKey == null || liveTimerState.studyDayKey == todayKey)
+
+    val liveTotalMs by produceState(
+        initialValue = baseCommittedTodayMs + if (contributesToToday) {
+            liveTimerState.computeActiveElapsedMs(clock.elapsedRealtimeMs())
+        } else {
+            0L
+        },
+        key1 = baseCommittedTodayMs,
+        key2 = liveTimerState,
+        key3 = todayKey,
+    ) {
+        fun computeTotal(): Long = baseCommittedTodayMs + if (contributesToToday) {
+            liveTimerState.computeActiveElapsedMs(clock.elapsedRealtimeMs())
+        } else {
+            0L
+        }
+        value = computeTotal()
+        if (!contributesToToday || !liveTimerState.isRunning) return@produceState
+        while (true) {
+            delay(1_000L)
+            value = computeTotal()
+        }
+    }
+
+    val progress = (liveTotalMs.toFloat() / goalMs.toFloat()).coerceAtLeast(0f)
+    val pct = (progress * 100f).roundToInt().coerceAtLeast(0)
+    val ringAccent = if (progress >= 1f) palette.positive else palette.accent
+
+    Column(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = "Daily goal $pct percent of ${DurationFormatter.formatCompact(goalMs)}"
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ConicalActivityRing(
+            progress = progress,
+            size = ConicalActivityRingSize.COMPACT.diameter,
+            strokeWidth = ConicalActivityRingSize.COMPACT.strokeWidth,
+            startColor = ringAccent,
+            animateOnEntry = true,
+        ) {
+            Text(
+                text = if (pct >= 1000) "999%" else "$pct%",
+                style = typography.caption.copy(fontSize = 10.sp),
+                color = if (progress >= 1f) palette.positive else palette.inkPrimary,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Text(
+            text = DurationFormatter.formatCompact(goalMs),
+            style = typography.caption,
+            color = palette.inkTertiary,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/**
+ * Leaf-isolated live multi-segment subject progress bar for `TodayHeroSection`.
+ * Smoothly grows the active subject's proportional segment in real time during active sessions
+ * while keeping `TodayScreen` completely free of 1Hz recompositions.
+ */
+@Composable
+fun LiveMultiSegmentProgressBar(
+    subjects: List<SubjectTodayProgress>,
+    todayCommittedTotalMs: Long,
+    todayKey: StudyDayKey,
+    goalMs: Long,
+    liveTimerState: LiveTimerState,
+    clock: MonotonicClock,
+    modifier: Modifier = Modifier,
+    height: Dp = 6.dp,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val subjectPalette = StudyTrackerThemeTokens.subjectPalette
+    val contributesToToday = liveTimerState.isActive &&
+        !liveTimerState.isBreak &&
+        (liveTimerState.studyDayKey == null || liveTimerState.studyDayKey == todayKey)
+
+    val liveActiveDeltaMs by produceState(
+        initialValue = if (contributesToToday) {
+            liveTimerState.computeActiveElapsedMs(clock.elapsedRealtimeMs())
+        } else {
+            0L
+        },
+        key1 = liveTimerState,
+        key2 = todayKey,
+    ) {
+        value = if (contributesToToday) {
+            liveTimerState.computeActiveElapsedMs(clock.elapsedRealtimeMs())
+        } else {
+            0L
+        }
+        if (!contributesToToday || !liveTimerState.isRunning) return@produceState
+        while (true) {
+            delay(1_000L)
+            value = liveTimerState.computeActiveElapsedMs(clock.elapsedRealtimeMs())
+        }
+    }
+
+    val activeSubjectId = if (contributesToToday) liveTimerState.subjectId else null
+    val activeSlotIndex = liveTimerState.subjectColorSlot
+    val trackColor = palette.elevated
+
+    fun resolveColor(slotIdx: Int): Color {
+        val safeIdx = Math.floorMod(slotIdx, subjectPalette.size)
+        return subjectPalette[safeIdx].accent
+    }
+
+    val segments: List<Pair<Long, Color>> = buildList {
+        var matchedActive = false
+        for (item in subjects) {
+            val extra = if (item.subject.id == activeSubjectId) {
+                matchedActive = true
+                liveActiveDeltaMs
             } else {
                 0L
             }
-            baseCommittedTodayMs + liveDelta
-        },
-        modifier = modifier,
-        style = style,
-        color = color,
-        showSeconds = showSeconds,
-        alwaysShowHours = true,
-    )
+            val ms = item.todayActiveMs + extra
+            if (ms > 0L) {
+                add(ms to resolveColor(item.subject.colorSlotIndex))
+            }
+        }
+        if (activeSubjectId != null && !matchedActive && liveActiveDeltaMs > 0L) {
+            add(liveActiveDeltaMs to resolveColor(activeSlotIndex))
+        }
+    }
+
+    val totalLiveMs = todayCommittedTotalMs + liveActiveDeltaMs
+    val denominatorMs = maxOf(goalMs, totalLiveMs, 1L)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height),
+    ) {
+        val radiusPx = size.height / 2f
+        drawStudySquircle(
+            color = trackColor,
+            size = size,
+            topLeftCornerPx = radiusPx,
+        )
+        var currentX = 0f
+        val gapPx = 2.dp.toPx()
+        segments.forEachIndexed { idx, (ms, color) ->
+            val rawWidth = (ms.toFloat() / denominatorMs.toFloat()) * size.width
+            val drawWidth = (rawWidth - if (idx < segments.lastIndex) gapPx else 0f)
+                .coerceIn(0f, (size.width - currentX).coerceAtLeast(0f))
+            if (drawWidth > 0.75f) {
+                drawStudySquircle(
+                    color = color,
+                    topLeft = Offset(currentX, 0f),
+                    size = Size(drawWidth, size.height),
+                    topLeftCornerPx = radiusPx,
+                )
+                currentX += drawWidth + gapPx
+            }
+        }
+    }
 }
 
 /**
@@ -345,8 +593,9 @@ fun LiveTargetProgressBar(
 }
 
 /**
- * Isolated precision Chronometer Ring Canvas for the `CHRONOMETER_RING` timer face.
- * Renders 60 subtle horology tick marks + sweeping subject-colored progress arc around the center clock.
+ * Isolated flagship Chronometer Ring stage for the `CHRONOMETER_RING` timer face.
+ * Combines 60 horology dial ticks (illuminating as the sweep passes them) with a conical
+ * [ConicalActivityRing] featuring a glowing leading end-cap and `> 100%` overtime overlap lap.
  */
 @Composable
 fun LiveChronometerRingCanvas(
@@ -357,83 +606,97 @@ fun LiveChronometerRingCanvas(
     trackColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val sweepFraction by produceState(
-        initialValue = computeRingSweepFraction(liveTimerState, clock.elapsedRealtimeMs()),
+    val sweepProgress by produceState(
+        initialValue = computeRingProgress(liveTimerState, clock.elapsedRealtimeMs()),
         key1 = liveTimerState,
     ) {
-        value = computeRingSweepFraction(liveTimerState, clock.elapsedRealtimeMs())
+        value = computeRingProgress(liveTimerState, clock.elapsedRealtimeMs())
         if (!liveTimerState.isRunning) return@produceState
         while (true) {
-            delay(500L)
-            value = computeRingSweepFraction(liveTimerState, clock.elapsedRealtimeMs())
+            delay(250L)
+            value = computeRingProgress(liveTimerState, clock.elapsedRealtimeMs())
         }
     }
 
-    Canvas(modifier = modifier) {
-        val strokePx = 3.dp.toPx()
-        val tickOuterRadius = (size.minDimension / 2f) - 2.dp.toPx()
-        val ringRadius = tickOuterRadius - 12.dp.toPx()
-        val center = Offset(size.width / 2f, size.height / 2f)
+    val ringEndColor = lerp(accentColor, Color.White, 0.28f)
 
-        // 60 radial horology dial ticks
-        for (i in 0 until 60) {
-            val isMajor = i % 5 == 0
-            val angleRad = (i * 6.0 - 90.0) * (PI / 180.0)
-            val tickLen = if (isMajor) 7.dp.toPx() else 3.5.dp.toPx()
-            val innerR = tickOuterRadius - tickLen
-            val start = Offset(
-                x = center.x + (innerR * cos(angleRad)).toFloat(),
-                y = center.y + (innerR * sin(angleRad)).toFloat(),
-            )
-            val end = Offset(
-                x = center.x + (tickOuterRadius * cos(angleRad)).toFloat(),
-                y = center.y + (tickOuterRadius * sin(angleRad)).toFloat(),
-            )
-            drawLine(
-                color = tickColor.copy(alpha = if (isMajor) 0.28f else 0.12f),
-                start = start,
-                end = end,
-                strokeWidth = if (isMajor) 1.5.dp.toPx() else 1.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-        }
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        // Outer 60-tick horology bezel with active tick illumination.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val majorLen = 8.dp.toPx()
+                    val minorLen = 4.dp.toPx()
+                    val majorStroke = 1.6.dp.toPx()
+                    val minorStroke = 1.dp.toPx()
+                    val outerInset = 2.dp.toPx()
+                    val angles = DoubleArray(60) { i -> (i * 6.0 - 90.0) * (PI / 180.0) }
+                    val cosTable = FloatArray(60) { i -> cos(angles[i]).toFloat() }
+                    val sinTable = FloatArray(60) { i -> sin(angles[i]).toFloat() }
 
-        val arcTopLeft = Offset(center.x - ringRadius, center.y - ringRadius)
-        val arcSize = Size(ringRadius * 2f, ringRadius * 2f)
+                    onDrawBehind {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val outerR = (size.minDimension / 2f) - outerInset
+                        val activeTickFraction = if (sweepProgress > 1f) {
+                            (sweepProgress % 1f).let { if (it <= 0.001f) 1f else it }
+                        } else {
+                            sweepProgress.coerceIn(0f, 1f)
+                        }
+                        val illuminatedCount = (activeTickFraction * 60f).toInt()
 
-        drawArc(
-            color = trackColor,
-            startAngle = -90f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = arcTopLeft,
-            size = arcSize,
-            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                        for (i in 0 until 60) {
+                            val isMajor = i % 5 == 0
+                            val tickLen = if (isMajor) majorLen else minorLen
+                            val innerR = outerR - tickLen
+                            val isPassed = i <= illuminatedCount && sweepProgress > 0.002f
+                            val color = when {
+                                isPassed -> accentColor.copy(alpha = if (isMajor) 0.72f else 0.36f)
+                                isMajor -> tickColor.copy(alpha = 0.28f)
+                                else -> tickColor.copy(alpha = 0.12f)
+                            }
+                            drawLine(
+                                color = color,
+                                start = Offset(center.x + innerR * cosTable[i], center.y + innerR * sinTable[i]),
+                                end = Offset(center.x + outerR * cosTable[i], center.y + outerR * sinTable[i]),
+                                strokeWidth = if (isMajor) majorStroke else minorStroke,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                },
         )
 
-        if (sweepFraction > 0.001f) {
-            drawArc(
-                color = accentColor,
-                startAngle = -90f,
-                sweepAngle = 360f * sweepFraction.coerceIn(0f, 1f),
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round),
-            )
-        }
+        // Conical sweep ring with glowing leading end-cap & > 100% overtime lap shadow.
+        ConicalActivityRing(
+            progress = sweepProgress,
+            size = ConicalActivityRingSize.FOCUS_STAGE.diameter,
+            strokeWidth = 7.dp,
+            startColor = accentColor,
+            endColor = ringEndColor,
+            trackColor = trackColor,
+            animateOnEntry = false,
+        )
     }
 }
 
-private fun computeRingSweepFraction(state: LiveTimerState, nowElapsedMs: Long): Float {
+private fun computeRingProgress(state: LiveTimerState, nowElapsedMs: Long): Float {
     if (!state.isActive) return 0f
-    if (state.targetDurationMs != null && state.targetDurationMs!! > 0L) {
-        return state.computeProgressFraction(nowElapsedMs)
+    val targetMs = state.targetDurationMs
+    if (targetMs != null && targetMs > 0L) {
+        return if (state.isOvertime && !state.isBreak) {
+            val overtimeMs = state.computeOvertimeMs(nowElapsedMs)
+            1f + ((overtimeMs % targetMs).toFloat() / targetMs.toFloat())
+        } else {
+            state.computeProgressFraction(nowElapsedMs)
+        }
     }
-    // Stopwatch mode: 60-minute continuous horology revolution.
+    // Stopwatch mode: 60-minute continuous horology revolution (spirals into overlap lap > 1h!).
     val elapsedMs = state.computeContinuousSessionElapsedMs(nowElapsedMs)
-    val withinHourMs = elapsedMs % 3_600_000L
-    return (withinHourMs.toFloat() / 3_600_000f).coerceIn(0f, 1f)
+    return (elapsedMs.toFloat() / 3_600_000f).coerceAtLeast(0f)
 }
 
 /**

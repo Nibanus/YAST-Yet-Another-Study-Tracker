@@ -9,6 +9,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,7 +32,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Timer
@@ -52,6 +54,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -65,9 +73,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nibanus.studytracker.core.designsystem.components.FrostedSurface
 import com.nibanus.studytracker.core.designsystem.components.LocalHazeState
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
+import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
+import com.nibanus.studytracker.core.designsystem.motion.respectingReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
+import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.timer.TimerEvent
 import com.nibanus.studytracker.feature.insights.InsightsScreen
@@ -96,7 +107,8 @@ enum class AppTab(
 
 /**
  * Root 4-tab application shell hosting:
- * - Bounded frosted [FloatingBottomNavBar] (`<= 20.dp` Haze blur over `hazeSource` content pane).
+ * - Bounded frosted [FloatingBottomNavBar] (`<= 20.dp` Haze blur over `hazeSource` content pane,
+ *   G2 squircle dock, draw-phase sliding `SpringDetent` pill).
  * - [SharedTransitionLayout] seamlessly morphing [LivingChronometerCapsule] <-> [FocusModeScreen].
  * - Contextual Android 13+ `POST_NOTIFICATIONS` request triggered ONLY on the user's first tap of Start.
  * - Zero 1Hz recompositions: observes ONLY discrete `LiveTimerState` & tab/DB state.
@@ -112,6 +124,7 @@ fun MainAppShell(
     studioViewModel: StudioViewModel = hiltViewModel(),
 ) {
     val palette = StudyTrackerThemeTokens.palette
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
     val hazeState = LocalHazeState.current
     val context = LocalContext.current
@@ -218,7 +231,7 @@ fun MainAppShell(
     }
 
     // Dynamic bottom scroll clearance so list items never hide behind floating chrome.
-    val bottomChromeClearance = if (liveTimerState.isActive) 172.dp else 104.dp
+    val bottomChromeClearance = if (liveTimerState.isActive) 176.dp else 104.dp
 
     SharedTransitionLayout(
         modifier = Modifier
@@ -250,6 +263,7 @@ fun MainAppShell(
                     },
                     onStartBreak = todayViewModel::startPomodoroBreak,
                     onFinishBreak = todayViewModel::finishPomodoroBreak,
+                    onTimerFaceChange = todayViewModel::setActiveTimerFace,
                 )
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -279,6 +293,7 @@ fun MainAppShell(
                                 onOledDimNightAmberChange = todayViewModel::setOledDimNightAmber,
                                 onOledDimHideSecondsChange = todayViewModel::setOledDimHideSeconds,
                                 onKeepScreenOnChange = todayViewModel::setKeepScreenOnInFocus,
+                                onDailyTotalGoalSecChange = todayViewModel::setDailyTotalGoalSec,
                             )
 
                             AppTab.TIMELINE -> TimelineScreen(
@@ -320,7 +335,7 @@ fun MainAppShell(
                                 containerColor = palette.interactive,
                                 contentColor = palette.inkPrimary,
                                 actionColor = palette.accent,
-                                shape = RoundedCornerShape(16.dp),
+                                shape = shapes.control,
                             )
                         }
 
@@ -354,8 +369,9 @@ fun MainAppShell(
 }
 
 /**
- * Bounded floating 4-tab navigation dock rendered inside [FrostedSurface] (`<= 20.dp` blur,
- * `0.5.dp` top specular hairline, `>= 48.dp` hit targets, zero routine-tab-switch haptic spam).
+ * Bounded floating 4-tab navigation dock rendered inside [FrostedSurface] (`shapes.dock`,
+ * `<= 20.dp` blur, AGSL `opticalSpecularRim`, `>= 48.dp` hit targets) with a 120Hz draw-phase
+ * sliding [StudyTrackerMotion.SpringDetent] G2 squircle pill indicator.
  */
 @Composable
 private fun FloatingBottomNavBar(
@@ -365,12 +381,29 @@ private fun FloatingBottomNavBar(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val hazeState = LocalHazeState.current
+    val reducedMotion = LocalPrefersReducedMotion.current
+
+    val tabs = AppTab.entries
+    val selectedIndex = selectedTab.ordinal
+    val animatedIndex = remember { Animatable(selectedIndex.toFloat()) }
+
+    LaunchedEffect(selectedIndex, reducedMotion) {
+        animatedIndex.animateTo(
+            targetValue = selectedIndex.toFloat(),
+            animationSpec = StudyTrackerMotion.SpringDetent.respectingReducedMotion(reducedMotion),
+        )
+    }
+
+    val indicatorFill = palette.accentContainer
+    val indicatorSpecularTop = palette.specularTopEdge
+    val indicatorHairline = palette.hairline
 
     FrostedSurface(
         hazeState = hazeState,
-        shape = RoundedCornerShape(32.dp),
-        blurRadius = 18.dp,
+        shape = shapes.dock,
+        blurRadius = StudyTrackerThemeTokens.blurRadius,
         modifier = modifier
             .widthIn(max = 440.dp)
             .fillMaxWidth()
@@ -379,20 +412,72 @@ private fun FloatingBottomNavBar(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp),
+                .drawBehind {
+                    val count = tabs.size
+                    if (count <= 0) return@drawBehind
+                    val horizontalInset = 6.dp.toPx()
+                    val verticalInset = 5.dp.toPx()
+                    val usableWidth = (size.width - horizontalInset * 2f).coerceAtLeast(0f)
+                    val segmentWidth = usableWidth / count
+                    val pillHeight = (size.height - verticalInset * 2f).coerceAtLeast(0f)
+                    val pillLeft = horizontalInset + (animatedIndex.value * segmentWidth)
+                        .coerceIn(0f, (usableWidth - segmentWidth).coerceAtLeast(0f))
+                    val pillCornerPx = (shapes.dockCornerDp.toPx() - verticalInset).coerceIn(14.dp.toPx(), pillHeight / 2f)
+                    val strokePx = 0.5.dp.toPx()
+
+                    drawStudySquircle(
+                        color = indicatorFill,
+                        topLeft = Offset(pillLeft, verticalInset),
+                        size = Size(segmentWidth, pillHeight),
+                        topLeftCornerPx = pillCornerPx,
+                    )
+
+                    val rimBrush = Brush.verticalGradient(
+                        0.0f to indicatorSpecularTop,
+                        0.45f to indicatorHairline,
+                        1.0f to indicatorHairline.copy(alpha = indicatorHairline.alpha * 0.5f),
+                        startY = verticalInset,
+                        endY = verticalInset + pillHeight,
+                    )
+                    drawStudySquircle(
+                        brush = rimBrush,
+                        topLeft = Offset(pillLeft + strokePx / 2f, verticalInset + strokePx / 2f),
+                        size = Size(
+                            width = (segmentWidth - strokePx).coerceAtLeast(0f),
+                            height = (pillHeight - strokePx).coerceAtLeast(0f),
+                        ),
+                        topLeftCornerPx = pillCornerPx,
+                        style = Stroke(width = strokePx),
+                    )
+                }
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            AppTab.entries.forEach { tab ->
+            tabs.forEach { tab ->
                 val isSelected = tab == selectedTab
                 val interactionSource = remember { MutableInteractionSource() }
+                val iconTint by animateColorAsState(
+                    targetValue = if (isSelected) palette.accent else palette.inkSecondary,
+                    animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
+                    label = "navIconTint",
+                )
+                val labelColor by animateColorAsState(
+                    targetValue = if (isSelected) palette.inkPrimary else palette.inkSecondary,
+                    animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
+                    label = "navLabelColor",
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (isSelected && !reducedMotion) 1.06f else 1.0f,
+                    animationSpec = StudyTrackerMotion.SpringDetent.respectingReducedMotion(reducedMotion),
+                    label = "navIconScale",
+                )
 
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(if (isSelected) palette.accentContainer else androidx.compose.ui.graphics.Color.Transparent)
+                        .clip(shapes.capsule)
                         .tactilePressScale(pressedScale = 0.94f, interactionSource = interactionSource)
                         .semantics { selected = isSelected }
                         .clickable(
@@ -408,13 +493,18 @@ private fun FloatingBottomNavBar(
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = null,
-                        tint = if (isSelected) palette.accent else palette.inkSecondary,
-                        modifier = Modifier.size(22.dp),
+                        tint = iconTint,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            },
                     )
                     Text(
                         text = tab.label,
                         style = typography.navLabel,
-                        color = if (isSelected) palette.inkPrimary else palette.inkSecondary,
+                        color = labelColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

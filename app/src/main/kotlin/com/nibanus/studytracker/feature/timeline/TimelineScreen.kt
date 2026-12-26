@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -49,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,7 +66,6 @@ import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMoti
 import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.TenMinuteCell
 import com.nibanus.studytracker.core.model.TimerMode
@@ -72,6 +74,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val TIMELINE_HEADER_DATE_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
@@ -197,14 +200,49 @@ internal fun TimelineScreenContent(
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val spacing = StudyTrackerThemeTokens.spacing
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
     val reducedMotion = LocalPrefersReducedMotion.current
+    val density = LocalDensity.current
+
+    val listState = rememberLazyListState()
 
     var editorMode by remember { mutableStateOf<SessionEditorMode?>(null) }
     var selectedGridCell by remember(uiState.selectedDayKey, uiState.viewMode) {
         mutableStateOf<Pair<Int, Int>?>(null)
     }
     var cellInspectorRequest by remember { mutableStateOf<CellInspectorRequest?>(null) }
+
+    // Smart Auto-Scroll on open / day switch in Continuous mode: lands directly on the user's
+    // first study block (-45m) or (now - 2h) on Today instead of empty 00:00 night hours!
+    LaunchedEffect(
+        uiState.selectedDayKey,
+        uiState.viewMode,
+        uiState.isLoaded,
+        uiState.dayLayout.blocks.isNotEmpty(),
+    ) {
+        if (!uiState.isLoaded || uiState.viewMode != TimelineViewMode.CONTINUOUS) return@LaunchedEffect
+        if (uiState.dayLayout.blocks.isEmpty()) return@LaunchedEffect
+
+        val targetMinute = computeSmartTimelineTargetMinute(
+            dayLayout = uiState.dayLayout,
+            isViewingToday = uiState.isViewingToday,
+            nowUtcMs = clock.currentWallUtcMs(),
+        )
+        if (targetMinute > 15f) {
+            val offsetPx = with(density) {
+                val subHeaderApproxDp = 58f
+                val targetDp = subHeaderApproxDp + TIMELINE_TOP_PADDING_DP +
+                    (targetMinute / 60f) * DEFAULT_TIMELINE_HOUR_HEIGHT_DP
+                targetDp.dp.toPx().roundToInt()
+            }
+            if (reducedMotion) {
+                listState.scrollToItem(index = 2, scrollOffset = offsetPx)
+            } else {
+                listState.animateScrollToItem(index = 2, scrollOffset = offsetPx)
+            }
+        }
+    }
 
     val sessionsById = remember(uiState.sessions) {
         uiState.sessions.associateBy { it.session.id }
@@ -225,6 +263,7 @@ internal fun TimelineScreenContent(
             .background(palette.ground),
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = spacing.screenHorizontal,
@@ -234,7 +273,7 @@ internal fun TimelineScreenContent(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // 1. Header: Title + Rest Day badge + "+ Log", Date Stepper, Daily Total (tnum)
+            // 1. Header: Title + Rest Day badge + "+ Log", Date Stepper (with swipe nav), Daily Total (tnum)
             item(key = "timeline_header") {
                 Column(
                     modifier = Modifier
@@ -266,9 +305,9 @@ internal fun TimelineScreenContent(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .padding(vertical = 4.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(shapes.control)
                                 .background(palette.accentContainer)
-                                .border(0.5.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .border(0.5.dp, palette.accent.copy(alpha = 0.35f), shapes.control)
                                 .tactilePressScale(pressedScale = 0.95f)
                                 .clickable(role = Role.Button) {
                                     haptic.subtleTap()
@@ -292,9 +331,36 @@ internal fun TimelineScreenContent(
                         }
                     }
 
-                    // < Date > Navigation Row + "Today" jump chip
+                    // < Date > Navigation Row + one-handed horizontal swipe + "Today" jump chip
+                    val swipeThresholdPx = with(density) { 48.dp.toPx() }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(uiState.canNavigateNext) {
+                                var totalDragX = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { totalDragX = 0f },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        totalDragX += dragAmount
+                                    },
+                                    onDragEnd = {
+                                        when {
+                                            totalDragX > swipeThresholdPx -> {
+                                                haptic.subtleTap()
+                                                onPreviousDay()
+                                            }
+                                            totalDragX < -swipeThresholdPx -> {
+                                                if (uiState.canNavigateNext) {
+                                                    haptic.subtleTap()
+                                                    onNextDay()
+                                                } else {
+                                                    haptic.actionRejected()
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                            },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -341,9 +407,9 @@ internal fun TimelineScreenContent(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .padding(vertical = 6.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(shapes.chip)
                                     .background(palette.elevated)
-                                    .border(0.5.dp, palette.hairline, RoundedCornerShape(12.dp))
+                                    .border(0.5.dp, palette.hairline, shapes.chip)
                                     .tactilePressScale(pressedScale = 0.95f)
                                     .clickable(role = Role.Button) {
                                         haptic.subtleTap()
@@ -450,12 +516,14 @@ internal fun TimelineScreenContent(
                                 }
                             },
                             onAddManualSession = { editorMode = SessionEditorMode.AddManual },
+                            isViewingToday = uiState.isViewingToday,
+                            clock = clock,
                         )
                     }
                 }
             }
 
-            // 4. Clean Session Log List / Summary Footer (tap any row to edit/split/delete)
+            // 4. Clean Session Log List / Summary Footer inside G2 squircle group
             if (uiState.sessions.isNotEmpty()) {
                 item(key = "timeline_sessions_section") {
                     Column(
@@ -482,9 +550,9 @@ internal fun TimelineScreenContent(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(shapes.card)
                                 .background(palette.raised)
-                                .border(0.5.dp, palette.hairline, RoundedCornerShape(18.dp)),
+                                .border(0.5.dp, palette.hairline, shapes.card),
                         ) {
                             uiState.sessions.forEachIndexed { index, item ->
                                 TimelineSessionRow(
@@ -517,7 +585,7 @@ internal fun TimelineScreenContent(
                 containerColor = palette.interactive,
                 contentColor = palette.inkPrimary,
                 actionColor = palette.accent,
-                shape = RoundedCornerShape(16.dp),
+                shape = shapes.control,
             )
         }
     }
@@ -548,7 +616,7 @@ internal fun TimelineScreenContent(
             containerColor = if (palette.isDark) palette.elevated else palette.raised,
             contentColor = palette.inkPrimary,
             scrimColor = palette.scrim,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            shape = shapes.sheet,
         ) {
             Column(
                 modifier = Modifier
@@ -577,9 +645,9 @@ internal fun TimelineScreenContent(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(shapes.card)
                         .background(palette.ground.copy(alpha = if (palette.isDark) 0.55f else 0.70f))
-                        .border(0.5.dp, palette.hairline, RoundedCornerShape(16.dp)),
+                        .border(0.5.dp, palette.hairline, shapes.card),
                 ) {
                     inspector.sessions.forEachIndexed { idx, item ->
                         TimelineSessionRow(
@@ -630,12 +698,13 @@ internal fun TimelineScreenContent(
 private fun RestDayBadge() {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
 
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shapes.chip)
             .background(palette.positive.copy(alpha = if (palette.isDark) 0.16f else 0.12f))
-            .border(0.5.dp, palette.positive.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .border(0.5.dp, palette.positive.copy(alpha = 0.35f), shapes.chip)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -697,7 +766,7 @@ private fun TimelineSessionRow(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
-    val slot = subjectColorForSlot(item.colorSlotIndex, palette.isDark)
+    val slot = StudyTrackerThemeTokens.subjectColorFor(item.colorSlotIndex)
     val session = item.session
 
     val timeRangeText = remember(session.startUtcMs, session.endUtcMs, session.timezoneId) {

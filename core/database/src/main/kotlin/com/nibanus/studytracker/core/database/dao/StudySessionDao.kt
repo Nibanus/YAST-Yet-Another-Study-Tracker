@@ -126,6 +126,9 @@ interface StudySessionDao {
     )
     suspend fun getPausesForSessions(sessionIds: Set<String>): List<SessionPauseEntity>
 
+    @Query("SELECT * FROM session_pauses ORDER BY session_id ASC, pause_start_utc_ms ASC")
+    suspend fun getAllPauses(): List<SessionPauseEntity>
+
     @Upsert
     suspend fun upsertPauses(pauses: List<SessionPauseEntity>)
 

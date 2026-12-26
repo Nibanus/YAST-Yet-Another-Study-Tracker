@@ -1,229 +1,53 @@
 package com.nibanus.studytracker.feature.studio
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
-import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
-import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
-import com.nibanus.studytracker.core.designsystem.theme.AlabasterPaperPalette
-import com.nibanus.studytracker.core.designsystem.theme.Braun1968DarkPalette
-import com.nibanus.studytracker.core.designsystem.theme.KyotoWashiPalette
-import com.nibanus.studytracker.core.designsystem.theme.MidnightLibraryPalette
-import com.nibanus.studytracker.core.designsystem.theme.NordicFrostDarkPalette
-import com.nibanus.studytracker.core.designsystem.theme.ObsidianPureOledPalette
-import com.nibanus.studytracker.core.designsystem.theme.ObsidianStudioPalette
-import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerPalette
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.model.DynamicColorMode
 import com.nibanus.studytracker.core.model.ThemeAppearanceMode
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.UserPreferences
-import com.nibanus.studytracker.data.StudyTrackerRepository
-import com.nibanus.studytracker.ui.StarterThemeIds
-import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
+import com.nibanus.studytracker.core.model.theme.StarterThemes
+import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
+import kotlinx.coroutines.delay
 
-private data class StarterThemeOption(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val themeId: String,
-    val oledTrueBlack: Boolean,
-    val preferredAppearance: ThemeAppearanceMode,
-    val previewPalette: StudyTrackerPalette,
-)
-
-private val STARTER_THEME_OPTIONS: List<StarterThemeOption> = listOf(
-    StarterThemeOption(
-        id = "obsidian_studio",
-        title = "Obsidian Studio",
-        subtitle = "Smear-free #090A0D 120Hz dark ground",
-        themeId = StarterThemeIds.OBSIDIAN_STUDIO,
-        oledTrueBlack = false,
-        preferredAppearance = ThemeAppearanceMode.DARK,
-        previewPalette = ObsidianStudioPalette,
-    ),
-    StarterThemeOption(
-        id = "alabaster_paper",
-        title = "Alabaster Paper",
-        subtitle = "Warm #F7F6F3 daylight reading paper",
-        themeId = StarterThemeIds.ALABASTER_PAPER,
-        oledTrueBlack = false,
-        preferredAppearance = ThemeAppearanceMode.LIGHT,
-        previewPalette = AlabasterPaperPalette,
-    ),
-    StarterThemeOption(
-        id = "pure_oled",
-        title = "Pure OLED",
-        subtitle = "Pixel-off #000000 canvas with crisp hairlines",
-        themeId = StarterThemeIds.OBSIDIAN_STUDIO,
-        oledTrueBlack = true,
-        preferredAppearance = ThemeAppearanceMode.DARK,
-        previewPalette = ObsidianPureOledPalette,
-    ),
-    StarterThemeOption(
-        id = "midnight_library",
-        title = "Midnight Library",
-        subtitle = "Warm low-blue nocturnal amber studio",
-        themeId = StarterThemeIds.MIDNIGHT_LIBRARY,
-        oledTrueBlack = false,
-        preferredAppearance = ThemeAppearanceMode.DARK,
-        previewPalette = MidnightLibraryPalette,
-    ),
-    StarterThemeOption(
-        id = "kyoto_washi",
-        title = "Kyoto Washi",
-        subtitle = "Botanical daylight paper & deep pine",
-        themeId = StarterThemeIds.KYOTO_WASHI,
-        oledTrueBlack = false,
-        preferredAppearance = ThemeAppearanceMode.LIGHT,
-        previewPalette = KyotoWashiPalette,
-    ),
-    StarterThemeOption(
-        id = "braun_1968",
-        title = "Braun 1968",
-        subtitle = "Industrial Dieter Rams graphite horology",
-        themeId = StarterThemeIds.BRAUN_1968,
-        oledTrueBlack = false,
-        preferredAppearance = ThemeAppearanceMode.DARK,
-        previewPalette = Braun1968DarkPalette,
-    ),
-    StarterThemeOption(
-        id = "nordic_frost",
-        title = "Nordic Frost",
-        subtitle = "Glacier slate with crystalline sky accent",
-        themeId = StarterThemeIds.NORDIC_FROST,
-        oledTrueBlack = false,
-        preferredAppearance = ThemeAppearanceMode.DARK,
-        previewPalette = NordicFrostDarkPalette,
-    ),
-)
-
-private val PHASE1_TIMER_FACES: List<Triple<TimerFaceId, String, String>> = listOf(
-    Triple(
-        TimerFaceId.SWISS_MINIMALIST,
-        "Swiss Minimalist",
-        "Oversized optical tabular numerals on generous negative space",
-    ),
-    Triple(
-        TimerFaceId.CHRONOMETER_RING,
-        "Chronometer Ring",
-        "60-tick precision horology dial with sweeping progress arc",
-    ),
-    Triple(
-        TimerFaceId.CALM_OLED_DIM,
-        "Calm OLED Dim",
-        "Pure #000000 low-luminance focus display with orbital drift",
-    ),
-)
-
-@HiltViewModel
-class StudioViewModel @Inject constructor(
-    private val repository: StudyTrackerRepository,
-) : ViewModel() {
-
-    val preferences: StateFlow<UserPreferences> = repository.preferences.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = UserPreferences(),
-    )
-
-    fun setAppearanceMode(mode: ThemeAppearanceMode) {
-        viewModelScope.launch {
-            val current = preferences.value
-            repository.setAppearanceMode(mode)
-            when (mode) {
-                ThemeAppearanceMode.DARK -> {
-                    if (current.activeThemeId == StarterThemeIds.ALABASTER_PAPER ||
-                        current.activeThemeId == StarterThemeIds.KYOTO_WASHI
-                    ) {
-                        repository.setActiveThemeId(StarterThemeIds.OBSIDIAN_STUDIO)
-                    }
-                }
-                ThemeAppearanceMode.LIGHT -> {
-                    if (current.activeThemeId == StarterThemeIds.OBSIDIAN_STUDIO ||
-                        current.activeThemeId == StarterThemeIds.MIDNIGHT_LIBRARY
-                    ) {
-                        repository.setActiveThemeId(StarterThemeIds.ALABASTER_PAPER)
-                        repository.setOledTrueBlack(false)
-                    }
-                }
-                ThemeAppearanceMode.SYSTEM -> Unit
-            }
-        }
-    }
-
-    fun applyStarterTheme(
-        themeId: String,
-        oledTrueBlack: Boolean,
-        preferredAppearance: ThemeAppearanceMode,
-    ) {
-        viewModelScope.launch {
-            repository.setActiveThemeId(themeId)
-            repository.setOledTrueBlack(oledTrueBlack)
-            repository.setAppearanceMode(preferredAppearance)
-        }
-    }
-
-    fun setDynamicColorEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            repository.setDynamicColorMode(
-                if (enabled) DynamicColorMode.ACCENT_ONLY else DynamicColorMode.OFF,
-            )
-        }
-    }
-
-    fun setReduceTransparency(enabled: Boolean) {
-        viewModelScope.launch { repository.setReduceTransparency(enabled) }
-    }
-
-    fun setHapticsEnabled(enabled: Boolean) {
-        viewModelScope.launch { repository.setHapticsEnabled(enabled) }
-    }
-
-    fun setActiveTimerFace(faceId: TimerFaceId) {
-        viewModelScope.launch { repository.setActiveTimerFace(faceId) }
-    }
-}
-
+/**
+ * Phase 3 Live Custom Theme Studio & Open Data Portability Hub
+ * (`docs/plan/05-ui-ux-craft-upgrade.md` §4.2 & `docs/plan/04-analytics-themes.md` §1.7, §2.1–2.5).
+ *
+ * Preserves the exact public signature called by `MainShell.kt` while binding directly to the
+ * shared [StudioViewModel] for 120fps live draft preview, 30-step Undo/Redo, WCAG AA contrast
+ * auditing, `MOT1:` / `.mottheme.json` sharing, and zero-permission Android SAF backup/export.
+ */
 @Composable
 fun StudioScreen(
     preferences: UserPreferences,
@@ -235,330 +59,393 @@ fun StudioScreen(
     onHapticsChange: (Boolean) -> Unit,
     onTimerFaceChange: (TimerFaceId) -> Unit,
     modifier: Modifier = Modifier,
+    viewModel: StudioViewModel = hiltViewModel(),
 ) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val spacing = StudyTrackerThemeTokens.spacing
     val haptic = LocalHapticEngine.current
+    val context = LocalContext.current
 
-    val appearanceOptions = listOf(
-        ThemeAppearanceMode.SYSTEM,
-        ThemeAppearanceMode.DARK,
-        ThemeAppearanceMode.LIGHT,
-    )
+    var selectedTab by rememberSaveable { mutableStateOf(StudioEditorTab.PRESETS) }
+    var showPortabilitySheet by rememberSaveable { mutableStateOf(false) }
+    var showPasteDialog by rememberSaveable { mutableStateOf(false) }
+    var showSaveNameDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteTheme by remember { mutableStateOf<ThemeSpecV1?>(null) }
+    var copiedFeedback by remember { mutableStateOf(false) }
 
-    LazyColumn(
+    LaunchedEffect(copiedFeedback) {
+        if (copiedFeedback) {
+            delay(1_800L)
+            copiedFeedback = false
+        }
+    }
+
+    // SAF launcher: Export current draft as `.mottheme.json` strictly on Dispatchers.IO
+    val exportThemeJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportThemeJsonToStream { context.contentResolver.openOutputStream(uri) }
+        }
+    }
+
+    // SAF launcher: Import `.mottheme.json` bounded to 32 KB strictly on Dispatchers.IO
+    val importThemeJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importThemeJsonFromStream { context.contentResolver.openInputStream(uri) }
+        }
+    }
+
+    // Keep effective preferences synced with the parameter passed from MainShell
+    val activePrefs = preferences
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(palette.ground),
-        contentPadding = PaddingValues(
-            start = spacing.screenHorizontal,
-            end = spacing.screenHorizontal,
-            top = 12.dp,
-            bottom = bottomContentPadding,
-        ),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        item(key = "studio_header") {
-            Text(
-                text = "Studio",
-                style = typography.headline,
-                color = palette.inkPrimary,
+        // 1. Compact Top Toolbar
+        StudioTopToolbar(
+            canUndo = uiState.canUndo,
+            canRedo = uiState.canRedo,
+            hasUnsavedChanges = uiState.hasUnsavedChanges,
+            onUndo = viewModel::undo,
+            onRedo = viewModel::redo,
+            onOpenPortability = { showPortabilitySheet = true },
+            onApplyClick = {
+                val draft = uiState.draftSpec
+                val starter = StarterThemes.findById(draft.id)
+                val needsCustomName = starter != null && draft != starter && uiState.hasUnsavedChanges
+                if (needsCustomName) {
+                    showSaveNameDialog = true
+                } else {
+                    viewModel.applyDraftAsActive()
+                }
+            },
+        )
+
+        // 2. Top ~42% Live Interactive Split-Viewport Preview Stage
+        StudioLivePreviewStage(
+            draftSpec = uiState.draftSpec,
+            committedSpec = uiState.committedSpec,
+            contrastAudit = uiState.contrastAudit,
+            preferences = activePrefs,
+            onAutoFixContrast = viewModel::autoFixContrast,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(0.42f)
+                .padding(bottom = 8.dp),
+        )
+
+        HairlineDivider()
+
+        // 3. Bottom ~58% 5-Tab Craft Control Deck
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(0.58f),
+        ) {
+            StudioEditorTabBar(
+                selectedTab = selectedTab,
+                onSelectTab = { selectedTab = it },
+                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+            )
+
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding(),
-            )
-        }
-
-        // 1. Appearance Mode (System | Dark | Light)
-        item(key = "studio_appearance") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Appearance",
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                )
-                SegmentedPillBar(
-                    options = appearanceOptions,
-                    selectedOption = preferences.appearanceMode,
-                    onOptionSelected = onAppearanceModeChange,
-                    labelProvider = { mode ->
-                        when (mode) {
-                            ThemeAppearanceMode.SYSTEM -> "System"
-                            ThemeAppearanceMode.DARK -> "Dark"
-                            ThemeAppearanceMode.LIGHT -> "Light"
-                        }
-                    },
-                )
-            }
-        }
-
-        // 2. Starter Theme Preview Toggles (live instant animation!)
-        item(key = "studio_starter_themes") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Starter Themes",
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                )
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    STARTER_THEME_OPTIONS.forEach { option ->
-                        val isSelected = preferences.activeThemeId == option.themeId &&
-                            preferences.oledTrueBlack == option.oledTrueBlack &&
-                            (option.themeId != StarterThemeIds.ALABASTER_PAPER || preferences.appearanceMode != ThemeAppearanceMode.DARK)
-
-                        StarterThemePreviewRow(
-                            option = option,
-                            isSelected = isSelected,
-                            onClick = {
-                                haptic.modeDetent()
-                                onApplyStarterTheme(
-                                    option.themeId,
-                                    option.oledTrueBlack,
-                                    option.preferredAppearance,
-                                )
+                    .weight(1f),
+                contentPadding = PaddingValues(
+                    start = spacing.screenHorizontal,
+                    end = spacing.screenHorizontal,
+                    top = 10.dp,
+                    bottom = bottomContentPadding + 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                item(key = "studio_tab_${selectedTab.name}") {
+                    when (selectedTab) {
+                        StudioEditorTab.PRESETS -> PresetsEditorTab(
+                            starterThemes = uiState.starterThemes,
+                            customThemes = uiState.customThemes,
+                            draftSpec = uiState.draftSpec,
+                            lastImportResult = uiState.lastImportResult,
+                            copiedFeedback = copiedFeedback,
+                            onSelectStarterTheme = { starter ->
+                                viewModel.selectStarterTheme(starter)
                             },
+                            onSelectCustomTheme = viewModel::selectCustomTheme,
+                            onRequestDeleteCustomTheme = { pendingDeleteTheme = it },
+                            onCopyShareCode = {
+                                val code = viewModel.exportShareCode()
+                                val cm = context.getSystemService(ClipboardManager::class.java)
+                                cm?.setPrimaryClip(ClipData.newPlainText("Study Tracker Theme", code))
+                                copiedFeedback = true
+                            },
+                            onOpenPasteDialog = {
+                                viewModel.clearImportFeedback()
+                                showPasteDialog = true
+                            },
+                            onExportThemeJson = {
+                                val slug = uiState.draftSpec.name
+                                    .lowercase()
+                                    .replace(Regex("[^a-z0-9]+"), "-")
+                                    .trim('-')
+                                    .ifEmpty { "custom-theme" }
+                                exportThemeJsonLauncher.launch("$slug.mottheme.json")
+                            },
+                            onImportThemeJson = {
+                                importThemeJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            onDismissImportFeedback = viewModel::clearImportFeedback,
+                        )
+
+                        StudioEditorTab.SURFACES -> SurfacesEditorTab(
+                            preferences = activePrefs,
+                            draftSpec = uiState.draftSpec,
+                            onAppearanceModeChange = onAppearanceModeChange,
+                            onOledTrueBlackChange = { enabled ->
+                                viewModel.updateDraft { it.copy(oledTrueBlack = enabled) }
+                            },
+                            onBlurRadiusChange = { blurDp, recordHistory ->
+                                viewModel.updateDraft(recordHistory = recordHistory) {
+                                    it.copy(blurRadiusDp = blurDp)
+                                }
+                            },
+                            onReduceTransparencyChange = onReduceTransparencyChange,
+                            onCornerStyleChange = { style ->
+                                viewModel.updateDraft { it.copy(cornerStyle = style) }
+                            },
+                            onDensityChange = { density ->
+                                viewModel.updateDraft { it.copy(density = density) }
+                            },
+                        )
+
+                        StudioEditorTab.COLORS -> ColorsEditorTab(
+                            draftSpec = uiState.draftSpec,
+                            contrastAudit = uiState.contrastAudit,
+                            dynamicColorMode = uiState.draftSpec.dynamicColorMode,
+                            onSelectAccentHex = viewModel::updateAccentHex,
+                            onDynamicColorModeChange = { mode ->
+                                viewModel.setDynamicColorMode(mode)
+                                onDynamicColorChange(mode != com.nibanus.studytracker.core.model.DynamicColorMode.OFF)
+                            },
+                            onSelectSubjectSlotHex = viewModel::updateSubjectSlotColor,
+                            onAutoFixContrast = viewModel::autoFixContrast,
+                        )
+
+                        StudioEditorTab.TYPE -> TypeEditorTab(
+                            draftSpec = uiState.draftSpec,
+                            hapticsEnabled = activePrefs.hapticsEnabled,
+                            onSelectTypographyPairing = { pairing ->
+                                viewModel.updateDraft { it.copy(typographyPairing = pairing) }
+                            },
+                            onHapticsChange = onHapticsChange,
+                        )
+
+                        StudioEditorTab.CLOCK -> ClockEditorTab(
+                            preferences = activePrefs,
+                            draftSpec = uiState.draftSpec,
+                            onSelectTimerFace = { faceId ->
+                                viewModel.setActiveTimerFace(faceId)
+                                onTimerFaceChange(faceId)
+                            },
+                            onOledDimLuminanceChange = viewModel::setOledDimLuminance,
+                            onOledDimNightAmberChange = viewModel::setOledDimNightAmber,
+                            onOledDimHideSecondsChange = viewModel::setOledDimHideSeconds,
                         )
                     }
                 }
             }
         }
+    }
 
-        // 3. Material You, Transparency & Tactile Haptics
-        item(key = "studio_craft_toggles") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Surface & Tactile Craft",
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
+    // Open Data Portability Sheet (Non-Blurred Elevated ModalBottomSheet, Android SAF on Dispatchers.IO)
+    if (showPortabilitySheet) {
+        DataPortabilitySheet(
+            status = uiState.portabilityStatus,
+            onExportSessionsCsv = { opener -> viewModel.exportSessionsCsv(opener) },
+            onExportDailySummaryCsv = { opener -> viewModel.exportDailySummaryCsv(opener) },
+            onExportJson = { opener -> viewModel.exportJson(opener) },
+            onExportMotBackup = { opener -> viewModel.exportMotBackup(opener) },
+            onExportRawSqlite = { opener -> viewModel.exportRawSqlite(opener) },
+            onRestoreBackup = { opener -> viewModel.restoreBackup(opener) },
+            onClearStatus = viewModel::clearPortabilityStatus,
+            onDismiss = { showPortabilitySheet = false },
+        )
+    }
 
-                StudioSwitchRow(
-                    title = "Material You Dynamic Color",
-                    subtitle = "Blend Android 12+ wallpaper accent into buttons & indicators",
-                    checked = preferences.dynamicColorMode != DynamicColorMode.OFF,
-                    onCheckedChange = {
-                        haptic.subtleTap()
-                        onDynamicColorChange(it)
-                    },
-                )
-                HairlineDivider()
+    // Paste MOT1: / JSON Import Dialog
+    if (showPasteDialog) {
+        var rawInput by remember { mutableStateOf("") }
+        var inlineError by remember { mutableStateOf<String?>(null) }
 
-                StudioSwitchRow(
-                    title = "Reduce Transparency",
-                    subtitle = "Disable frosted GPU blur on floating chrome for high contrast",
-                    checked = preferences.reduceTransparency,
-                    onCheckedChange = {
-                        haptic.subtleTap()
-                        onReduceTransparencyChange(it)
-                    },
-                )
-                HairlineDivider()
-
-                StudioSwitchRow(
-                    title = "Tactile Haptics",
-                    subtitle = "Motor-aware LRA clicks, detents, and gesture thresholds",
-                    checked = preferences.hapticsEnabled,
-                    onCheckedChange = {
-                        onHapticsChange(it)
-                    },
-                )
-            }
-        }
-
-        // 4. Default Timer Face Selector
-        item(key = "studio_timer_faces") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Default Timer Face",
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                )
-
+        AlertDialog(
+            onDismissRequest = { showPasteDialog = false },
+            containerColor = palette.elevated,
+            titleContentColor = palette.inkPrimary,
+            textContentColor = palette.inkSecondary,
+            shape = shapes.card,
+            title = {
+                Text(text = "Import Theme Code or JSON", style = typography.title)
+            },
+            text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PHASE1_TIMER_FACES.forEach { (faceId, title, subtitle) ->
-                        val isSelected = preferences.activeTimerFace == faceId
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isSelected) palette.accentContainer else palette.raised)
-                                .border(
-                                    width = if (isSelected) 1.dp else 0.5.dp,
-                                    color = if (isSelected) palette.accent else palette.hairline,
-                                    shape = RoundedCornerShape(14.dp),
-                                )
-                                .tactilePressScale(pressedScale = 0.985f)
-                                .clickable(role = Role.RadioButton) {
-                                    if (!isSelected) {
-                                        haptic.modeDetent()
-                                        onTimerFaceChange(faceId)
-                                    }
-                                }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = title,
-                                    style = typography.sectionLabel,
-                                    color = palette.inkPrimary,
-                                )
-                                Text(
-                                    text = subtitle,
-                                    style = typography.bodyCompact,
-                                    color = palette.inkSecondary,
-                                )
-                            }
-
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Selected",
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
+                    Text(
+                        text = "Paste a MOT1: compact share code or .mottheme.json payload to load into live preview.",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
+                    )
+                    OutlinedTextField(
+                        value = rawInput,
+                        onValueChange = {
+                            rawInput = it
+                            inlineError = null
+                        },
+                        minLines = 3,
+                        maxLines = 6,
+                        placeholder = {
+                            Text("MOT1:… or { \"schemaVersion\": 1, … }", style = typography.bodyCompact)
+                        },
+                        shape = shapes.control,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.hairline,
+                            focusedTextColor = palette.inkPrimary,
+                            unfocusedTextColor = palette.inkPrimary,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (inlineError != null) {
+                        Text(
+                            text = inlineError!!,
+                            style = typography.caption,
+                            color = palette.danger,
+                        )
                     }
                 }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        when (val res = viewModel.importShareCodeOrJson(rawInput)) {
+                            is ThemeImportResult.Success -> {
+                                haptic.modeDetent()
+                                showPasteDialog = false
+                            }
+                            is ThemeImportResult.Error -> {
+                                inlineError = res.message
+                            }
+                        }
+                    },
+                ) {
+                    Text("Preview Theme", style = typography.label, color = palette.accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasteDialog = false }) {
+                    Text("Cancel", style = typography.label, color = palette.inkSecondary)
+                }
+            },
+        )
+    }
 
-                Spacer(modifier = Modifier.height(4.dp))
+    // Save Forked Custom Theme Name Dialog
+    if (showSaveNameDialog) {
+        var customName by remember(uiState.draftSpec.name) {
+            mutableStateOf("${uiState.draftSpec.name} Custom")
+        }
+
+        AlertDialog(
+            onDismissRequest = { showSaveNameDialog = false },
+            containerColor = palette.elevated,
+            titleContentColor = palette.inkPrimary,
+            textContentColor = palette.inkSecondary,
+            shape = shapes.card,
+            title = {
+                Text(text = "Save Custom Theme", style = typography.title)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Built-in starter presets stay pristine. Save your customized theme to apply it across Study Tracker.",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
+                    )
+                    OutlinedTextField(
+                        value = customName,
+                        onValueChange = { if (it.length <= 48) customName = it },
+                        singleLine = true,
+                        label = { Text("Theme Name", style = typography.caption) },
+                        shape = shapes.control,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.hairline,
+                            focusedTextColor = palette.inkPrimary,
+                            unfocusedTextColor = palette.inkPrimary,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptic.modeDetent()
+                        showSaveNameDialog = false
+                        viewModel.applyDraftAsActive(customName = customName)
+                    },
+                ) {
+                    Text("Save & Apply", style = typography.label, color = palette.accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveNameDialog = false }) {
+                    Text("Cancel", style = typography.label, color = palette.inkSecondary)
+                }
+            },
+        )
+    }
+
+    // Delete Custom Theme Confirmation
+    val toDelete = pendingDeleteTheme
+    if (toDelete != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTheme = null },
+            containerColor = palette.elevated,
+            titleContentColor = palette.inkPrimary,
+            textContentColor = palette.inkSecondary,
+            shape = shapes.card,
+            title = {
+                Text(text = "Delete \"${toDelete.name}\"?", style = typography.title)
+            },
+            text = {
                 Text(
-                    text = "Full custom Theme Studio token editing, .mottheme.json / MOT1: theme sharing, and Split-Flap / Editorial timer faces arrive in upcoming phases.",
-                    style = typography.bodyCompact,
-                    color = palette.inkTertiary,
+                    text = "This removes the saved custom theme from your local library.",
+                    style = typography.body,
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StarterThemePreviewRow(
-    option: StarterThemeOption,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 58.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (isSelected) palette.accentContainer else palette.raised)
-            .border(
-                width = if (isSelected) 1.dp else 0.5.dp,
-                color = if (isSelected) palette.accent else palette.hairline,
-                shape = RoundedCornerShape(16.dp),
-            )
-            .tactilePressScale(pressedScale = 0.985f)
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // Miniature palette preview swatch (ground + accent dot)
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(option.previewPalette.ground)
-                .border(1.dp, option.previewPalette.specularTopEdge, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(14.dp)
-                    .clip(CircleShape)
-                    .background(option.previewPalette.accent),
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = option.title,
-                style = typography.sectionLabel,
-                color = palette.inkPrimary,
-            )
-            Text(
-                text = option.subtitle,
-                style = typography.bodyCompact,
-                color = palette.inkSecondary,
-            )
-        }
-
-        if (isSelected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = "Active theme",
-                tint = palette.accent,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun StudioSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = typography.sectionLabel,
-                color = palette.inkPrimary,
-            )
-            Text(
-                text = subtitle,
-                style = typography.bodyCompact,
-                color = palette.inkSecondary,
-            )
-        }
-
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.onAccent,
-                checkedTrackColor = palette.accent,
-                uncheckedThumbColor = palette.inkSecondary,
-                uncheckedTrackColor = palette.interactive,
-                uncheckedBorderColor = palette.hairline,
-            ),
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteTheme = null
+                        haptic.modeDetent()
+                        viewModel.deleteCustomTheme(toDelete.id)
+                    },
+                ) {
+                    Text("Delete", style = typography.label, color = palette.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTheme = null }) {
+                    Text("Cancel", style = typography.label, color = palette.inkSecondary)
+                }
+            },
         )
     }
 }

@@ -2,10 +2,15 @@ package com.nibanus.studytracker.feature.timeline
 
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
+import com.nibanus.studytracker.core.database.export.ExportStats
+import com.nibanus.studytracker.core.database.export.RestoreErrorCode
+import com.nibanus.studytracker.core.database.export.RestoreResult
 import com.nibanus.studytracker.core.model.ActiveSegment
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyDurationBucket
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.PauseReason
 import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.SessionPause
@@ -21,6 +26,9 @@ import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.UuidV7
+import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
+import java.io.InputStream
+import java.io.OutputStream
 import com.nibanus.studytracker.core.timer.MonotonicClock
 import com.nibanus.studytracker.data.StudyTrackerRepository
 import java.time.LocalDate
@@ -827,6 +835,16 @@ private class FakeTimelineRepository(
     override fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>> =
         MutableStateFlow(emptyList())
 
+    override fun observeDailyRollupsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<DailySubjectRollup>> = MutableStateFlow(emptyList())
+
+    override suspend fun getDailyRollupsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): List<DailySubjectRollup> = emptyList()
+
     override fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>> =
         observeSessionsWithDetailsForDay(dayKey).map { list -> list.map { it.session } }
 
@@ -837,6 +855,53 @@ private class FakeTimelineRepository(
 
     override fun observeActiveSegmentsForDay(dayKey: StudyDayKey): Flow<List<ActiveSegment>> =
         _segments.map { list -> list.filter { it.studyDayKey == dayKey } }
+
+    override fun observeActiveSegmentsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<ActiveSegment>> =
+        _segments.map { list -> list.filter { it.studyDayKey in startKey..endKey } }
+
+    override suspend fun getActiveSegmentsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): List<ActiveSegment> =
+        _segments.value.filter { it.studyDayKey in startKey..endKey }
+
+    override suspend fun getActiveSegmentDurationsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+        subjectId: String?,
+    ): List<Long> =
+        _segments.value
+            .filter { it.studyDayKey in startKey..endKey && (subjectId == null || it.subjectId == subjectId) }
+            .map { it.durationMs }
+            .sorted()
+
+    override fun observeDurationBucketsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<DailyDurationBucket>> = MutableStateFlow(emptyList())
+
+    override fun observeHourlyRollupsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<HourlyActivityRollup>> = MutableStateFlow(emptyList())
+
+    override suspend fun getEarliestStudyDayKey(): StudyDayKey? = null
+
+    override fun observeCustomThemes(): Flow<List<ThemeSpecV1>> = MutableStateFlow(emptyList())
+    override suspend fun getCustomTheme(themeId: String): ThemeSpecV1? = null
+    override suspend fun saveCustomTheme(theme: ThemeSpecV1) = Unit
+    override suspend fun deleteCustomTheme(themeId: String) = Unit
+
+    override suspend fun exportSessionsCsv(outputStream: OutputStream): ExportStats = ExportStats(0, 0L)
+    override suspend fun exportDailySummaryCsv(outputStream: OutputStream): ExportStats = ExportStats(0, 0L)
+    override suspend fun exportJson(outputStream: OutputStream): ExportStats = ExportStats(0, 0L)
+    override suspend fun exportMotBackup(outputStream: OutputStream): ExportStats = ExportStats(0, 0L)
+    override suspend fun exportRawSqlite(outputStream: OutputStream): ExportStats = ExportStats(0, 0L)
+    override suspend fun restoreBackup(inputStream: InputStream): RestoreResult =
+        RestoreResult.Failure("Not supported in test double", RestoreErrorCode.INVALID_FORMAT)
 
     override suspend fun getSessionWithDetails(sessionId: String): SessionWithDetails? =
         _sessions.value.firstOrNull { it.session.id == sessionId }

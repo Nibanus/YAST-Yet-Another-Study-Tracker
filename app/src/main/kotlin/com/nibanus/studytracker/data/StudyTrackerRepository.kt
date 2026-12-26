@@ -5,15 +5,22 @@ import com.nibanus.studytracker.core.database.dao.RestDayDao
 import com.nibanus.studytracker.core.database.dao.RollupDao
 import com.nibanus.studytracker.core.database.dao.StudySessionDao
 import com.nibanus.studytracker.core.database.dao.SubjectDao
+import com.nibanus.studytracker.core.database.dao.ThemeDao
 import com.nibanus.studytracker.core.database.dao.TodoDao
+import com.nibanus.studytracker.core.database.export.DataPortabilityService
+import com.nibanus.studytracker.core.database.export.ExportStats
+import com.nibanus.studytracker.core.database.export.RestoreResult
 import com.nibanus.studytracker.core.database.mapper.toEntity
 import com.nibanus.studytracker.core.database.mapper.toModel
+import com.nibanus.studytracker.core.database.mapper.toThemeSpecOrNull
 import com.nibanus.studytracker.core.database.preferences.UserPreferencesRepository
 import com.nibanus.studytracker.core.database.session.SessionEditorService
 import com.nibanus.studytracker.core.model.ActiveSegment
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyDurationBucket
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.SessionWithDetails
 import com.nibanus.studytracker.core.model.StudyDayKey
@@ -25,6 +32,9 @@ import com.nibanus.studytracker.core.model.ThemeAppearanceMode
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
+import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -85,10 +95,36 @@ interface StudyTrackerRepository {
 
     // Rollups, Timeline & Transactional Session Editing
     fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>>
+    fun observeDailyRollupsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<DailySubjectRollup>>
+    suspend fun getDailyRollupsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<DailySubjectRollup>
     fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>>
     fun observeSessionsWithDetailsForDay(dayKey: StudyDayKey): Flow<List<SessionWithDetails>>
     fun observeActiveSegmentsForDay(dayKey: StudyDayKey): Flow<List<ActiveSegment>>
+    fun observeActiveSegmentsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<ActiveSegment>>
+    suspend fun getActiveSegmentsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<ActiveSegment>
+    suspend fun getActiveSegmentDurationsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+        subjectId: String? = null,
+    ): List<Long>
+    fun observeDurationBucketsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<DailyDurationBucket>>
+    fun observeHourlyRollupsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<HourlyActivityRollup>>
+    suspend fun getEarliestStudyDayKey(): StudyDayKey?
     suspend fun getSessionWithDetails(sessionId: String): SessionWithDetails?
+
+    // Custom Themes (Studio)
+    fun observeCustomThemes(): Flow<List<ThemeSpecV1>>
+    suspend fun getCustomTheme(themeId: String): ThemeSpecV1?
+    suspend fun saveCustomTheme(theme: ThemeSpecV1)
+    suspend fun deleteCustomTheme(themeId: String)
+
+    // Open Data Portability (CSV, JSON, .motbackup ZIP, Raw SQLite & Staged Restore)
+    suspend fun exportSessionsCsv(outputStream: OutputStream): ExportStats
+    suspend fun exportDailySummaryCsv(outputStream: OutputStream): ExportStats
+    suspend fun exportJson(outputStream: OutputStream): ExportStats
+    suspend fun exportMotBackup(outputStream: OutputStream): ExportStats
+    suspend fun exportRawSqlite(outputStream: OutputStream): ExportStats
+    suspend fun restoreBackup(inputStream: InputStream): RestoreResult
 
     suspend fun addManualSession(
         subjectId: String,
@@ -151,7 +187,9 @@ class RoomStudyTrackerRepository @Inject constructor(
     private val todoDao: TodoDao,
     private val dDayGoalDao: DDayGoalDao,
     private val restDayDao: RestDayDao,
+    private val themeDao: ThemeDao,
     private val sessionEditorService: SessionEditorService,
+    private val dataPortabilityService: DataPortabilityService,
     private val userPreferencesRepository: UserPreferencesRepository,
 ) : StudyTrackerRepository {
 
@@ -349,6 +387,19 @@ class RoomStudyTrackerRepository @Inject constructor(
     override fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>> =
         rollupDao.observeDailyRollupsForDay(dayKey.value).map { list -> list.map { it.toModel() } }
 
+    override fun observeDailyRollupsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<DailySubjectRollup>> =
+        rollupDao.observeDailyRollupsInRange(startKey.value, endKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override suspend fun getDailyRollupsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): List<DailySubjectRollup> =
+        rollupDao.getDailyRollupsInRange(startKey.value, endKey.value).map { it.toModel() }
+
     override fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>> =
         studySessionDao.observeSessionsForDay(dayKey.value).map { list -> list.map { it.toModel() } }
 
@@ -360,8 +411,99 @@ class RoomStudyTrackerRepository @Inject constructor(
         rollupDao.observeActiveSegmentsForDay(dayKey.value)
             .map { list -> list.map { it.toModel() } }
 
+    override fun observeActiveSegmentsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<ActiveSegment>> =
+        rollupDao.observeActiveSegmentsInRange(startKey.value, endKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override suspend fun getActiveSegmentsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): List<ActiveSegment> =
+        rollupDao.getActiveSegmentsInRange(startKey.value, endKey.value).map { it.toModel() }
+
+    override suspend fun getActiveSegmentDurationsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+        subjectId: String?,
+    ): List<Long> =
+        rollupDao.getActiveSegmentDurationsInRange(
+            startDayKey = startKey.value,
+            endDayKey = endKey.value,
+            subjectId = subjectId,
+        )
+
+    override fun observeDurationBucketsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<DailyDurationBucket>> =
+        rollupDao.observeDurationBucketsInRange(startKey.value, endKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override fun observeHourlyRollupsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<HourlyActivityRollup>> =
+        rollupDao.observeHourlyRollupsInRange(startKey.value, endKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override suspend fun getEarliestStudyDayKey(): StudyDayKey? =
+        rollupDao.getEarliestStudyDayKey()?.let(::StudyDayKey)
+
     override suspend fun getSessionWithDetails(sessionId: String): SessionWithDetails? =
         studySessionDao.getSessionWithPausesAndTags(sessionId)?.toModel()
+
+    // Custom Themes (Studio)
+
+    override fun observeCustomThemes(): Flow<List<ThemeSpecV1>> =
+        themeDao.observeAllThemes().map { entities ->
+            entities.filter { !it.isBuiltin }.mapNotNull { it.toThemeSpecOrNull() }
+        }
+
+    override suspend fun getCustomTheme(themeId: String): ThemeSpecV1? =
+        themeDao.getThemeById(themeId)?.toThemeSpecOrNull()
+
+    override suspend fun saveCustomTheme(theme: ThemeSpecV1) {
+        val now = System.currentTimeMillis()
+        val existing = themeDao.getThemeById(theme.id)
+        themeDao.upsertTheme(
+            theme.toEntity(
+                isBuiltin = false,
+                isActive = existing?.isActive ?: false,
+                createdAtMs = existing?.createdAtMs ?: now,
+                updatedAtMs = now,
+            ),
+        )
+    }
+
+    override suspend fun deleteCustomTheme(themeId: String) {
+        themeDao.softDeleteTheme(
+            id = themeId,
+            deletedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    // Open Data Portability
+
+    override suspend fun exportSessionsCsv(outputStream: OutputStream): ExportStats =
+        dataPortabilityService.exportSessionsCsv(outputStream)
+
+    override suspend fun exportDailySummaryCsv(outputStream: OutputStream): ExportStats =
+        dataPortabilityService.exportDailySummaryCsv(outputStream)
+
+    override suspend fun exportJson(outputStream: OutputStream): ExportStats =
+        dataPortabilityService.exportFullJson(outputStream)
+
+    override suspend fun exportMotBackup(outputStream: OutputStream): ExportStats =
+        dataPortabilityService.exportMotBackupZip(outputStream)
+
+    override suspend fun exportRawSqlite(outputStream: OutputStream): ExportStats =
+        dataPortabilityService.exportSqliteBackup(outputStream)
+
+    override suspend fun restoreBackup(inputStream: InputStream): RestoreResult =
+        dataPortabilityService.restoreFromBackupStream(inputStream)
 
     override suspend fun addManualSession(
         subjectId: String,

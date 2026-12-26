@@ -14,6 +14,28 @@ import androidx.compose.ui.unit.sp
  */
 const val TABULAR_NUMERALS_FEATURE: String = "tnum, lnum"
 
+/** Optional OpenType feature string adding slashed zeros (`tnum, lnum, zero`) for horology faces. */
+const val TABULAR_SLASHED_ZERO_FEATURE: String = "tnum, lnum, zero"
+
+/**
+ * Curated typography pairings exposed cleanly from `:core:designsystem` so `:app`'s
+ * Theme Studio and `ThemeResolver` can switch type character with zero font-jitter.
+ */
+@Immutable
+enum class StudyTrackerTypographyPairing(val displayName: String) {
+    /** Clean Swiss neo-grotesk precision (default). */
+    SWISS_SANS("Swiss Sans"),
+
+    /** Editorial serif display headings paired with crisp tabular sans numerals. */
+    EDITORIAL_SERIF("Editorial Serif"),
+
+    /** Precision monospace chronometer numerals paired with calm neutral sans UI. */
+    MONO_CHRONO("Mono Chrono"),
+
+    /** Softly weighted, open-tracked calm sans pairing for long daylight study sessions. */
+    ROUNDED_CLEAN("Rounded Clean"),
+}
+
 /**
  * Optical `sp` typography scale for Nibanus's Study Tracker (03-design-system-ux.md §2.1).
  *
@@ -172,6 +194,143 @@ data class StudyTrackerTypography(
         labelMedium = navLabel,
         labelSmall = caption,
     )
+
+    companion object
 }
 
 val DefaultStudyTrackerTypography = StudyTrackerTypography()
+
+/**
+ * Resolves a [StudyTrackerTypography] configured for [pairing], preserving mandatory
+ * `tnum, lnum` OpenType tabular numerals on every timer, metric, and caption token.
+ */
+fun StudyTrackerTypography.Companion.forPairing(
+    pairing: StudyTrackerTypographyPairing,
+    slashedZero: Boolean = false,
+): StudyTrackerTypography = studyTrackerTypographyForPairing(
+    pairing = pairing,
+    slashedZero = slashedZero,
+)
+
+/**
+ * Builds a [StudyTrackerTypography] for the requested [pairing] and optional [slashedZero]
+ * OpenType feature flag while strictly preserving tabular numeral enforcement.
+ */
+fun studyTrackerTypographyForPairing(
+    pairing: StudyTrackerTypographyPairing,
+    slashedZero: Boolean = false,
+): StudyTrackerTypography {
+    val base = DefaultStudyTrackerTypography
+    val numFeature = if (slashedZero) TABULAR_SLASHED_ZERO_FEATURE else TABULAR_NUMERALS_FEATURE
+
+    return when (pairing) {
+        StudyTrackerTypographyPairing.SWISS_SANS -> base.copy(
+            deskHeroTimer = base.deskHeroTimer.copy(fontFeatureSettings = numFeature),
+            focusHeroTimer = base.focusHeroTimer.copy(fontFeatureSettings = numFeature),
+            focusSecondaryTimer = base.focusSecondaryTimer.copy(fontFeatureSettings = numFeature),
+            todayHeroTimer = base.todayHeroTimer.copy(fontFeatureSettings = numFeature),
+            capsuleTimer = base.capsuleTimer.copy(fontFeatureSettings = numFeature),
+            metric = base.metric.copy(fontFeatureSettings = numFeature),
+            bodyCompact = base.bodyCompact.copy(fontFeatureSettings = numFeature),
+            caption = base.caption.copy(fontFeatureSettings = numFeature),
+        )
+
+        StudyTrackerTypographyPairing.EDITORIAL_SERIF -> base.copy(
+            deskHeroTimer = base.deskHeroTimer.copy(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.ExtraLight,
+                fontFeatureSettings = numFeature,
+            ),
+            focusHeroTimer = base.focusHeroTimer.copy(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Light,
+                fontFeatureSettings = numFeature,
+            ),
+            focusSecondaryTimer = base.focusSecondaryTimer.copy(fontFeatureSettings = numFeature),
+            todayHeroTimer = base.todayHeroTimer.copy(fontFeatureSettings = numFeature),
+            capsuleTimer = base.capsuleTimer.copy(fontFeatureSettings = numFeature),
+            metric = base.metric.copy(
+                fontFamily = FontFamily.Serif,
+                fontFeatureSettings = numFeature,
+            ),
+            headline = base.headline.copy(
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.010).em,
+            ),
+            title = base.title.copy(
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Medium,
+            ),
+            bodyCompact = base.bodyCompact.copy(fontFeatureSettings = numFeature),
+            caption = base.caption.copy(fontFeatureSettings = numFeature),
+        )
+
+        StudyTrackerTypographyPairing.MONO_CHRONO -> base.copy(
+            deskHeroTimer = base.deskHeroTimer.copy(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Light,
+                letterSpacing = (-0.040).em,
+                fontFeatureSettings = numFeature,
+            ),
+            focusHeroTimer = base.focusHeroTimer.copy(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = (-0.035).em,
+                fontFeatureSettings = numFeature,
+            ),
+            focusSecondaryTimer = base.focusSecondaryTimer.copy(
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = numFeature,
+            ),
+            todayHeroTimer = base.todayHeroTimer.copy(
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = (-0.030).em,
+                fontFeatureSettings = numFeature,
+            ),
+            capsuleTimer = base.capsuleTimer.copy(
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = numFeature,
+            ),
+            metric = base.metric.copy(
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = numFeature,
+            ),
+            bodyCompact = base.bodyCompact.copy(fontFeatureSettings = numFeature),
+            caption = base.caption.copy(
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = numFeature,
+            ),
+        )
+
+        StudyTrackerTypographyPairing.ROUNDED_CLEAN -> base.copy(
+            deskHeroTimer = base.deskHeroTimer.copy(
+                fontWeight = FontWeight.Normal,
+                letterSpacing = (-0.015).em,
+                fontFeatureSettings = numFeature,
+            ),
+            focusHeroTimer = base.focusHeroTimer.copy(
+                fontWeight = FontWeight.Normal,
+                letterSpacing = (-0.012).em,
+                fontFeatureSettings = numFeature,
+            ),
+            focusSecondaryTimer = base.focusSecondaryTimer.copy(fontFeatureSettings = numFeature),
+            todayHeroTimer = base.todayHeroTimer.copy(
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.010).em,
+                fontFeatureSettings = numFeature,
+            ),
+            capsuleTimer = base.capsuleTimer.copy(fontFeatureSettings = numFeature),
+            metric = base.metric.copy(
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = numFeature,
+            ),
+            headline = base.headline.copy(
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.005).em,
+            ),
+            bodyCompact = base.bodyCompact.copy(fontFeatureSettings = numFeature),
+            caption = base.caption.copy(fontFeatureSettings = numFeature),
+        )
+    }
+}

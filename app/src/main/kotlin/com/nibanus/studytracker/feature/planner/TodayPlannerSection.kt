@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
@@ -53,7 +52,6 @@ import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.designsystem.theme.subjectColorForSlot
 import com.nibanus.studytracker.core.model.RecurrenceMask
 import com.nibanus.studytracker.core.model.SubTopic
 import com.nibanus.studytracker.core.model.Subject
@@ -71,13 +69,14 @@ fun RestDayStatusPill(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
 
     Row(
         modifier = modifier
             .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shapes.pill)
             .background(palette.positive.copy(alpha = if (palette.isDark) 0.16f else 0.12f))
-            .border(0.5.dp, palette.positive.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .border(0.5.dp, palette.positive.copy(alpha = 0.45f), shapes.pill)
             .tactilePressScale(pressedScale = 0.96f)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -102,8 +101,8 @@ fun RestDayStatusPill(
 /**
  * Explicit opt-in "Yesterday's Unfinished" rollover tray (zero silent cloning / duplication).
  *
- * Shows unfinished non-recurring todos from yesterday with 1-tap atomic "Move to Today"
- * (`moveTodosToDay`) and "Dismiss" (`dismissTodos`). Zero nested cards, zero backdrop blur.
+ * Shows unfinished non-recurring todos from yesterday inside a G2 squircle inset container
+ * with 1-tap atomic "Move to Today" (`moveTodosToDay`) and "Dismiss" (`dismissTodos`).
  */
 @Composable
 fun YesterdayUnfinishedTray(
@@ -120,6 +119,7 @@ fun YesterdayUnfinishedTray(
 
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
 
     var expanded by rememberSaveable { mutableStateOf(true) }
@@ -127,9 +127,9 @@ fun YesterdayUnfinishedTray(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shapes.card)
             .background(palette.raised)
-            .border(0.5.dp, palette.hairline, RoundedCornerShape(16.dp))
+            .border(0.5.dp, palette.hairline, shapes.card)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -158,7 +158,7 @@ fun YesterdayUnfinishedTray(
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(shapes.pill)
                         .background(palette.warning.copy(alpha = if (palette.isDark) 0.18f else 0.14f))
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
@@ -188,7 +188,7 @@ fun YesterdayUnfinishedTray(
                     val subject = todo.subjectId?.let { subjectsById[it] }
                     val subTopic = todo.subTopicId?.let { subTopicsById[it] }
                     val dotColor = if (subject != null) {
-                        subjectColorForSlot(subject.colorSlotIndex, palette.isDark).accent
+                        StudyTrackerThemeTokens.subjectColorFor(subject.colorSlotIndex).accent
                     } else {
                         palette.inkTertiary
                     }
@@ -294,9 +294,9 @@ fun YesterdayUnfinishedTray(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(shapes.control)
                             .background(palette.accentContainer)
-                            .border(0.5.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                            .border(0.5.dp, palette.accent.copy(alpha = 0.5f), shapes.control)
                             .tactilePressScale(pressedScale = 0.97f)
                             .clickable(role = Role.Button) {
                                 haptic.subtleTap()
@@ -316,9 +316,9 @@ fun YesterdayUnfinishedTray(
                     Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(shapes.control)
                             .background(palette.elevated)
-                            .border(0.5.dp, palette.hairline, RoundedCornerShape(12.dp))
+                            .border(0.5.dp, palette.hairline, shapes.control)
                             .tactilePressScale(pressedScale = 0.97f)
                             .clickable(role = Role.Button) {
                                 haptic.subtleTap()
@@ -354,6 +354,7 @@ fun TodayTodosHeader(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
 
     Row(
@@ -367,7 +368,7 @@ fun TodayTodosHeader(
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(shapes.chip)
                 .clickable(role = Role.Button) {
                     haptic.subtleTap()
                     onToggleExpanded()
@@ -419,12 +420,11 @@ fun TodayTodosHeader(
 }
 
 /**
- * Minimal flat hairline Todo row on Today:
+ * Minimal hairline Todo row inside Today's grouped squircle container:
  * - `48.dp` accessible Checkbox with `subtleTap()` haptic
  * - Colored circular Subject dot (zero one-sided accent stripes)
  * - Optional Sub-Topic label & recurrence badge (`RecurrenceMask.labelSummary`)
- * - Trailing 1-tap Play button on incomplete subject-linked todos launching
- *   `TimerEngine.start(subjectId = todo.subjectId, subTopicId = todo.subTopicId, todoId = todo.id)`.
+ * - Trailing 1-tap Play button on incomplete subject-linked todos.
  */
 @Composable
 fun TodoChecklistRow(
@@ -439,9 +439,10 @@ fun TodoChecklistRow(
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
 
-    val subjectSlot = subject?.let { subjectColorForSlot(it.colorSlotIndex, palette.isDark) }
+    val subjectSlot = subject?.let { StudyTrackerThemeTokens.subjectColorFor(it.colorSlotIndex) }
     val accentColor = subjectSlot?.accent ?: palette.accent
     val isActiveTodoSession = liveTimerState.isActive &&
         !liveTimerState.isBreak &&
@@ -452,7 +453,8 @@ fun TodoChecklistRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .clip(shapes.control)
             .background(
                 if (isActiveTodoSession && subjectSlot != null) {
                     subjectSlot.container.copy(alpha = if (palette.isDark) 0.35f else 0.45f)
@@ -460,7 +462,7 @@ fun TodoChecklistRow(
                     Color.Transparent
                 },
             )
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -511,7 +513,7 @@ fun TodoChecklistRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(shapes.chip)
                 .clickable(role = Role.Button) {
                     haptic.subtleTap()
                     onEditClick()
@@ -562,9 +564,9 @@ fun TodoChecklistRow(
                     if (todo.isRecurring) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(shapes.tile)
                                 .background(palette.elevated)
-                                .border(0.5.dp, palette.hairline, RoundedCornerShape(6.dp))
+                                .border(0.5.dp, palette.hairline, shapes.tile)
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),

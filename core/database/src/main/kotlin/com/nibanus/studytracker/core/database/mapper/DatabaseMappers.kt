@@ -14,6 +14,7 @@ import com.nibanus.studytracker.core.database.entity.StudySessionEntity
 import com.nibanus.studytracker.core.database.entity.SubTopicEntity
 import com.nibanus.studytracker.core.database.entity.SubjectEntity
 import com.nibanus.studytracker.core.database.entity.TagEntity
+import com.nibanus.studytracker.core.database.entity.ThemeEntity
 import com.nibanus.studytracker.core.database.entity.TodoEntity
 import com.nibanus.studytracker.core.model.ActiveSegment
 import com.nibanus.studytracker.core.model.ActiveTimerState
@@ -34,6 +35,9 @@ import com.nibanus.studytracker.core.model.Tag
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.TimerStatus
 import com.nibanus.studytracker.core.model.Todo
+import com.nibanus.studytracker.core.model.theme.ThemeCodec
+import com.nibanus.studytracker.core.model.theme.ThemeDecodeResult
+import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import kotlin.math.roundToInt
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -410,3 +414,44 @@ fun StudySessionWithPausesAndTags.toModel(): SessionWithDetails = SessionWithDet
         .map { it.toModel() },
     tagIds = tagIds.distinct(),
 )
+
+/**
+ * Decodes a persisted [ThemeEntity]'s `config_json` into a sanitized [ThemeSpecV1], returning
+ * `null` if the stored payload cannot be decoded cleanly.
+ */
+fun ThemeEntity.toThemeSpecOrNull(): ThemeSpecV1? =
+    when (val decoded = ThemeCodec.decodeJson(configJson)) {
+        is ThemeDecodeResult.Success -> decoded.theme.copy(
+            id = id,
+            name = name,
+            isBuiltIn = isBuiltin,
+        )
+
+        is ThemeDecodeResult.Failure -> null
+    }
+
+/**
+ * Serializes a sanitized [ThemeSpecV1] into a Room [ThemeEntity].
+ */
+fun ThemeSpecV1.toEntity(
+    isBuiltin: Boolean = this.isBuiltIn,
+    isActive: Boolean = false,
+    createdAtMs: Long = System.currentTimeMillis(),
+    updatedAtMs: Long = createdAtMs,
+): ThemeEntity {
+    val clean = ThemeCodec.sanitize(this).copy(isBuiltIn = isBuiltin)
+    return ThemeEntity(
+        id = clean.id,
+        name = clean.name,
+        isBuiltin = isBuiltin,
+        isActive = isActive,
+        schemaVersion = clean.schemaVersion,
+        configJson = ThemeCodec.encodeJson(clean, pretty = false),
+        wallpaperPath = null,
+        wallpaperHash = null,
+        previewAccentHex = clean.accentHex,
+        createdAtMs = createdAtMs,
+        updatedAtMs = updatedAtMs,
+        deletedAtMs = null,
+    )
+}
