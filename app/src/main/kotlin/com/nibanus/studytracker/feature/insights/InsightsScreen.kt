@@ -141,6 +141,7 @@ internal fun InsightsScreenContent(
     val momentum = uiState.momentum
     val focusQuality = uiState.focusQuality
     val heatmap = uiState.heatmap
+    val contextCorrelation = uiState.contextCorrelation
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -246,12 +247,13 @@ internal fun InsightsScreenContent(
             }
         }
 
-        // 3. Apple-Fitness Hero Summary Card (ConicalActivityRing 144.dp + RollingTabularText + Streak)
+        // 3. Apple-Fitness Hero Summary Card (ConicalActivityRing 144.dp + Weekly Consistency + Forgiving Streak)
         if (breakdown != null && uiState.hasAnyStudyInPeriod) {
             item(key = "insights_hero_card") {
                 HeroSummaryCard(
                     breakdown = breakdown,
                     momentum = momentum,
+                    forgivingGraceDaysPerWeek = uiState.forgivingGraceDaysPerWeek,
                     period = uiState.selectedPeriod,
                     goalProgress = uiState.goalProgress,
                     periodGoalMs = uiState.periodGoalMs,
@@ -284,7 +286,28 @@ internal fun InsightsScreenContent(
             }
         }
 
-        // 6. Contribution Calendar Heatmap (16-week / 112-day subject-filterable matrix)
+        // 6. Living Session Mosaic Card (up to 60 recent completed sessions in subject OKLCH hues)
+        if (uiState.mosaicTiles.isNotEmpty()) {
+            item(key = "insights_session_mosaic") {
+                SessionMosaicCard(
+                    tiles = uiState.mosaicTiles,
+                    subjectNameById = uiState.subjectNameById,
+                    subjectColorSlotById = uiState.subjectColorSlotById,
+                )
+            }
+        }
+
+        // 7. Personal Sleep / Energy & Focus Feel Pattern Card (100% deterministic, zero AI)
+        if (uiState.isLoaded && contextCorrelation != null) {
+            item(key = "insights_context_correlation") {
+                ContextCorrelationCard(
+                    summary = contextCorrelation,
+                    accentColor = activeAccentColor,
+                )
+            }
+        }
+
+        // 8. Contribution Calendar Heatmap (16-week / 112-day subject-filterable matrix)
         if (heatmap != null && (uiState.hasAnyHistoricalStudy || heatmap.restDaysCount > 0)) {
             item(key = "insights_heatmap_card") {
                 InsightsCardSurface {
@@ -615,14 +638,40 @@ private fun SubjectFilterChip(
 }
 
 /**
+ * Pure formatting helpers for guilt-free Weekly Consistency & Forgiving Streak hero badges.
+ */
+internal fun formatWeeklyConsistencyLabel(momentum: MomentumMetrics): String {
+    val pct = (momentum.weeklyConsistencyRatio * 100f).roundToInt().coerceIn(0, 100)
+    return "${momentum.weeklyActiveDays}/${momentum.weeklyTargetDays} days · $pct% this week"
+}
+
+internal fun formatForgivingStreakLabel(momentum: MomentumMetrics): String =
+    "${momentum.forgivingStreakDays}d forgiving streak"
+
+internal fun formatGraceRemainingLabel(
+    graceDaysPerWeek: Int,
+    graceDaysUsedThisWeek: Int,
+): String? {
+    if (graceDaysPerWeek <= 0) return null
+    val graceLeft = (graceDaysPerWeek - graceDaysUsedThisWeek).coerceAtLeast(0)
+    return when {
+        graceLeft == 1 -> "1 grace day left this week"
+        graceLeft > 1 -> "$graceLeft grace days left this week"
+        else -> "Grace day used this week"
+    }
+}
+
+/**
  * Apple-Fitness Hero Summary Card:
  * `144.dp` [ConicalActivityRing] (>100% overlap drop-shadow) + [RollingTabularText] total duration,
- * period delta badge, Rest-Day-aware Current/Best Streak pill, and `tnum` Daily Avg / Active Days / Sessions.
+ * period delta badge, guilt-free Weekly Consistency %, Forgiving Streak + grace day badge,
+ * and `tnum` Daily Avg / Active Days / Sessions.
  */
 @Composable
 private fun HeroSummaryCard(
     breakdown: PeriodBreakdown,
     momentum: MomentumMetrics?,
+    forgivingGraceDaysPerWeek: Int,
     period: AnalyticsPeriod,
     goalProgress: Float,
     periodGoalMs: Long,
@@ -728,33 +777,59 @@ private fun HeroSummaryCard(
                             )
                         }
 
-                        // Rest-Day-aware Current / Best Streak pill
+                        // Guilt-free Weekly Consistency % + Forgiving Streak + subtle grace badge
                         if (momentum != null) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(shapes.chip)
-                                    .background(palette.elevated, shapes.chip)
-                                    .border(0.5.dp, palette.hairline, shapes.chip)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                horizontalAlignment = if (stackHeroVertically) Alignment.CenterHorizontally else Alignment.Start,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (momentum.currentStreakDays > 0) palette.positive else palette.inkTertiary,
-                                            CircleShape,
-                                        ),
+                                        .clip(shapes.chip)
+                                        .background(palette.elevated, shapes.chip)
+                                        .border(0.5.dp, palette.hairline, shapes.chip)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (momentum.weeklyActiveDays > 0) palette.positive else palette.inkTertiary,
+                                                CircleShape,
+                                            ),
+                                    )
+                                    Text(
+                                        text = formatWeeklyConsistencyLabel(momentum),
+                                        style = typography.caption.copy(fontFeatureSettings = "tnum, lnum"),
+                                        color = palette.inkPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                val graceBadge = formatGraceRemainingLabel(
+                                    graceDaysPerWeek = forgivingGraceDaysPerWeek,
+                                    graceDaysUsedThisWeek = momentum.graceDaysUsedThisWeek,
                                 )
                                 Text(
-                                    text = "${momentum.currentStreakDays}d streak · Best ${momentum.longestStreakDays}d",
-                                    style = typography.caption,
-                                    color = palette.inkPrimary,
-                                    maxLines = 2,
+                                    text = formatForgivingStreakLabel(momentum),
+                                    style = typography.caption.copy(fontFeatureSettings = "tnum, lnum"),
+                                    color = palette.inkSecondary,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (graceBadge != null) {
+                                    Text(
+                                        text = graceBadge,
+                                        style = typography.caption,
+                                        color = palette.inkTertiary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

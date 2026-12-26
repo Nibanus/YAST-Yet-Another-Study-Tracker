@@ -35,6 +35,8 @@ interface TimerPersistencePort {
 
     suspend fun getUserPreferences(): UserPreferences
 
+    suspend fun setLastStudiedSubjectId(subjectId: String?)
+
     suspend fun getSubject(subjectId: String): Subject?
 
     suspend fun loadActiveTimer(): ActiveTimerSnapshot?

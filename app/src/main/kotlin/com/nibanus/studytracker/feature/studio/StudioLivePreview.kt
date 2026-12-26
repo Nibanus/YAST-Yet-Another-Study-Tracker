@@ -54,8 +54,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -819,7 +821,8 @@ private fun MiniSubjectRow(
 
 /**
  * Preview Card 2 (`Focus`): Live miniature active Focus stage reflecting the selected
- * [TimerFaceId] (*Swiss Minimalist*, *Chronometer Ring*, *Calm OLED Dim*) + live OLED Dim controls.
+ * [TimerFaceId] (*Swiss Minimalist*, *Chronometer Ring*, *Mechanical Split-Flap*,
+ * *Calm OLED Dim*) + live OLED Dim controls.
  */
 @Composable
 private fun MiniFocusPreviewCard(
@@ -1028,9 +1031,117 @@ private fun MiniFocusPreviewCard(
                 }
             }
 
-            TimerFaceId.MECHANICAL_SPLIT_FLAP,
-            TimerFaceId.EDITORIAL_VERTICAL,
-            -> {
+            TimerFaceId.MECHANICAL_SPLIT_FLAP -> {
+                val cardWidth = if (isCompactCard) 46.dp else 56.dp
+                val cardHeight = if (isCompactCard) 42.dp else 50.dp
+                val digitSize = if (isCompactCard) 20.sp else 24.sp
+                val splitColor = palette.ground.copy(alpha = 0.88f)
+                val upperTone = if (palette.isDark) palette.interactive else palette.raised
+                val lowerTone = if (palette.isDark) palette.elevated else palette.interactive
+                val flapBrush = remember(upperTone, lowerTone) {
+                    Brush.verticalGradient(
+                        0.0f to upperTone,
+                        0.49f to upperTone,
+                        0.51f to lowerTone,
+                        1.0f to lowerTone,
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactCard) 6.dp else 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(shapes.pill)
+                            .background(slot0.container)
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(slot0.accent),
+                        )
+                        Text(
+                            text = "Algorithms · Split-Flap",
+                            style = typography.caption,
+                            color = slot0.onContainer,
+                            maxLines = 1,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        listOf("01" to false, "14" to false, "28" to true).forEachIndexed { idx, (digits, isSeconds) ->
+                            if (idx > 0) {
+                                Text(
+                                    text = ":",
+                                    style = typography.focusSecondaryTimer.copy(
+                                        fontSize = digitSize,
+                                        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+                                    ),
+                                    color = palette.inkTertiary,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(width = cardWidth, height = cardHeight)
+                                    .clip(shapes.control)
+                                    .background(flapBrush)
+                                    .border(0.75.dp, palette.specularTopEdge, shapes.control)
+                                    .drawWithContent {
+                                        drawContent()
+                                        val midY = size.height * 0.5f
+                                        drawLine(
+                                            color = splitColor,
+                                            start = Offset(0f, midY),
+                                            end = Offset(size.width, midY),
+                                            strokeWidth = 1.4.dp.toPx(),
+                                        )
+                                        val notchH = 4.dp.toPx()
+                                        val notchW = 2.dp.toPx()
+                                        drawRect(
+                                            color = palette.hairline,
+                                            topLeft = Offset(0f, midY - notchH / 2f),
+                                            size = Size(notchW, notchH),
+                                        )
+                                        drawRect(
+                                            color = palette.hairline,
+                                            topLeft = Offset(size.width - notchW, midY - notchH / 2f),
+                                            size = Size(notchW, notchH),
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = digits,
+                                    style = typography.focusHeroTimer.copy(
+                                        fontSize = digitSize,
+                                        lineHeight = digitSize,
+                                        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+                                    ),
+                                    color = if (isSeconds) palette.inkSecondary else palette.inkPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Today 04:32:18",
+                        style = typography.caption,
+                        color = palette.inkTertiary,
+                    )
+                }
+            }
+
+            TimerFaceId.EDITORIAL_VERTICAL -> {
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,

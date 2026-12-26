@@ -131,6 +131,55 @@ internal object WidgetThemeTokens {
         night = Color(0xFF666F82),
     )
 
+    // Consistency heatmap 5-tier adaptive Obsidian / Alabaster palette
+    val heatmapLevel0: GlanceColorProvider = ColorProvider(
+        day = Color(0xFFE8ECF2),
+        night = Color(0xFF1D222D),
+    )
+
+    val heatmapLevel1: GlanceColorProvider = ColorProvider(
+        day = Color(0xFFC7D8FA),
+        night = Color(0xFF1F3054),
+    )
+
+    val heatmapLevel2: GlanceColorProvider = ColorProvider(
+        day = Color(0xFF8CB0F5),
+        night = Color(0xFF2D4D8C),
+    )
+
+    val heatmapLevel3: GlanceColorProvider = ColorProvider(
+        day = Color(0xFF4D7FE8),
+        night = Color(0xFF4677D4),
+    )
+
+    val heatmapLevel4: GlanceColorProvider = ColorProvider(
+        day = Color(0xFF2352D1),
+        night = Color(0xFF7B9CFF),
+    )
+
+    val heatmapRestSurface: GlanceColorProvider = ColorProvider(
+        day = Color(0xFFE4F0EC),
+        night = Color(0xFF1A2A27),
+    )
+
+    val heatmapRestIndicator: GlanceColorProvider = ColorProvider(
+        day = Color(0xFF0F766E),
+        night = Color(0xFF5EEAD4),
+    )
+
+    val heatmapTodayIndicator: GlanceColorProvider = ColorProvider(
+        day = Color(0xFF1D4ED8),
+        night = Color(0xFFE0EAFF),
+    )
+
+    fun heatmapLevelColor(level: Int): GlanceColorProvider = when (level.coerceIn(0, 4)) {
+        0 -> heatmapLevel0
+        1 -> heatmapLevel1
+        2 -> heatmapLevel2
+        3 -> heatmapLevel3
+        else -> heatmapLevel4
+    }
+
     fun adaptiveSubjectColor(lightArgb: Int, darkArgb: Int): GlanceColorProvider =
         ColorProvider(
             day = Color(lightArgb),

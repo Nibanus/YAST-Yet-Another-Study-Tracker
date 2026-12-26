@@ -59,6 +59,63 @@ enum class DynamicColorMode {
 }
 
 /**
+ * Self-reported qualitative feel recorded for a finalized study session.
+ */
+@Serializable
+enum class FocusFeel(
+    val code: Int,
+    val label: String,
+) {
+    DEEP(code = 1, label = "Deep"),
+    STEADY(code = 2, label = "Steady"),
+    SCATTERED(code = 3, label = "Scattered"),
+    ;
+
+    companion object {
+        fun fromCode(code: Int?): FocusFeel? =
+            if (code == null) null else entries.firstOrNull { it.code == code }
+    }
+}
+
+/**
+ * Daily subjective sleep & energy context check-in keyed by logical [StudyDayKey].
+ *
+ * - [energyLevel]: optional `1..5` scale (`1` = drained, `5` = peak)
+ * - [sleepHoursTenths]: optional sleep duration in tenths of an hour (e.g. `75` = `7.5h`)
+ */
+@Serializable
+data class DailyCheckIn(
+    val studyDayKey: StudyDayKey,
+    val energyLevel: Int? = null,
+    val sleepHoursTenths: Int? = null,
+    val note: String? = null,
+    val updatedAtUtcMs: Long,
+) {
+    /** Sleep duration in hours (`null` when unrecorded). */
+    val sleepHours: Double?
+        get() = sleepHoursTenths?.let { it / 10.0 }
+
+    companion object {
+        const val MIN_ENERGY_LEVEL: Int = 1
+        const val MAX_ENERGY_LEVEL: Int = 5
+        const val MIN_SLEEP_TENTHS: Int = 0
+        const val MAX_SLEEP_TENTHS: Int = 240
+    }
+}
+
+/**
+ * User-imported local ambient sound file stored inside app-private storage.
+ */
+@Serializable
+data class CustomSound(
+    val id: String,
+    val title: String,
+    val filePath: String,
+    val durationMs: Long,
+    val createdAtUtcMs: Long,
+)
+
+/**
  * Immutable domain representation of a study subject.
  */
 @Serializable
@@ -134,6 +191,7 @@ data class StudySession(
     val createdAtMs: Long,
     val updatedAtMs: Long,
     val deletedAtMs: Long? = null,
+    val focusFeel: FocusFeel? = null,
 )
 
 /**
@@ -209,6 +267,19 @@ data class UserPreferences(
     val dynamicColorMode: DynamicColorMode = DynamicColorMode.OFF,
     val appearanceMode: ThemeAppearanceMode = ThemeAppearanceMode.DARK,
     val hasSeededStarterSubjects: Boolean = false,
+    val flowtimeBreakDivisor: Int = TimerDefaults.DEFAULT_FLOWTIME_BREAK_DIVISOR,
+    val forgivingGraceDaysPerWeek: Int = TimerDefaults.DEFAULT_FORGIVING_GRACE_DAYS_PER_WEEK,
+    val weeklyTargetDays: Int = TimerDefaults.DEFAULT_WEEKLY_TARGET_DAYS,
+    val audioCuesEnabled: Boolean = true,
+    val warningCueBeforeEndSec: Int = TimerDefaults.DEFAULT_WARNING_CUE_BEFORE_END_SEC,
+    val selectedAmbientSoundId: String? = null,
+    val ambientVolume: Float = TimerDefaults.DEFAULT_AMBIENT_VOLUME,
+    val wallpaperPath: String? = null,
+    val wallpaperScrimAlpha: Float = TimerDefaults.DEFAULT_WALLPAPER_SCRIM_ALPHA,
+    val autoBackupTreeUri: String? = null,
+    val autoBackupFrequencyDays: Int = 0,
+    val lastAutoBackupUtcMs: Long = 0L,
+    val lastStudiedSubjectId: String? = null,
 ) {
     /** Brief pause grace window in milliseconds for uninterrupted-block continuity. */
     val pauseMergeGraceMs: Long

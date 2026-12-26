@@ -4,6 +4,7 @@ import com.nibanus.studytracker.core.database.entity.SessionPauseEntity
 import com.nibanus.studytracker.core.database.entity.SessionTagEntity
 import com.nibanus.studytracker.core.database.entity.StudySessionEntity
 import com.nibanus.studytracker.core.model.DayBoundarySplitter
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.PauseReason
 import com.nibanus.studytracker.core.model.PauseSpan
 import com.nibanus.studytracker.core.model.StudyDayKey
@@ -71,6 +72,7 @@ object SessionEditCalculator {
         pauseGraceMs: Long = TimerDefaults.PAUSE_MERGE_GRACE_MS,
         nowUtcMs: Long = System.currentTimeMillis(),
         idGenerator: () -> String = UuidV7::generate,
+        focusFeel: FocusFeel? = null,
     ): ManualSessionPlan {
         require(subjectId.isNotBlank()) { "subjectId must not be blank" }
         require(endUtcMs > startUtcMs) { "endUtcMs ($endUtcMs) must be greater than startUtcMs ($startUtcMs)" }
@@ -118,6 +120,7 @@ object SessionEditCalculator {
                 createdAtMs = nowUtcMs,
                 updatedAtMs = nowUtcMs,
                 deletedAtMs = null,
+                focusFeel = focusFeel?.code,
             )
             for (tagId in distinctTagIds) {
                 tags += SessionTagEntity(sessionId = sessionId, tagId = tagId)
@@ -145,6 +148,8 @@ object SessionEditCalculator {
         pauseGraceMs: Long = TimerDefaults.PAUSE_MERGE_GRACE_MS,
         nowUtcMs: Long = System.currentTimeMillis(),
         idGenerator: () -> String = UuidV7::generate,
+        newFocusFeel: FocusFeel? = null,
+        updateFocusFeel: Boolean = false,
     ): EditSessionPlan {
         require(existing.deletedAtMs == null) { "Cannot edit a soft-deleted session (${existing.id})" }
         require(newSubjectId.isNotBlank()) { "newSubjectId must not be blank" }
@@ -191,6 +196,7 @@ object SessionEditCalculator {
         }
 
         val cleanedNote = newNote?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedFocusFeelCode = if (updateFocusFeel) newFocusFeel?.code else existing.focusFeel
         val distinctTagIds = newTagIds.distinct()
         val pausesBySessionId = LinkedHashMap<String, List<SessionPauseEntity>>(pieces.size)
         val tagsBySessionId = LinkedHashMap<String, List<SessionTagEntity>>(pieces.size)
@@ -221,6 +227,7 @@ object SessionEditCalculator {
                 createdAtMs = existing.createdAtMs,
                 updatedAtMs = nowUtcMs,
                 deletedAtMs = null,
+                focusFeel = resolvedFocusFeelCode,
             )
             builtSessions += entity
             pausesBySessionId[sessionId] = piece.pauses.map { pause ->
@@ -390,6 +397,7 @@ object SessionEditCalculator {
             createdAtMs = nowUtcMs,
             updatedAtMs = nowUtcMs,
             deletedAtMs = null,
+            focusFeel = existing.focusFeel,
         )
 
         val firstPauseEntities = firstTaggedPauses.map { tp ->

@@ -350,9 +350,13 @@ class TimerEngineTest {
                 assertThat(f.engine.liveState.value.targetDurationMs).isEqualTo(25 * 60_000L)
                 assertThat(f.engine.liveState.value.isOvertime).isFalse()
 
-                // Advance to exact 25m -> automatic OVERTIME transition
+                // Advance to exact 25m -> WarningBeforeEnd at 24m, then automatic OVERTIME at 25m
                 advanceTimeBy(25 * 60_000L)
                 runCurrent()
+
+                val focusWarning = awaitItem() as TimerEvent.WarningBeforeEnd
+                assertThat(focusWarning.isBreak).isFalse()
+                assertThat(focusWarning.remainingMs).isEqualTo(60_000L)
 
                 val overtimeEvent = awaitItem()
                 assertThat(overtimeEvent).isInstanceOf(TimerEvent.OvertimeStarted::class.java)
@@ -399,6 +403,10 @@ class TimerEngineTest {
                 advanceTimeBy(5 * 60_000L)
                 runCurrent()
 
+                val breakWarning = awaitItem() as TimerEvent.WarningBeforeEnd
+                assertThat(breakWarning.isBreak).isTrue()
+                assertThat(breakWarning.remainingMs).isEqualTo(60_000L)
+
                 val breakDone = awaitItem()
                 assertThat(breakDone).isInstanceOf(TimerEvent.BreakCompleted::class.java)
                 assertThat(f.engine.liveState.value).isEqualTo(LiveTimerState.IDLE)
@@ -430,6 +438,10 @@ class TimerEngineTest {
 
                 advanceTimeBy(6 * 60_000L)
                 runCurrent()
+
+                val countdownWarning = awaitItem() as TimerEvent.WarningBeforeEnd
+                assertThat(countdownWarning.isBreak).isFalse()
+                assertThat(countdownWarning.remainingMs).isEqualTo(60_000L)
 
                 val completed = awaitItem() as TimerEvent.TargetCompleted
                 assertThat(completed.mode).isEqualTo(TimerMode.COUNTDOWN)
@@ -777,6 +789,7 @@ class TimerEngineTest {
                 advanceTimeBy(25 * 60_000L)
                 runCurrent()
 
+                assertThat(awaitItem()).isInstanceOf(TimerEvent.WarningBeforeEnd::class.java)
                 val completed = awaitItem() as TimerEvent.TargetCompleted
                 assertThat(completed.mode).isEqualTo(TimerMode.POMODORO)
                 val saved = completed.stopResult as StopSessionResult.Saved
@@ -948,5 +961,219 @@ class TimerEngineTest {
                 .isEqualTo(StudyDayKey(20261225))
             assertThat(f.persistence.activeNonDeletedSessions().single().activeDurationMs)
                 .isEqualTo(10 * 60_000L)
+        }
+
+    // -------------------------------------------------------------------------
+    // 12. YAST v1.5: Flowtime (Flowmodoro), WarningBeforeEnd & lastStudiedSubjectId
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun liveTimerStateComputeEarnedBreakMs_appliesDivisorsClampingAnd60sMinimum() {
+        val state = LiveTimerState(
+            status = TimerStatus.RUNNING,
+            mode = TimerMode.FLOWMODORO,
+            anchorElapsedMs = 1_000L,
+            accumulatedActiveMs = 0L,
+        )
+
+        // 50m focus across divisors 5, 4, 3, 6
+        val fiftyMinNow = 1_000L + 50 * 60_000L
+        assertThat(state.computeEarnedBreakMs(fiftyMinNow, divisor = 5)).isEqualTo(10 * 60_000L)
+        assertThat(state.computeEarnedBreakMs(fiftyMinNow, divisor = 4)).isEqualTo(12 * 60_000L + 30_000L)
+        assertThat(state.computeEarnedBreakMs(fiftyMinNow, divisor = 3)).isEqualTo((50 * 60_000L) / 3L)
+        assertThat(state.computeEarnedBreakMs(fiftyMinNow, divisor = 6)).isEqualTo((50 * 60_000L) / 6L)
+
+        // Out-of-bounds divisors clamp cleanly to [3..6]
+        assertThat(state.computeEarnedBreakMs(1_000L + 30 * 60_000L, divisor = 1)).isEqualTo(10 * 60_000L)
+        assertThat(state.computeEarnedBreakMs(1_000L + 60 * 60_000L, divisor = 99)).isEqualTo(10 * 60_000L)
+
+        // Minimum 60s earned break whenever activeElapsedMs >= 60_000L (e.g., 2m / 5 = 24s -> 60s)
+        assertThat(state.computeEarnedBreakMs(1_000L + 2 * 60_000L, divisor = 5)).isEqualTo(60_000L)
+        assertThat(state.computeEarnedBreakMs(1_000L + 60_000L, divisor = 6)).isEqualTo(60_000L)
+
+        // Under 60s studied: proportional without inflating past studied time
+        assertThat(state.computeEarnedBreakMs(1_000L + 30_000L, divisor = 5)).isEqualTo(6_000L)
+
+        // Idle or already on break -> 0L
+        assertThat(LiveTimerState.IDLE.computeEarnedBreakMs(fiftyMinNow, divisor = 5)).isEqualTo(0L)
+        assertThat(state.copy(isBreak = true).computeEarnedBreakMs(fiftyMinNow, divisor = 5)).isEqualTo(0L)
+    }
+
+    @Test
+    fun takeFlowtimeBreak_div5Div4Div3_commitsFocusRebuildsRollupsAndRunsEarnedBreakWithEvents() =
+        runTest(StandardTestDispatcher()) {
+            // 1. Divisor = 5: 25m Flowtime focus -> 5m earned break
+            val f = createEngine(
+                preferences = UserPreferences(
+                    flowtimeBreakDivisor = 5,
+                    warningCueBeforeEndSec = 60,
+                ),
+            )
+
+            f.engine.events.test {
+                f.engine.start(
+                    subjectId = InMemoryTimerPersistencePort.MATH_ID,
+                    mode = TimerMode.FLOWMODORO,
+                )
+                assertThat(f.engine.liveState.value.mode).isEqualTo(TimerMode.FLOWMODORO)
+                assertThat(f.engine.liveState.value.targetDurationMs).isNull()
+
+                advanceTimeBy(25 * 60_000L)
+                runCurrent()
+                expectNoEvents()
+
+                val breakState = f.engine.takeFlowtimeBreak()
+                assertThat(breakState.mode).isEqualTo(TimerMode.FLOWMODORO)
+                assertThat(breakState.isBreak).isTrue()
+                assertThat(breakState.status).isEqualTo(TimerStatus.RUNNING)
+                assertThat(breakState.targetDurationMs).isEqualTo(5 * 60_000L)
+
+                // Focus session committed atomically & day rollup rebuilt
+                assertThat(f.persistence.activeNonDeletedSessions()).hasSize(1)
+                val committed = f.persistence.activeNonDeletedSessions().single()
+                assertThat(committed.timerMode).isEqualTo(TimerMode.FLOWMODORO)
+                assertThat(committed.activeDurationMs).isEqualTo(25 * 60_000L)
+                assertThat(f.persistence.rebuiltDayKeyBatches).containsExactly(setOf(20261226))
+
+                // Advance 4m -> WarningBeforeEnd(60s, isBreak = true) fires at exact 4m!
+                advanceTimeBy(4 * 60_000L)
+                runCurrent()
+                val warn = awaitItem() as TimerEvent.WarningBeforeEnd
+                assertThat(warn.isBreak).isTrue()
+                assertThat(warn.remainingMs).isEqualTo(60_000L)
+
+                // Advance final 1m -> BreakCompleted fires & returns to IDLE (zero study rows added for break)
+                advanceTimeBy(60_000L)
+                runCurrent()
+                val breakDone = awaitItem() as TimerEvent.BreakCompleted
+                assertThat(breakDone.subjectId).isEqualTo(InMemoryTimerPersistencePort.MATH_ID)
+                assertThat(f.engine.liveState.value).isEqualTo(LiveTimerState.IDLE)
+                assertThat(f.persistence.activeNonDeletedSessions()).hasSize(1)
+
+                // 2. Divisor = 4: 40m focus -> 10m earned break; finishBreak(startNextFocus = true) resumes FLOWMODORO
+                f.persistence.preferences = f.persistence.preferences.copy(flowtimeBreakDivisor = 4)
+                f.engine.start(InMemoryTimerPersistencePort.CS_ID, mode = TimerMode.FLOWMODORO)
+                advanceTimeBy(40 * 60_000L)
+                runCurrent()
+                val breakDiv4 = f.engine.takeFlowtimeBreak()
+                assertThat(breakDiv4.targetDurationMs).isEqualTo(10 * 60_000L)
+                assertThat(f.persistence.activeNonDeletedSessions()).hasSize(2)
+
+                val resumedFlowtime = f.engine.finishBreak(startNextFocus = true)
+                assertThat(resumedFlowtime.mode).isEqualTo(TimerMode.FLOWMODORO)
+                assertThat(resumedFlowtime.isBreak).isFalse()
+                assertThat(resumedFlowtime.targetDurationMs).isNull()
+
+                // 3. Divisor = 3: 30m focus -> 10m earned break
+                f.persistence.preferences = f.persistence.preferences.copy(flowtimeBreakDivisor = 3)
+                advanceTimeBy(30 * 60_000L)
+                runCurrent()
+                val breakDiv3 = f.engine.takeFlowtimeBreak()
+                assertThat(breakDiv3.targetDurationMs).isEqualTo(10 * 60_000L)
+                assertThat(f.persistence.activeNonDeletedSessions()).hasSize(3)
+                assertThat(f.persistence.rebuiltDayKeyBatches).hasSize(3)
+
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun warningBeforeEnd_emitsOnceAtExactCountdownTimingAcrossPauseResume_andRespectsGuards() =
+        runTest(StandardTestDispatcher()) {
+            val f = createEngine(
+                preferences = UserPreferences(warningCueBeforeEndSec = 60),
+            )
+
+            f.engine.events.test {
+                // 5-minute Countdown with 60s warning -> fires at 4:00 elapsed (1:00 left)
+                f.engine.start(
+                    subjectId = InMemoryTimerPersistencePort.LIT_ID,
+                    mode = TimerMode.COUNTDOWN,
+                    targetDurationMs = 5 * 60_000L,
+                )
+
+                // Pause before warning (at 2m elapsed) for 30s, then resume
+                advanceTimeBy(2 * 60_000L)
+                runCurrent()
+                expectNoEvents()
+                f.engine.pause()
+                advanceTimeBy(30_000L)
+                runCurrent()
+                expectNoEvents()
+                f.engine.resume()
+
+                // 1m 59s later (3m 59s active, 61s remaining): still NO warning
+                advanceTimeBy(119_000L)
+                runCurrent()
+                expectNoEvents()
+
+                // 1s later (4m 00s active, 60s remaining): WarningBeforeEnd fires!
+                advanceTimeBy(1_000L)
+                runCurrent()
+                val warning = awaitItem() as TimerEvent.WarningBeforeEnd
+                assertThat(warning.isBreak).isFalse()
+                assertThat(warning.remainingMs).isEqualTo(60_000L)
+
+                // Pause & resume AFTER warning already fired -> MUST NOT emit duplicate warning!
+                advanceTimeBy(20_000L)
+                runCurrent()
+                f.engine.pause()
+                advanceTimeBy(15_000L)
+                runCurrent()
+                f.engine.resume()
+                advanceTimeBy(40_000L)
+                runCurrent()
+
+                val completed = awaitItem() as TimerEvent.TargetCompleted
+                assertThat(completed.mode).isEqualTo(TimerMode.COUNTDOWN)
+                expectNoEvents()
+
+                // Guard 1: targetDurationMs <= warningMs (60s target with 60s warning -> NO warning!)
+                f.engine.start(
+                    subjectId = InMemoryTimerPersistencePort.LIT_ID,
+                    mode = TimerMode.COUNTDOWN,
+                    targetDurationMs = 60_000L,
+                )
+                advanceTimeBy(60_000L)
+                runCurrent()
+                assertThat(awaitItem()).isInstanceOf(TimerEvent.TargetCompleted::class.java)
+
+                // Guard 2: warningCueBeforeEndSec == 0 -> NO warning even on long Countdown!
+                f.persistence.preferences = f.persistence.preferences.copy(warningCueBeforeEndSec = 0)
+                f.engine.start(
+                    subjectId = InMemoryTimerPersistencePort.LIT_ID,
+                    mode = TimerMode.COUNTDOWN,
+                    targetDurationMs = 5 * 60_000L,
+                )
+                advanceTimeBy(5 * 60_000L)
+                runCurrent()
+                assertThat(awaitItem()).isInstanceOf(TimerEvent.TargetCompleted::class.java)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun lastStudiedSubjectId_persistsWheneverFocusSessionStartsOrSwitches() =
+        runTest(StandardTestDispatcher()) {
+            val f = createEngine()
+            assertThat(f.persistence.preferences.lastStudiedSubjectId).isNull()
+
+            // Start Math -> persists MATH_ID
+            f.engine.start(InMemoryTimerPersistencePort.MATH_ID, mode = TimerMode.FLOWMODORO)
+            assertThat(f.persistence.preferences.lastStudiedSubjectId)
+                .isEqualTo(InMemoryTimerPersistencePort.MATH_ID)
+
+            // Switch to CS -> persists CS_ID
+            advanceTimeBy(20_000L)
+            runCurrent()
+            f.engine.switchSubject(InMemoryTimerPersistencePort.CS_ID)
+            assertThat(f.persistence.preferences.lastStudiedSubjectId)
+                .isEqualTo(InMemoryTimerPersistencePort.CS_ID)
+
+            // Stop, then start LIT -> persists LIT_ID
+            f.engine.stop()
+            f.engine.start(InMemoryTimerPersistencePort.LIT_ID, mode = TimerMode.STOPWATCH)
+            assertThat(f.persistence.preferences.lastStudiedSubjectId)
+                .isEqualTo(InMemoryTimerPersistencePort.LIT_ID)
         }
 }

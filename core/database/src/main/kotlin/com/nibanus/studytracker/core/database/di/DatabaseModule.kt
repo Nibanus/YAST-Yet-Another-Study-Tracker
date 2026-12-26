@@ -10,9 +10,12 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.nibanus.studytracker.core.database.DatabaseMigrations
 import com.nibanus.studytracker.core.database.StudyTrackerDatabase
 import com.nibanus.studytracker.core.database.dao.ActiveTimerDao
+import com.nibanus.studytracker.core.database.dao.CustomSoundDao
 import com.nibanus.studytracker.core.database.dao.DDayGoalDao
+import com.nibanus.studytracker.core.database.dao.DailyCheckInDao
 import com.nibanus.studytracker.core.database.dao.RestDayDao
 import com.nibanus.studytracker.core.database.dao.RollupDao
 import com.nibanus.studytracker.core.database.dao.StudySessionDao
@@ -41,6 +44,7 @@ object DatabaseModule {
             klass = StudyTrackerDatabase::class.java,
             name = StudyTrackerDatabase.DATABASE_NAME,
         )
+            .addMigrations(*DatabaseMigrations.ALL_MIGRATIONS)
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             .addCallback(
                 object : RoomDatabase.Callback() {
@@ -94,4 +98,12 @@ object DatabaseModule {
 
     @Provides
     fun provideRestDayDao(database: StudyTrackerDatabase): RestDayDao = database.restDayDao()
+
+    @Provides
+    fun provideDailyCheckInDao(database: StudyTrackerDatabase): DailyCheckInDao =
+        database.dailyCheckInDao()
+
+    @Provides
+    fun provideCustomSoundDao(database: StudyTrackerDatabase): CustomSoundDao =
+        database.customSoundDao()
 }

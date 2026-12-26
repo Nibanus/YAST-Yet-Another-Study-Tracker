@@ -101,4 +101,6 @@ data class StudySessionEntity(
     val updatedAtMs: Long,
     @ColumnInfo(name = "deleted_at_ms")
     val deletedAtMs: Long? = null,
+    @ColumnInfo(name = "focus_feel")
+    val focusFeel: Int? = null,
 )

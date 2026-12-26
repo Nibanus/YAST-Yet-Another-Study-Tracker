@@ -24,8 +24,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
@@ -255,9 +257,13 @@ fun DDayGoalsSheet(
 
     var isEditing by rememberSaveable { mutableStateOf(openDirectlyToNew && goals.isEmpty()) }
     var editingGoalId by rememberSaveable { mutableStateOf<String?>(null) }
+    var planningChaptersForGoalId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val editingGoal = remember(editingGoalId, goals) {
         editingGoalId?.let { id -> goals.firstOrNull { it.id == id } }
+    }
+    val planningGoal = remember(planningChaptersForGoalId, goals) {
+        planningChaptersForGoalId?.let { id -> goals.firstOrNull { it.id == id } }
     }
 
     ModalBottomSheet(
@@ -291,6 +297,11 @@ fun DDayGoalsSheet(
                     onDeleteGoal(id)
                     isEditing = false
                     editingGoalId = null
+                },
+                onPlanChaptersClick = if (editingGoal != null && activeSubjects.isNotEmpty()) {
+                    { planningChaptersForGoalId = editingGoal.id }
+                } else {
+                    null
                 },
             )
         } else {
@@ -392,106 +403,158 @@ fun DDayGoalsSheet(
                                 }
                             }
 
-                            Row(
+                            val hasLinkedSubjectsForPlanner = activeSubjects.isNotEmpty() && (
+                                goal.linkedSubjectIds.isEmpty() ||
+                                    goal.linkedSubjectIds.any { it in subjectsById }
+                                )
+
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 64.dp)
                                     .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .clip(shapes.chip)
-                                        .background(goalColor.copy(alpha = if (palette.isDark) 0.18f else 0.12f))
-                                        .border(0.5.dp, goalColor.copy(alpha = 0.45f), shapes.chip)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    contentAlignment = Alignment.Center,
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Text(
-                                        text = countdown,
-                                        style = typography.capsuleTimer,
-                                        color = goalColor,
-                                    )
-                                }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(shapes.chip)
+                                            .background(goalColor.copy(alpha = if (palette.isDark) 0.18f else 0.12f))
+                                            .border(0.5.dp, goalColor.copy(alpha = 0.45f), shapes.chip)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = countdown,
+                                            style = typography.capsuleTimer,
+                                            color = goalColor,
+                                        )
+                                    }
 
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable(role = Role.Button) {
-                                            haptic.subtleTap()
-                                            editingGoalId = goal.id
-                                            isEditing = true
-                                        },
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = goal.title,
-                                        style = typography.sectionLabel,
-                                        color = palette.inkPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val subLine = buildList {
-                                        add(dateFormatted)
-                                        goal.targetTotalHours?.let { hrs ->
-                                            val formattedHrs = if (hrs % 1.0 == 0.0) "${hrs.toInt()}h" else "${hrs}h"
-                                            add("$formattedHrs target")
-                                        }
-                                        add(linkedNames)
-                                    }.joinToString(separator = " · ")
-                                    Text(
-                                        text = subLine,
-                                        style = typography.caption,
-                                        color = palette.inkSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .tactilePressScale(pressedScale = 0.90f)
-                                        .semantics {
-                                            contentDescription = if (goal.isPinned) {
-                                                "Unpin ${goal.title}"
-                                            } else {
-                                                "Pin ${goal.title} to Today"
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable(role = Role.Button) {
+                                                haptic.subtleTap()
+                                                editingGoalId = goal.id
+                                                isEditing = true
+                                            },
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = goal.title,
+                                            style = typography.sectionLabel,
+                                            color = palette.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val subLine = buildList {
+                                            add(dateFormatted)
+                                            goal.targetTotalHours?.let { hrs ->
+                                                val formattedHrs = if (hrs % 1.0 == 0.0) "${hrs.toInt()}h" else "${hrs}h"
+                                                add("$formattedHrs target")
                                             }
-                                        }
-                                        .clickable(role = Role.Button) {
-                                            haptic.modeDetent()
-                                            onSetPinned(goal.id, !goal.isPinned)
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PushPin,
-                                        contentDescription = null,
-                                        tint = if (goal.isPinned) palette.accent else palette.inkTertiary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                            add(linkedNames)
+                                        }.joinToString(separator = " · ")
+                                        Text(
+                                            text = subLine,
+                                            style = typography.caption,
+                                            color = palette.inkSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .tactilePressScale(pressedScale = 0.90f)
+                                            .semantics {
+                                                contentDescription = if (goal.isPinned) {
+                                                    "Unpin ${goal.title}"
+                                                } else {
+                                                    "Pin ${goal.title} to Today"
+                                                }
+                                            }
+                                            .clickable(role = Role.Button) {
+                                                haptic.modeDetent()
+                                                onSetPinned(goal.id, !goal.isPinned)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PushPin,
+                                            contentDescription = null,
+                                            tint = if (goal.isPinned) palette.accent else palette.inkTertiary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable(role = Role.Button) {
+                                                haptic.subtleTap()
+                                                editingGoalId = goal.id
+                                                isEditing = true
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "Edit ${goal.title}",
+                                            tint = palette.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
 
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .clickable(role = Role.Button) {
-                                            haptic.subtleTap()
-                                            editingGoalId = goal.id
-                                            isEditing = true
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Edit ${goal.title}",
-                                        tint = palette.inkSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                if (hasLinkedSubjectsForPlanner) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 44.dp)
+                                            .clip(shapes.chip)
+                                            .background(palette.elevated)
+                                            .border(0.5.dp, palette.hairline, shapes.chip)
+                                            .tactilePressScale(pressedScale = 0.985f)
+                                            .semantics {
+                                                contentDescription = "Plan Chapters or Units for ${goal.title}"
+                                            }
+                                            .clickable(role = Role.Button) {
+                                                haptic.subtleTap()
+                                                planningChaptersForGoalId = goal.id
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarMonth,
+                                            contentDescription = null,
+                                            tint = goalColor,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = "Plan Chapters / Units",
+                                            style = typography.label,
+                                            color = palette.inkPrimary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = palette.inkTertiary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
                             }
 
@@ -505,6 +568,24 @@ fun DDayGoalsSheet(
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }
+    }
+
+    if (planningGoal != null && activeSubjects.isNotEmpty()) {
+        val scopedSubjects = remember(planningGoal.linkedSubjectIds, activeSubjects) {
+            if (planningGoal.linkedSubjectIds.isEmpty()) {
+                activeSubjects
+            } else {
+                activeSubjects.filter { it.id in planningGoal.linkedSubjectIds }.ifEmpty { activeSubjects }
+            }
+        }
+        ChapterScheduleSheet(
+            subjects = scopedSubjects,
+            initialSubjectId = scopedSubjects.first().id,
+            todayKey = todayKey,
+            initialTargetDayKey = planningGoal.targetDayKey,
+            dDayTitle = "${planningGoal.title} · ${planningGoal.formatCountdownLabel(todayKey)}",
+            onDismiss = { planningChaptersForGoalId = null },
+        )
     }
 }
 
@@ -526,6 +607,7 @@ private fun DDayGoalEditorContent(
         colorHex: String,
     ) -> Unit,
     onDelete: (String) -> Unit,
+    onPlanChaptersClick: (() -> Unit)? = null,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
@@ -1036,6 +1118,53 @@ private fun DDayGoalEditorContent(
                     uncheckedBorderColor = palette.hairline,
                 ),
             )
+        }
+
+        if (onPlanChaptersClick != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp)
+                    .clip(shapes.control)
+                    .background(selectedSlotColor.container.copy(alpha = if (palette.isDark) 0.55f else 0.72f))
+                    .border(0.5.dp, selectedSlotColor.accent.copy(alpha = 0.45f), shapes.control)
+                    .tactilePressScale(pressedScale = 0.985f)
+                    .clickable(role = Role.Button) {
+                        haptic.subtleTap()
+                        onPlanChaptersClick()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CalendarMonth,
+                    contentDescription = null,
+                    tint = selectedSlotColor.accent,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Plan Chapters / Units",
+                        style = typography.sectionLabel,
+                        color = palette.inkPrimary,
+                    )
+                    Text(
+                        text = "Auto-fill target date ($formattedTargetDate) and schedule chapters.",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = palette.inkSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
 
         Button(

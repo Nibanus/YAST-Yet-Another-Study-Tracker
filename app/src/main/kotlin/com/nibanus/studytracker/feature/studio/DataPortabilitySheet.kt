@@ -1,5 +1,6 @@
 package com.nibanus.studytracker.feature.studio
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,7 +26,9 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataObject
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.TableChart
@@ -54,11 +57,65 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
+import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val LAST_BACKUP_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d, yyyy · HH:mm", Locale.US)
+
+/**
+ * Pure-JVM friendly label formatter for a persisted Android SAF document tree URI.
+ */
+internal fun formatBackupTreeUriLabel(treeUri: String?): String {
+    val raw = treeUri?.trim()?.takeIf { it.isNotEmpty() } ?: return "No folder selected"
+    val afterTree = raw.substringAfter("/tree/", missingDelimiterValue = raw)
+    val decoded = runCatching {
+        URLDecoder.decode(afterTree, StandardCharsets.UTF_8.name())
+    }.getOrDefault(afterTree)
+
+    return when {
+        decoded.startsWith("primary:", ignoreCase = true) -> {
+            val rel = decoded.substringAfter(':').trim('/')
+            if (rel.isEmpty()) "Internal storage" else rel.split('/').filter { it.isNotBlank() }.joinToString(" / ")
+        }
+        decoded.startsWith("raw:", ignoreCase = true) -> {
+            val rel = decoded.substringAfter(':')
+                .removePrefix("/storage/emulated/0/")
+                .trim('/')
+            if (rel.isEmpty()) "Internal storage" else rel.split('/').filter { it.isNotBlank() }.joinToString(" / ")
+        }
+        ':' in decoded -> {
+            val volume = decoded.substringBefore(':').trim()
+            val rel = decoded.substringAfter(':').trim('/')
+            if (rel.isEmpty()) volume else "$volume / ${rel.split('/').filter { it.isNotBlank() }.joinToString(" / ")}"
+        }
+        else -> decoded.substringAfterLast('/').ifBlank { decoded }
+    }
+}
+
+/**
+ * Formats [lastAutoBackupUtcMs] into a crisp human-readable status line (`"Last backup: ..."`).
+ */
+internal fun formatLastAutoBackupLabel(
+    lastAutoBackupUtcMs: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String {
+    if (lastAutoBackupUtcMs <= 0L) return "Last backup: Not run yet"
+    val formatted = Instant.ofEpochMilli(lastAutoBackupUtcMs)
+        .atZone(zoneId)
+        .format(LAST_BACKUP_FORMATTER)
+    return "Last backup: $formatted"
+}
 
 /**
  * Non-blurred elevated Modal Bottom Sheet for Open Data Portability (`04-analytics-themes.md` §1.7).
@@ -81,6 +138,12 @@ fun DataPortabilitySheet(
     onRestoreBackup: (() -> InputStream?) -> Unit,
     onClearStatus: () -> Unit,
     onDismiss: () -> Unit,
+    autoBackupTreeUri: String? = null,
+    autoBackupFrequencyDays: Int = 0,
+    lastAutoBackupUtcMs: Long = 0L,
+    onAutoBackupFolderSelected: (String) -> Unit = {},
+    onClearAutoBackupFolder: () -> Unit = {},
+    onAutoBackupFrequencyChange: (Int) -> Unit = {},
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
@@ -137,6 +200,20 @@ fun DataPortabilitySheet(
     ) { uri ->
         if (uri != null) {
             pendingRestoreUri = uri
+        }
+    }
+
+    val autoBackupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            onAutoBackupFolderSelected(uri.toString())
         }
     }
 
@@ -302,6 +379,190 @@ fun DataPortabilitySheet(
                             haptic.subtleTap()
                             restorePickerLauncher.launch(arrayOf("*/*"))
                         },
+                    )
+                }
+            }
+
+            // Automatic Local Folder Backups (Zero Server — Android SAF OpenDocumentTree)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "AUTOMATIC LOCAL BACKUPS (ZERO SERVER)",
+                    style = typography.caption,
+                    color = palette.inkTertiary,
+                )
+
+                val hasAutoBackupFolder = !autoBackupTreeUri.isNullOrBlank()
+                val folderLabel = remember(autoBackupTreeUri) {
+                    formatBackupTreeUriLabel(autoBackupTreeUri)
+                }
+                val lastBackupLabel = remember(lastAutoBackupUtcMs) {
+                    formatLastAutoBackupLabel(lastAutoBackupUtcMs)
+                }
+                val selectedFrequency = when (autoBackupFrequencyDays) {
+                    StudioViewModel.AUTO_BACKUP_DAILY_DAYS -> StudioViewModel.AUTO_BACKUP_DAILY_DAYS
+                    StudioViewModel.AUTO_BACKUP_WEEKLY_DAYS -> StudioViewModel.AUTO_BACKUP_WEEKLY_DAYS
+                    else -> StudioViewModel.AUTO_BACKUP_OFF_DAYS
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shapes.card)
+                        .background(palette.raised)
+                        .border(0.5.dp, palette.hairline, shapes.card)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(shapes.chip)
+                                .background(
+                                    if (hasAutoBackupFolder) palette.accentContainer else palette.elevated,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                tint = if (hasAutoBackupFolder) palette.accent else palette.inkSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = folderLabel,
+                                style = typography.sectionLabel,
+                                color = palette.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = lastBackupLabel,
+                                style = typography.bodyCompact,
+                                color = palette.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(shapes.control)
+                                .background(palette.accentContainer)
+                                .border(0.5.dp, palette.accent.copy(alpha = 0.45f), shapes.control)
+                                .tactilePressScale(pressedScale = 0.96f)
+                                .clickable(
+                                    enabled = !isWorking,
+                                    role = Role.Button,
+                                    onClickLabel = "Choose local automatic backup folder",
+                                ) {
+                                    haptic.modeDetent()
+                                    autoBackupFolderLauncher.launch(null)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Choose Backup Folder",
+                                style = typography.label,
+                                color = palette.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        val currentTreeUri = autoBackupTreeUri?.trim()?.takeIf { it.isNotEmpty() }
+                        if (currentTreeUri != null) {
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(shapes.control)
+                                    .background(palette.elevated)
+                                    .border(0.5.dp, palette.hairline, shapes.control)
+                                    .tactilePressScale(pressedScale = 0.96f)
+                                    .clickable(
+                                        enabled = !isWorking,
+                                        role = Role.Button,
+                                        onClickLabel = "Clear automatic backup folder",
+                                    ) {
+                                        haptic.subtleTap()
+                                        runCatching {
+                                            context.contentResolver.releasePersistableUriPermission(
+                                                Uri.parse(currentTreeUri),
+                                                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                                            )
+                                        }
+                                        onClearAutoBackupFolder()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = palette.danger,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Clear Folder",
+                                    style = typography.label,
+                                    color = palette.danger,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    HairlineDivider()
+
+                    SegmentedPillBar(
+                        options = listOf(
+                            StudioViewModel.AUTO_BACKUP_OFF_DAYS,
+                            StudioViewModel.AUTO_BACKUP_DAILY_DAYS,
+                            StudioViewModel.AUTO_BACKUP_WEEKLY_DAYS,
+                        ),
+                        selectedOption = selectedFrequency,
+                        onOptionSelected = onAutoBackupFrequencyChange,
+                        labelProvider = { days ->
+                            when (days) {
+                                StudioViewModel.AUTO_BACKUP_DAILY_DAYS -> "Daily"
+                                StudioViewModel.AUTO_BACKUP_WEEKLY_DAYS -> "Weekly"
+                                else -> "Off"
+                            }
+                        },
+                        enabled = !isWorking,
+                    )
+
+                    Text(
+                        text = "Rotates the last 7 verified .motbackup ZIPs locally — zero servers, zero internet permission.",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
                     )
                 }
             }

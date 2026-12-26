@@ -31,5 +31,11 @@
     public <init>();
 }
 
-# Hilt @EntryPoint interfaces accessed via EntryPointAccessors.fromApplication (Glance widgets)
+# Hilt @EntryPoint interfaces accessed via EntryPointAccessors.fromApplication (Glance widgets, QS Tile, Workers)
 -keep @dagger.hilt.EntryPoint interface * { *; }
+
+# WorkManager instantiates ListenableWorker / CoroutineWorker subclasses reflectively
+# via their (Context, WorkerParameters) constructor.
+-keep public class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}

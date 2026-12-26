@@ -779,9 +779,8 @@ fun ContinuousTimelineCanvas(
                                         append(" · ")
                                         append(
                                             when (block.timerMode) {
-                                                TimerMode.POMODORO -> "Pomodoro"
+                                                TimerMode.POMODORO, TimerMode.FLOWMODORO -> "Flowtime"
                                                 TimerMode.COUNTDOWN -> "Countdown"
-                                                TimerMode.FLOWMODORO -> "Flowmodoro"
                                                 TimerMode.STOPWATCH -> ""
                                             },
                                         )

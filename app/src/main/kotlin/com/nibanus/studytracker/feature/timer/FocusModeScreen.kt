@@ -46,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -63,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,18 +79,21 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nibanus.studytracker.audio.AmbientPlaybackState
 import com.nibanus.studytracker.core.designsystem.components.DEFAULT_HOLD_CONFIRM_DURATION_MS
 import com.nibanus.studytracker.core.designsystem.components.HoldToConfirmButton
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
@@ -99,12 +104,14 @@ import com.nibanus.studytracker.core.designsystem.motion.respectingReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.rubberBandOffset
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
+import com.nibanus.studytracker.core.model.CustomSound
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
+import java.io.InputStream
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -128,22 +135,23 @@ private val OLED_REDUCED_MOTION_PX_LOOP: List<Pair<Float, Float>> = listOf(
 private val NIGHT_AMBER_BASE: Color = Color(0xFFFFB266)
 private val DIM_NEUTRAL_BASE: Color = Color(0xFFF5F7FA)
 
-private val FOCUS_FACE_OPTIONS: List<Pair<TimerFaceId, String>> = listOf(
-    TimerFaceId.SWISS_MINIMALIST to "Swiss",
-    TimerFaceId.CHRONOMETER_RING to "Ring",
-    TimerFaceId.CALM_OLED_DIM to "OLED Dim",
-)
+/**
+ * 4 in-place flagship Focus Mode visual faces (`Swiss | Ring | Flip | Sand`).
+ * Calm OLED Dim is engaged cleanly via the Moon button in the Focus Mode header/rail.
+ */
+enum class FocusDisplayFace(val label: String) {
+    SWISS("Swiss"),
+    RING("Ring"),
+    FLIP("Flip"),
+    SAND("Sand"),
+}
 
 /**
- * Full-screen Active Focus Mode & Burn-in-Safe Calm OLED Dim surface (03-design-system-ux.md §4.2
- * & 05-ui-ux-craft-upgrade.md §3 Hit #3/#4).
+ * Full-screen Active Focus Mode, Flagship Faces (`Swiss | Ring | Flip | Sand`),
+ * Time-Limited Calm Break Stage (`Zen 2048` + `Off-Screen Ideas`), Real Audio Mixer,
+ * and Burn-in-Safe Calm OLED Dim surface (YAST v1.5).
  *
- * - Ultra-subtle awake radial ambient subject aura (pure `#000000` strictly enforced in Calm OLED
- *   Dim and when `oledTrueBlack` is active).
- * - Rolling odometer hero digits with dimmed `:SS` and `autoSizeMinFontSize` clipping protection.
- * - Upgraded `Chronometer Ring` face built on `ConicalActivityRing` + 60 illuminating dial ticks.
- * - `600 ms` [HoldToConfirmButton] Stop protection + non-intrusive `"Hold to save & stop"` hint.
- * - Crisp in-place Timer Face quick-switcher pill (*Swiss* / *Ring* / *OLED Dim*).
+ * Preserves the exact public call signature invoked by `MainShell.kt`.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -162,6 +170,18 @@ fun FocusModeScreen(
     onFinishBreak: (startNextFocus: Boolean) -> Unit,
     onTimerFaceChange: (TimerFaceId) -> Unit = {},
     modifier: Modifier = Modifier,
+    onTakeFlowtimeBreak: (() -> Unit)? = null,
+    audioPlaybackState: AmbientPlaybackState? = null,
+    customSounds: List<CustomSound>? = null,
+    audioImportError: String? = null,
+    onToggleBuiltInAmbient: ((String) -> Unit)? = null,
+    onPlayCustomAmbient: ((CustomSound) -> Unit)? = null,
+    onStopAmbient: (() -> Unit)? = null,
+    onSetAmbientVolume: ((Float) -> Unit)? = null,
+    onImportCustomSound: ((openStream: () -> InputStream?, suggestedDisplayName: String) -> Unit)? = null,
+    onDeleteCustomSound: ((CustomSound) -> Unit)? = null,
+    onClearAudioImportError: (() -> Unit)? = null,
+    onAudioCuesEnabledChange: ((Boolean) -> Unit)? = null,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val haptic = LocalHapticEngine.current
@@ -172,43 +192,89 @@ fun FocusModeScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
+    val todayViewModel: TodayViewModel? = if (LocalInspectionMode.current) {
+        null
+    } else {
+        hiltViewModel<TodayViewModel>()
+    }
+    val vmUiState = todayViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+
+    val effectiveAudioState = audioPlaybackState
+        ?: vmUiState?.audioPlaybackState
+        ?: AmbientPlaybackState()
+    val effectiveCustomSounds = customSounds ?: vmUiState?.customSounds.orEmpty()
+    val effectiveAudioImportError = audioImportError ?: vmUiState?.audioImportError
+
+    val effectiveTakeFlowtimeBreak: () -> Unit = onTakeFlowtimeBreak
+        ?: { todayViewModel?.takeFlowtimeBreak() ?: onStartBreak() }
+    val effectiveToggleBuiltIn: (String) -> Unit = onToggleBuiltInAmbient
+        ?: { todayViewModel?.toggleBuiltInAmbient(it) }
+    val effectivePlayCustom: (CustomSound) -> Unit = onPlayCustomAmbient
+        ?: { todayViewModel?.playCustomAmbient(it) }
+    val effectiveStopAmbient: () -> Unit = onStopAmbient
+        ?: { todayViewModel?.stopAmbient() }
+    val effectiveSetAmbientVolume: (Float) -> Unit = onSetAmbientVolume
+        ?: { todayViewModel?.setAmbientVolume(it) }
+    val effectiveImportCustom: (() -> InputStream?, String) -> Unit = onImportCustomSound
+        ?: { streamProvider, name -> todayViewModel?.importCustomSound(streamProvider, name) }
+    val effectiveDeleteCustom: (CustomSound) -> Unit = onDeleteCustomSound
+        ?: { todayViewModel?.deleteCustomSound(it) }
+    val effectiveClearImportError: () -> Unit = onClearAudioImportError
+        ?: { todayViewModel?.clearAudioImportError() }
+    val effectiveAudioCuesChange: (Boolean) -> Unit = onAudioCuesEnabledChange
+        ?: { todayViewModel?.setAudioCuesEnabled(it) }
+
     val subjectSlot = StudyTrackerThemeTokens.subjectColorFor(liveTimerState.subjectColorSlot)
 
     val isCalmOledFaceSelected = preferences.activeTimerFace == TimerFaceId.CALM_OLED_DIM
+    var isSandFaceActive by rememberSaveable { mutableStateOf(false) }
+    var showSoundMixerSheet by rememberSaveable { mutableStateOf(false) }
+
     var isDimMode by remember {
-        mutableStateOf(isCalmOledFaceSelected && liveTimerState.isRunning)
+        mutableStateOf(isCalmOledFaceSelected && liveTimerState.isRunning && !liveTimerState.isBreak)
     }
     var showWakePrompt by remember { mutableStateOf(false) }
     var showHoldStopHint by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableIntStateOf(0) }
 
-    // Exit Focus Mode cleanly if timer becomes IDLE (e.g., Countdown completed or stopped from notification).
+    val activeDisplayFace: FocusDisplayFace = when {
+        isSandFaceActive -> FocusDisplayFace.SAND
+        preferences.activeTimerFace == TimerFaceId.CHRONOMETER_RING -> FocusDisplayFace.RING
+        preferences.activeTimerFace == TimerFaceId.MECHANICAL_SPLIT_FLAP -> FocusDisplayFace.FLIP
+        else -> FocusDisplayFace.SWISS
+    }
+
+    // Exit Focus Mode cleanly if timer becomes IDLE.
     LaunchedEffect(liveTimerState.isActive) {
         if (!liveTimerState.isActive) {
             isDimMode = false
+            showSoundMixerSheet = false
             onCollapse()
         }
     }
 
-    // Wake out of Dim Mode automatically if timer is paused externally.
-    LaunchedEffect(liveTimerState.isRunning) {
-        if (!liveTimerState.isRunning && isDimMode) {
+    // Wake out of Dim Mode automatically if timer is paused or enters Break Stage.
+    LaunchedEffect(liveTimerState.isRunning, liveTimerState.isBreak) {
+        if ((!liveTimerState.isRunning || liveTimerState.isBreak) && isDimMode) {
             isDimMode = false
             showWakePrompt = false
         }
     }
 
-    // Auto-engage Calm OLED Dim Mode after configured inactivity while running
-    // (or after a short 15s calm idle window when TimerFaceId.CALM_OLED_DIM is selected).
+    // Auto-engage Calm OLED Dim Mode after configured inactivity while studying (never during Break).
     LaunchedEffect(
         liveTimerState.isRunning,
+        liveTimerState.isBreak,
         preferences.oledDimEnabled,
         preferences.oledDimTimeoutSec,
         isCalmOledFaceSelected,
         interactionNonce,
         isDimMode,
+        showSoundMixerSheet,
     ) {
-        val shouldAutoDim = preferences.oledDimEnabled || isCalmOledFaceSelected
+        val shouldAutoDim = (preferences.oledDimEnabled || isCalmOledFaceSelected) &&
+            !liveTimerState.isBreak &&
+            !showSoundMixerSheet
         if (!isDimMode && liveTimerState.isRunning && shouldAutoDim) {
             val timeoutSec = when {
                 isCalmOledFaceSelected && !preferences.oledDimEnabled -> 15
@@ -221,7 +287,6 @@ fun FocusModeScreen(
         }
     }
 
-    // Auto-hide "Tap again to wake" prompt after 2.5 seconds.
     LaunchedEffect(showWakePrompt) {
         if (showWakePrompt) {
             delay(2_500L)
@@ -229,7 +294,6 @@ fun FocusModeScreen(
         }
     }
 
-    // Auto-hide "Hold to save & stop" micro-hint after 1.8 seconds.
     LaunchedEffect(showHoldStopHint) {
         if (showHoldStopHint) {
             delay(1_800L)
@@ -268,7 +332,6 @@ fun FocusModeScreen(
         }
     }
 
-    // System Back always collapses cleanly back to the Living Chronometer Capsule.
     BackHandler {
         isDimMode = false
         showWakePrompt = false
@@ -277,7 +340,7 @@ fun FocusModeScreen(
     }
 
     val targetBackground = when {
-        isDimMode || isCalmOledFaceSelected -> palette.pureOledBlack
+        isDimMode -> palette.pureOledBlack
         palette.isDark -> if (oledTrueBlack) palette.pureOledBlack else palette.ground
         else -> palette.ground
     }
@@ -290,10 +353,7 @@ fun FocusModeScreen(
         label = "focusGroundColor",
     )
 
-    // Ultra-subtle radial ambient subject aura strictly in awake mode when OLED True Black,
-    // Reduced Motion, and Reduce Transparency are all off.
     val showAmbientAura = !isDimMode &&
-        !isCalmOledFaceSelected &&
         !oledTrueBlack &&
         !reducedMotion &&
         !reduceTransparency
@@ -317,25 +377,38 @@ fun FocusModeScreen(
         liveTimerState.isBreak,
         liveTimerState.isOvertime,
         liveTimerState.isPaused,
-        liveTimerState.pomodoroCycleIndex,
+        preferences.flowtimeBreakDivisor,
     ) {
         when {
-            liveTimerState.isBreak -> "Break · Cycle ${liveTimerState.pomodoroCycleIndex.coerceAtLeast(1)}"
+            liveTimerState.isBreak -> "Break"
             liveTimerState.isOvertime -> "Overtime · Flow Active"
             liveTimerState.isPaused -> "Paused"
-            liveTimerState.mode == TimerMode.POMODORO -> "Pomodoro · Focus ${liveTimerState.pomodoroCycleIndex + 1}"
+            liveTimerState.mode.toActiveUiMode() == TimerMode.FLOWMODORO ->
+                "Flowtime · 1/${preferences.flowtimeBreakDivisor} break"
             liveTimerState.mode == TimerMode.COUNTDOWN -> "Countdown"
             else -> "Stopwatch"
         }
     }
 
-    val handleSelectFace: (TimerFaceId) -> Unit = { face ->
+    val handleSelectDisplayFace: (FocusDisplayFace) -> Unit = { face ->
         interactionNonce++
         haptic.modeDetent()
-        onTimerFaceChange(face)
-        if (face == TimerFaceId.CALM_OLED_DIM && liveTimerState.isRunning) {
-            isDimMode = true
-            showWakePrompt = false
+        when (face) {
+            FocusDisplayFace.SWISS -> {
+                isSandFaceActive = false
+                onTimerFaceChange(TimerFaceId.SWISS_MINIMALIST)
+            }
+            FocusDisplayFace.RING -> {
+                isSandFaceActive = false
+                onTimerFaceChange(TimerFaceId.CHRONOMETER_RING)
+            }
+            FocusDisplayFace.FLIP -> {
+                isSandFaceActive = false
+                onTimerFaceChange(TimerFaceId.MECHANICAL_SPLIT_FLAP)
+            }
+            FocusDisplayFace.SAND -> {
+                isSandFaceActive = true
+            }
         }
     }
 
@@ -348,8 +421,10 @@ fun FocusModeScreen(
                     animatedVisibilityScope = animatedVisibilityScope,
                     boundsTransform = { _, _ -> morphBoundsSpec },
                 )
-                .pointerInput(isDimMode) {
-                    if (isDimMode) return@pointerInput
+                .pointerInput(isDimMode, liveTimerState.isBreak) {
+                    // During Break Stage (Zen 2048 swipes!), disable root vertical-swipe-to-collapse
+                    // so downward 2048 swipes NEVER accidentally dismiss Focus Mode!
+                    if (isDimMode || liveTimerState.isBreak) return@pointerInput
                     val velocityTracker = VelocityTracker()
                     var rawDragY = 0f
                     detectVerticalDragGestures(
@@ -434,7 +509,6 @@ fun FocusModeScreen(
                     }
                 },
         ) {
-            // Interactive Awake Focus Surface
             if (!isDimMode) {
                 BoxWithConstraints(
                     modifier = Modifier
@@ -445,13 +519,43 @@ fun FocusModeScreen(
                     val isCompactHeight = maxHeight < 480.dp
                     val isLandscapeDesk = maxWidth > maxHeight && (maxWidth >= 560.dp || isCompactHeight)
 
-                    if (isLandscapeDesk) {
+                    if (liveTimerState.isBreak) {
+                        BreakStageFocusLayout(
+                            liveTimerState = liveTimerState,
+                            clock = clock,
+                            subjectAccent = subjectSlot.accent,
+                            subjectContainer = subjectSlot.container,
+                            subjectOnContainer = subjectSlot.onContainer,
+                            isAmbientPlaying = effectiveAudioState.isPlaying,
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            onCollapse = {
+                                haptic.sheetSnap()
+                                onCollapse()
+                            },
+                            onOpenSoundMixer = {
+                                interactionNonce++
+                                haptic.subtleTap()
+                                showSoundMixerSheet = true
+                            },
+                            onBackToStudy = {
+                                interactionNonce++
+                                onFinishBreak(true)
+                            },
+                            onEndBreak = {
+                                interactionNonce++
+                                onFinishBreak(false)
+                            },
+                        )
+                    } else if (isLandscapeDesk) {
                         LandscapeDeskClockLayout(
                             availableHeight = maxHeight,
                             liveTimerState = liveTimerState,
                             todayCommittedTotalMs = todayCommittedTotalMs,
                             todayKey = todayKey,
                             preferences = preferences,
+                            activeDisplayFace = activeDisplayFace,
+                            isAmbientPlaying = effectiveAudioState.isPlaying,
                             statusText = statusText,
                             showHoldStopHint = showHoldStopHint,
                             subjectAccent = subjectSlot.accent,
@@ -464,12 +568,17 @@ fun FocusModeScreen(
                                 haptic.sheetSnap()
                                 onCollapse()
                             },
+                            onOpenSoundMixer = {
+                                interactionNonce++
+                                haptic.subtleTap()
+                                showSoundMixerSheet = true
+                            },
                             onEnterDim = {
                                 haptic.subtleTap()
                                 isDimMode = true
                                 showWakePrompt = false
                             },
-                            onSelectFace = handleSelectFace,
+                            onSelectFace = handleSelectDisplayFace,
                             onTogglePauseResume = {
                                 interactionNonce++
                                 if (liveTimerState.isRunning) haptic.timerPause() else haptic.timerStart()
@@ -480,15 +589,10 @@ fun FocusModeScreen(
                                 haptic.subtleTap()
                                 showHoldStopHint = true
                             },
-                            onStartBreak = {
+                            onTakeFlowtimeBreak = {
                                 interactionNonce++
                                 haptic.modeDetent()
-                                onStartBreak()
-                            },
-                            onFinishBreak = { nextFocus ->
-                                interactionNonce++
-                                haptic.modeDetent()
-                                onFinishBreak(nextFocus)
+                                effectiveTakeFlowtimeBreak()
                             },
                         )
                     } else {
@@ -498,6 +602,8 @@ fun FocusModeScreen(
                             todayCommittedTotalMs = todayCommittedTotalMs,
                             todayKey = todayKey,
                             preferences = preferences,
+                            activeDisplayFace = activeDisplayFace,
+                            isAmbientPlaying = effectiveAudioState.isPlaying,
                             statusText = statusText,
                             showHoldStopHint = showHoldStopHint,
                             subjectAccent = subjectSlot.accent,
@@ -510,12 +616,17 @@ fun FocusModeScreen(
                                 haptic.sheetSnap()
                                 onCollapse()
                             },
+                            onOpenSoundMixer = {
+                                interactionNonce++
+                                haptic.subtleTap()
+                                showSoundMixerSheet = true
+                            },
                             onEnterDim = {
                                 haptic.subtleTap()
                                 isDimMode = true
                                 showWakePrompt = false
                             },
-                            onSelectFace = handleSelectFace,
+                            onSelectFace = handleSelectDisplayFace,
                             onTogglePauseResume = {
                                 interactionNonce++
                                 if (liveTimerState.isRunning) haptic.timerPause() else haptic.timerStart()
@@ -526,22 +637,17 @@ fun FocusModeScreen(
                                 haptic.subtleTap()
                                 showHoldStopHint = true
                             },
-                            onStartBreak = {
+                            onTakeFlowtimeBreak = {
                                 interactionNonce++
                                 haptic.modeDetent()
-                                onStartBreak()
-                            },
-                            onFinishBreak = { nextFocus ->
-                                interactionNonce++
-                                haptic.modeDetent()
-                                onFinishBreak(nextFocus)
+                                effectiveTakeFlowtimeBreak()
                             },
                         )
                     }
                 }
             }
 
-            // Burn-in-Safe Calm OLED Dim Overlay (consumes all taps until double-tap or upward swipe!)
+            // Burn-in-Safe Calm OLED Dim Overlay (consumes all taps until double-tap or upward swipe)
             AnimatedVisibility(
                 visible = isDimMode,
                 enter = fadeIn(
@@ -576,9 +682,143 @@ fun FocusModeScreen(
             }
         }
     }
+
+    if (showSoundMixerSheet) {
+        SoundMixerSheet(
+            playbackState = effectiveAudioState,
+            customSounds = effectiveCustomSounds,
+            ambientVolume = preferences.ambientVolume,
+            audioCuesEnabled = preferences.audioCuesEnabled,
+            audioImportError = effectiveAudioImportError,
+            onDismiss = { showSoundMixerSheet = false },
+            onToggleBuiltInAmbient = effectiveToggleBuiltIn,
+            onPlayCustomAmbient = effectivePlayCustom,
+            onStopAmbient = effectiveStopAmbient,
+            onSetAmbientVolume = effectiveSetAmbientVolume,
+            onImportCustomSound = effectiveImportCustom,
+            onDeleteCustomSound = effectiveDeleteCustom,
+            onClearImportError = effectiveClearImportError,
+            onAudioCuesEnabledChange = effectiveAudioCuesChange,
+        )
+    }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun BreakStageFocusLayout(
+    liveTimerState: LiveTimerState,
+    clock: MonotonicClock,
+    subjectAccent: Color,
+    subjectContainer: Color,
+    subjectOnContainer: Color,
+    isAmbientPlaying: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onCollapse: () -> Unit,
+    onOpenSoundMixer: () -> Unit,
+    onBackToStudy: () -> Unit,
+    onEndBreak: () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+    val reducedMotion = LocalPrefersReducedMotion.current
+    val morphBoundsSpec = remember(reducedMotion) {
+        StudyTrackerMotion.springMorph<Rect>().respectingReducedMotion(reducedMotion)
+    }
+
+    with(sharedTransitionScope) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // Compact Break Header: Collapse | Subject Pill | Headphones
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .tactilePressScale(pressedScale = 0.90f)
+                        .semantics { contentDescription = "Collapse to chronometer capsule" }
+                        .clickable(role = Role.Button, onClick = onCollapse),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = palette.inkSecondary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .sharedElement(
+                            sharedContentState = rememberSharedContentState(key = TimerMorphKeys.SUBJECT),
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            boundsTransform = { _, _ -> morphBoundsSpec },
+                        )
+                        .clip(shapes.pill)
+                        .background(palette.raised)
+                        .border(0.5.dp, palette.hairline, shapes.pill)
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PulsingSubjectDot(
+                        color = palette.positive,
+                        isPulsing = liveTimerState.isRunning,
+                        dotSize = 8.dp,
+                    )
+                    Text(
+                        text = liveTimerState.subjectName.ifBlank { "Break" },
+                        style = typography.sectionLabel,
+                        color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                AudioMixerIconButton(
+                    isPlaying = isAmbientPlaying,
+                    accentColor = subjectAccent,
+                    onClick = onOpenSoundMixer,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                BreakActivityView(
+                    liveTimerState = liveTimerState,
+                    clock = clock,
+                    subjectAccent = subjectAccent,
+                    subjectContainer = subjectContainer,
+                    subjectOnContainer = subjectOnContainer,
+                    onBackToStudy = onBackToStudy,
+                    onEndBreak = onEndBreak,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun PortraitFocusLayout(
     availableHeight: Dp,
@@ -586,6 +826,8 @@ private fun PortraitFocusLayout(
     todayCommittedTotalMs: Long,
     todayKey: StudyDayKey,
     preferences: UserPreferences,
+    activeDisplayFace: FocusDisplayFace,
+    isAmbientPlaying: Boolean,
     statusText: String,
     showHoldStopHint: Boolean,
     subjectAccent: Color,
@@ -595,22 +837,18 @@ private fun PortraitFocusLayout(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onCollapse: () -> Unit,
+    onOpenSoundMixer: () -> Unit,
     onEnterDim: () -> Unit,
-    onSelectFace: (TimerFaceId) -> Unit,
+    onSelectFace: (FocusDisplayFace) -> Unit,
     onTogglePauseResume: () -> Unit,
     onStop: () -> Unit,
     onShortStopTap: () -> Unit,
-    onStartBreak: () -> Unit,
-    onFinishBreak: (Boolean) -> Unit,
+    onTakeFlowtimeBreak: () -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
     val reducedMotion = LocalPrefersReducedMotion.current
-    val timerFace = preferences.activeTimerFace
-    val isCalmOledFace = timerFace == TimerFaceId.CALM_OLED_DIM
-    val dimClockTint = (if (preferences.oledDimNightAmber) NIGHT_AMBER_BASE else DIM_NEUTRAL_BASE)
-        .copy(alpha = (preferences.oledDimLuminance.coerceIn(0.15f, 0.45f) + 0.15f).coerceAtMost(0.65f))
     val morphBoundsSpec = remember(reducedMotion) {
         StudyTrackerMotion.springMorph<Rect>().respectingReducedMotion(reducedMotion)
     }
@@ -620,6 +858,7 @@ private fun PortraitFocusLayout(
     }
     val ringBoxSize = minOf(276.dp, availableHeight * 0.36f).coerceAtLeast(184.dp)
     val ringDiameter = (ringBoxSize - 28.dp).coerceAtLeast(156.dp)
+    val sandTableSize = minOf(256.dp, availableHeight * 0.33f).coerceAtLeast(172.dp)
     val subjectLabel = liveTimerState.subjectName.ifBlank { "Focus" }
 
     with(sharedTransitionScope) {
@@ -630,11 +869,11 @@ private fun PortraitFocusLayout(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar: Drag handle + Subject pill + Dim & Collapse actions + Timer Face quick-switcher
+            // Top bar: Drag handle + Collapse | Subject pill | Headphones + Moon + 4-Face Switcher
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -668,6 +907,7 @@ private fun PortraitFocusLayout(
                     Row(
                         modifier = Modifier
                             .weight(1f, fill = false)
+                            .padding(horizontal = 6.dp)
                             .sharedElement(
                                 sharedContentState = rememberSharedContentState(key = TimerMorphKeys.SUBJECT),
                                 animatedVisibilityScope = animatedVisibilityScope,
@@ -676,9 +916,9 @@ private fun PortraitFocusLayout(
                             .clip(shapes.pill)
                             .background(palette.raised)
                             .border(0.5.dp, palette.hairline, shapes.pill)
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         PulsingSubjectDot(
                             color = if (liveTimerState.isPaused) palette.warning else subjectAccent,
@@ -686,7 +926,7 @@ private fun PortraitFocusLayout(
                             dotSize = 9.dp,
                         )
                         Text(
-                            text = liveTimerState.subjectName.ifBlank { "Focus" },
+                            text = subjectLabel,
                             style = typography.sectionLabel,
                             color = palette.inkPrimary,
                             maxLines = 1,
@@ -694,95 +934,141 @@ private fun PortraitFocusLayout(
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .tactilePressScale(pressedScale = 0.90f)
-                            .semantics { contentDescription = "Enter Calm OLED Dim mode" }
-                            .clickable(role = Role.Button, onClick = onEnterDim),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bedtime,
-                            contentDescription = null,
-                            tint = palette.inkSecondary,
-                            modifier = Modifier.size(22.dp),
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AudioMixerIconButton(
+                            isPlaying = isAmbientPlaying,
+                            accentColor = subjectAccent,
+                            onClick = onOpenSoundMixer,
                         )
+
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .tactilePressScale(pressedScale = 0.90f)
+                                .semantics { contentDescription = "Enter Calm OLED Dim mode" }
+                                .clickable(role = Role.Button, onClick = onEnterDim),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = null,
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
 
-                // Crisp in-place Timer Face quick-switcher pill
+                // 4 In-Place Flagship Faces: Swiss | Ring | Flip | Sand
                 FocusTimerFaceSwitcherPill(
-                    activeFace = timerFace,
+                    activeFace = activeDisplayFace,
                     onSelectFace = onSelectFace,
                 )
             }
 
-            // Centerpiece: Optical Chronometer + Progress + Contextual Break Action
+            // Centerpiece: Selected Focus Face + Status Pill + Today Readout + Flowtime Earned Break
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
-                    .padding(vertical = 20.dp),
+                    .padding(vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = if (timerFace == TimerFaceId.CHRONOMETER_RING) {
-                        Modifier.size(ringBoxSize)
-                    } else {
-                        Modifier.fillMaxWidth()
-                    },
-                ) {
-                    if (timerFace == TimerFaceId.CHRONOMETER_RING) {
-                        LiveChronometerRingCanvas(
+                when (activeDisplayFace) {
+                    FocusDisplayFace.SWISS -> {
+                        CompositionLocalProvider(LocalDensity provides clampedClockDensity) {
+                            LiveSessionClockText(
+                                liveTimerState = liveTimerState,
+                                clock = clock,
+                                style = typography.focusHeroTimer,
+                                color = if (liveTimerState.isOvertime) palette.warning else palette.inkPrimary,
+                                showSeconds = true,
+                                textAlign = TextAlign.Center,
+                                useRollingDigits = true,
+                                dimTrailingSeconds = true,
+                                autoSizeMinFontSize = 34.sp,
+                                includeSubjectInSemantics = true,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .sharedElement(
+                                        sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
+                                        animatedVisibilityScope = animatedVisibilityScope,
+                                        boundsTransform = { _, _ -> morphBoundsSpec },
+                                    ),
+                            )
+                        }
+                    }
+
+                    FocusDisplayFace.RING -> {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(ringBoxSize),
+                        ) {
+                            LiveChronometerRingCanvas(
+                                liveTimerState = liveTimerState,
+                                clock = clock,
+                                accentColor = if (liveTimerState.isOvertime) palette.warning else subjectAccent,
+                                tickColor = palette.inkSecondary,
+                                trackColor = palette.hairline,
+                                ringDiameter = ringDiameter,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            CompositionLocalProvider(LocalDensity provides clampedClockDensity) {
+                                LiveSessionClockText(
+                                    liveTimerState = liveTimerState,
+                                    clock = clock,
+                                    style = typography.focusHeroTimer.copy(fontSize = 38.sp, lineHeight = 42.sp),
+                                    color = if (liveTimerState.isOvertime) palette.warning else palette.inkPrimary,
+                                    showSeconds = true,
+                                    textAlign = TextAlign.Center,
+                                    useRollingDigits = true,
+                                    dimTrailingSeconds = true,
+                                    autoSizeMinFontSize = 24.sp,
+                                    includeSubjectInSemantics = true,
+                                    modifier = Modifier
+                                        .padding(horizontal = 24.dp)
+                                        .sharedElement(
+                                            sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
+                                            animatedVisibilityScope = animatedVisibilityScope,
+                                            boundsTransform = { _, _ -> morphBoundsSpec },
+                                        ),
+                                )
+                            }
+                        }
+                    }
+
+                    FocusDisplayFace.FLIP -> {
+                        MechanicalFlipClockFace(
                             liveTimerState = liveTimerState,
                             clock = clock,
-                            accentColor = if (liveTimerState.isOvertime) palette.warning else subjectAccent,
-                            tickColor = palette.inkSecondary,
-                            trackColor = palette.hairline,
-                            ringDiameter = ringDiameter,
-                            modifier = Modifier.fillMaxSize(),
+                            accentColor = subjectAccent,
+                            modifier = Modifier.sharedElement(
+                                sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                boundsTransform = { _, _ -> morphBoundsSpec },
+                            ),
                         )
                     }
 
-                    CompositionLocalProvider(LocalDensity provides clampedClockDensity) {
-                        LiveSessionClockText(
+                    FocusDisplayFace.SAND -> {
+                        SandMandalaCanvas(
                             liveTimerState = liveTimerState,
                             clock = clock,
-                            style = when (timerFace) {
-                                TimerFaceId.CHRONOMETER_RING ->
-                                    typography.focusHeroTimer.copy(fontSize = 38.sp, lineHeight = 42.sp)
-                                TimerFaceId.CALM_OLED_DIM ->
-                                    typography.focusHeroTimer.copy(fontWeight = FontWeight.Light)
-                                else -> typography.focusHeroTimer
-                            },
-                            color = when {
-                                liveTimerState.isOvertime -> palette.warning
-                                isCalmOledFace -> dimClockTint
-                                else -> palette.inkPrimary
-                            },
-                            showSeconds = !(isCalmOledFace && preferences.oledDimHideSeconds),
-                            textAlign = TextAlign.Center,
-                            useRollingDigits = !isCalmOledFace,
-                            dimTrailingSeconds = !isCalmOledFace,
-                            autoSizeMinFontSize = if (timerFace == TimerFaceId.CHRONOMETER_RING) 24.sp else 34.sp,
-                            includeSubjectInSemantics = true,
-                            modifier = Modifier
-                                .padding(horizontal = if (timerFace == TimerFaceId.CHRONOMETER_RING) 24.dp else 4.dp)
-                                .sharedElement(
-                                    sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
-                                    animatedVisibilityScope = animatedVisibilityScope,
-                                    boundsTransform = { _, _ -> morphBoundsSpec },
-                                ),
+                            accentColor = subjectAccent,
+                            tableSize = sandTableSize,
+                            modifier = Modifier.sharedElement(
+                                sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                boundsTransform = { _, _ -> morphBoundsSpec },
+                            ),
                         )
                     }
                 }
 
-                // Mode / Cycle / Overtime pill
+                // Mode / Status pill
                 Box(
                     modifier = Modifier
                         .clip(shapes.pill)
@@ -809,8 +1095,8 @@ private fun PortraitFocusLayout(
                     )
                 }
 
-                // Hairline progress bar for Pomodoro / Countdown / Break
-                if (liveTimerState.targetDurationMs != null && timerFace != TimerFaceId.CHRONOMETER_RING) {
+                // Hairline progress bar for Countdown sessions
+                if (liveTimerState.targetDurationMs != null && activeDisplayFace != FocusDisplayFace.RING) {
                     LiveTargetProgressBar(
                         liveTimerState = liveTimerState,
                         clock = clock,
@@ -841,35 +1127,25 @@ private fun PortraitFocusLayout(
                     )
                 }
 
-                // Start Break button during Pomodoro Overtime (or Finish Break actions while on Break)
-                if (liveTimerState.mode == TimerMode.POMODORO && liveTimerState.isOvertime && !liveTimerState.isBreak) {
-                    FocusContextualActionPill(
-                        label = "Start Break",
+                // Flowtime Earned Break Button ("Take Break (Nm)" once >= 60s elapsed)
+                if (liveTimerState.mode == TimerMode.FLOWMODORO && !liveTimerState.isBreak) {
+                    LiveFlowtimeEarnedBreakButton(
+                        liveTimerState = liveTimerState,
+                        breakDivisor = preferences.flowtimeBreakDivisor,
+                        clock = clock,
                         accent = subjectAccent,
                         container = subjectContainer,
                         onContainer = subjectOnContainer,
-                        onClick = onStartBreak,
+                        onTakeBreak = onTakeFlowtimeBreak,
                     )
-                } else if (liveTimerState.isBreak) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FocusContextualActionPill(
-                            label = "Start Next Focus",
-                            accent = subjectAccent,
-                            container = subjectContainer,
-                            onContainer = subjectOnContainer,
-                            onClick = { onFinishBreak(true) },
-                        )
-                        FocusContextualActionPill(
-                            label = "End Break",
-                            accent = palette.hairline,
-                            container = palette.raised,
-                            onContainer = palette.inkSecondary,
-                            onClick = { onFinishBreak(false) },
-                        )
-                    }
+                } else if (liveTimerState.isOvertime && !liveTimerState.isBreak) {
+                    FocusContextualActionPill(
+                        label = "Take Break",
+                        accent = subjectAccent,
+                        container = subjectContainer,
+                        onContainer = subjectOnContainer,
+                        onClick = onTakeFlowtimeBreak,
+                    )
                 }
             }
 
@@ -877,9 +1153,9 @@ private fun PortraitFocusLayout(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 24.dp),
+                    .padding(top = 8.dp, bottom = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
                     modifier = Modifier.height(18.dp),
@@ -957,9 +1233,50 @@ private fun PortraitFocusLayout(
 }
 
 @Composable
+private fun AudioMixerIconButton(
+    isPlaying: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .tactilePressScale(pressedScale = 0.90f)
+            .semantics {
+                contentDescription = if (isPlaying) {
+                    "Open Focus Soundscape mixer, ambient sound playing"
+                } else {
+                    "Open Focus Soundscape mixer"
+                }
+            }
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Headphones,
+            contentDescription = null,
+            tint = if (isPlaying) accentColor else palette.inkSecondary,
+            modifier = Modifier.size(22.dp),
+        )
+        if (isPlaying) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 11.dp, end = 10.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(accentColor),
+            )
+        }
+    }
+}
+
+@Composable
 private fun FocusTimerFaceSwitcherPill(
-    activeFace: TimerFaceId,
-    onSelectFace: (TimerFaceId) -> Unit,
+    activeFace: FocusDisplayFace,
+    onSelectFace: (FocusDisplayFace) -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
@@ -979,8 +1296,8 @@ private fun FocusTimerFaceSwitcherPill(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FOCUS_FACE_OPTIONS.forEach { (faceId, label) ->
-            val isSelected = activeFace == faceId
+        FocusDisplayFace.entries.forEach { face ->
+            val isSelected = activeFace == face
             val bgColor by animateColorAsState(
                 targetValue = if (isSelected) palette.interactive else Color.Transparent,
                 animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
@@ -999,19 +1316,19 @@ private fun FocusTimerFaceSwitcherPill(
                     .background(bgColor)
                     .semantics {
                         selected = isSelected
-                        contentDescription = "$label timer face"
+                        contentDescription = "${face.label} timer face"
                     }
                     .clickable(
                         role = Role.Tab,
-                        onClickLabel = "Switch to $label timer face",
+                        onClickLabel = "Switch to ${face.label} timer face",
                     ) {
-                        if (!isSelected) onSelectFace(faceId)
+                        if (!isSelected) onSelectFace(face)
                     }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = label,
+                    text = face.label,
                     style = typography.caption,
                     color = textColor,
                     maxLines = 1,
@@ -1031,6 +1348,8 @@ private fun LandscapeDeskClockLayout(
     todayCommittedTotalMs: Long,
     todayKey: StudyDayKey,
     preferences: UserPreferences,
+    activeDisplayFace: FocusDisplayFace,
+    isAmbientPlaying: Boolean,
     statusText: String,
     showHoldStopHint: Boolean,
     subjectAccent: Color,
@@ -1040,20 +1359,17 @@ private fun LandscapeDeskClockLayout(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onCollapse: () -> Unit,
+    onOpenSoundMixer: () -> Unit,
     onEnterDim: () -> Unit,
-    onSelectFace: (TimerFaceId) -> Unit,
+    onSelectFace: (FocusDisplayFace) -> Unit,
     onTogglePauseResume: () -> Unit,
     onStop: () -> Unit,
     onShortStopTap: () -> Unit,
-    onStartBreak: () -> Unit,
-    onFinishBreak: (Boolean) -> Unit,
+    onTakeFlowtimeBreak: () -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val reducedMotion = LocalPrefersReducedMotion.current
-    val isCalmOledFace = preferences.activeTimerFace == TimerFaceId.CALM_OLED_DIM
-    val dimClockTint = (if (preferences.oledDimNightAmber) NIGHT_AMBER_BASE else DIM_NEUTRAL_BASE)
-        .copy(alpha = (preferences.oledDimLuminance.coerceIn(0.15f, 0.45f) + 0.15f).coerceAtMost(0.65f))
     val morphBoundsSpec = remember(reducedMotion) {
         StudyTrackerMotion.springMorph<Rect>().respectingReducedMotion(reducedMotion)
     }
@@ -1075,6 +1391,7 @@ private fun LandscapeDeskClockLayout(
         availableHeight < 430.dp -> typography.deskHeroTimer.copy(fontSize = 70.sp, lineHeight = 74.sp)
         else -> typography.deskHeroTimer
     }
+    val landscapeSandSize = (availableHeight * 0.56f).coerceIn(148.dp, 224.dp)
 
     with(sharedTransitionScope) {
         Row(
@@ -1084,7 +1401,7 @@ private fun LandscapeDeskClockLayout(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Wide horizontal Desk Clock focal zone (scroll-safe at compact height + 1.5x font scale)
+            // Wide horizontal Desk Clock focal zone
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -1128,28 +1445,57 @@ private fun LandscapeDeskClockLayout(
 
                 Spacer(modifier = Modifier.height(clockSpacer))
 
-                CompositionLocalProvider(LocalDensity provides clampedDeskDensity) {
-                    LiveSessionClockText(
-                        liveTimerState = liveTimerState,
-                        clock = clock,
-                        style = adaptedDeskStyle,
-                        color = when {
-                            liveTimerState.isOvertime -> palette.warning
-                            isCalmOledFace -> dimClockTint
-                            else -> palette.inkPrimary
-                        },
-                        showSeconds = !(isCalmOledFace && preferences.oledDimHideSeconds),
-                        textAlign = TextAlign.Center,
-                        useRollingDigits = !isCalmOledFace,
-                        dimTrailingSeconds = !isCalmOledFace,
-                        autoSizeMinFontSize = 36.sp,
-                        includeSubjectInSemantics = true,
-                        modifier = Modifier.sharedElement(
-                            sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
-                            animatedVisibilityScope = animatedVisibilityScope,
-                            boundsTransform = { _, _ -> morphBoundsSpec },
-                        ),
-                    )
+                when (activeDisplayFace) {
+                    FocusDisplayFace.FLIP -> {
+                        MechanicalFlipClockFace(
+                            liveTimerState = liveTimerState,
+                            clock = clock,
+                            accentColor = subjectAccent,
+                            isCompactLandscape = true,
+                            modifier = Modifier.sharedElement(
+                                sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                boundsTransform = { _, _ -> morphBoundsSpec },
+                            ),
+                        )
+                    }
+
+                    FocusDisplayFace.SAND -> {
+                        SandMandalaCanvas(
+                            liveTimerState = liveTimerState,
+                            clock = clock,
+                            accentColor = subjectAccent,
+                            tableSize = landscapeSandSize,
+                            showPatternSelector = !isTightCompactHeight,
+                            modifier = Modifier.sharedElement(
+                                sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                boundsTransform = { _, _ -> morphBoundsSpec },
+                            ),
+                        )
+                    }
+
+                    else -> {
+                        CompositionLocalProvider(LocalDensity provides clampedDeskDensity) {
+                            LiveSessionClockText(
+                                liveTimerState = liveTimerState,
+                                clock = clock,
+                                style = adaptedDeskStyle,
+                                color = if (liveTimerState.isOvertime) palette.warning else palette.inkPrimary,
+                                showSeconds = true,
+                                textAlign = TextAlign.Center,
+                                useRollingDigits = true,
+                                dimTrailingSeconds = true,
+                                autoSizeMinFontSize = 36.sp,
+                                includeSubjectInSemantics = true,
+                                modifier = Modifier.sharedElement(
+                                    sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    boundsTransform = { _, _ -> morphBoundsSpec },
+                                ),
+                            )
+                        }
+                    }
                 }
 
                 if (liveTimerState.targetDurationMs != null) {
@@ -1200,21 +1546,23 @@ private fun LandscapeDeskClockLayout(
                         }
                     }
 
-                    if (liveTimerState.mode == TimerMode.POMODORO && liveTimerState.isOvertime && !liveTimerState.isBreak) {
-                        FocusContextualActionPill(
-                            label = "Start Break",
+                    if (liveTimerState.mode == TimerMode.FLOWMODORO && !liveTimerState.isBreak) {
+                        LiveFlowtimeEarnedBreakButton(
+                            liveTimerState = liveTimerState,
+                            breakDivisor = preferences.flowtimeBreakDivisor,
+                            clock = clock,
                             accent = subjectAccent,
                             container = subjectContainer,
                             onContainer = subjectOnContainer,
-                            onClick = onStartBreak,
+                            onTakeBreak = onTakeFlowtimeBreak,
                         )
-                    } else if (liveTimerState.isBreak) {
+                    } else if (liveTimerState.isOvertime && !liveTimerState.isBreak) {
                         FocusContextualActionPill(
-                            label = "Next Focus",
+                            label = "Take Break",
                             accent = subjectAccent,
                             container = subjectContainer,
                             onContainer = subjectOnContainer,
-                            onClick = { onFinishBreak(true) },
+                            onClick = onTakeFlowtimeBreak,
                         )
                     }
                 }
@@ -1222,7 +1570,7 @@ private fun LandscapeDeskClockLayout(
 
             Spacer(modifier = Modifier.width(16.dp))
 
-            // Compact trailing vertical Desk Clock control rail (verticalScroll prevents clipping < 300dp)
+            // Compact trailing vertical Desk Clock control rail
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -1304,7 +1652,13 @@ private fun LandscapeDeskClockLayout(
                     )
                 }
 
-                // Cycle Timer Face in Landscape rail
+                AudioMixerIconButton(
+                    isPlaying = isAmbientPlaying,
+                    accentColor = subjectAccent,
+                    onClick = onOpenSoundMixer,
+                )
+
+                // Cycle Timer Face in Landscape rail (Swiss -> Ring -> Flip -> Sand)
                 Box(
                     modifier = Modifier
                         .size(48.dp)
@@ -1315,8 +1669,8 @@ private fun LandscapeDeskClockLayout(
                             role = Role.Button,
                             onClickLabel = "Switch timer face",
                         ) {
-                            val idx = FOCUS_FACE_OPTIONS.indexOfFirst { it.first == preferences.activeTimerFace }
-                            val nextFace = FOCUS_FACE_OPTIONS[(idx + 1) % FOCUS_FACE_OPTIONS.size].first
+                            val entries = FocusDisplayFace.entries
+                            val nextFace = entries[(activeDisplayFace.ordinal + 1) % entries.size]
                             onSelectFace(nextFace)
                         },
                     contentAlignment = Alignment.Center,
@@ -1392,14 +1746,6 @@ private fun FocusContextualActionPill(
 
 /**
  * Burn-in-safe pure `#000000` Calm OLED Dim Mode overlay.
- *
- * - Pure `#000000` background strictly enforced (zero ambient aura, zero rolling animations).
- * - Deterministic 12-point elliptical orbital drift (`±12.dp` X / `±16.dp` Y) on minute rollovers
- *   via draw-phase [graphicsLayer] (`1px / 120s` under Reduced Motion).
- * - Tunable luminance (`0.15..0.45`) or warm Night Amber tint.
- * - Honors `oledDimHideSeconds` (`HH:MM` 1/60Hz redraws).
- * - Accidental-tap-safe wake: first tap reveals `"Tap again to wake"` for `2.5s`; second tap or
- *   upward swipe wakes cleanly without touching timer controls.
  */
 @Composable
 private fun CalmOledDimOverlay(
@@ -1422,7 +1768,6 @@ private fun CalmOledDimOverlay(
     val driftXPx = remember { Animatable(0f) }
     val driftYPx = remember { Animatable(0f) }
 
-    // Deterministic minute-rollover 12-point orbital anti-burn-in drift (draw-phase only)
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) {
             var idx = 0

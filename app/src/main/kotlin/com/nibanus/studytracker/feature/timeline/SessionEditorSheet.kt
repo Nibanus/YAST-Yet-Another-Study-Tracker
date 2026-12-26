@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -72,7 +73,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -87,9 +90,11 @@ import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
+import com.nibanus.studytracker.data.StudyTrackerRepository
 import com.nibanus.studytracker.ui.formatSpokenDuration
 import com.nibanus.studytracker.core.model.DayBoundarySplitter
 import com.nibanus.studytracker.core.model.DurationFormatter
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.PauseSpan
 import com.nibanus.studytracker.core.model.SessionPause
 import com.nibanus.studytracker.core.model.SessionWithDetails
@@ -97,11 +102,16 @@ import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.SubTopic
 import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.Tag
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToLong
+import kotlinx.coroutines.launch
 
 private const val MS_PER_MINUTE = 60_000L
 
@@ -129,6 +139,19 @@ private enum class ActiveTimePickerField {
     START,
     END,
 }
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface SessionEditorRepositoryEntryPoint {
+    fun repository(): StudyTrackerRepository
+}
+
+/**
+ * Pure toggle helper for the optional 3-pill [FocusFeel] selector: tapping the active pill
+ * clears the feel back to `null`.
+ */
+internal fun toggleFocusFeelSelection(current: FocusFeel?, tapped: FocusFeel): FocusFeel? =
+    if (current == tapped) null else tapped
 
 /**
  * Non-blurred elevated [ModalBottomSheet] supporting all 3 session-editing workflows
@@ -175,6 +198,7 @@ fun SessionEditorSheet(
         secondHalfSubjectId: String?,
     ) -> Boolean,
     onDeleteSession: (sessionId: String) -> Unit,
+    onUpdateFocusFeel: (suspend (sessionId: String, focusFeel: FocusFeel?) -> Unit)? = null,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
@@ -182,6 +206,21 @@ fun SessionEditorSheet(
     val haptic = LocalHapticEngine.current
     val reducedMotion = LocalPrefersReducedMotion.current
     val stackTimeBoundaries = LocalDensity.current.fontScale >= 1.3f
+    val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val isInspection = LocalInspectionMode.current
+    val repository = remember(context, isInspection) {
+        if (isInspection) {
+            null
+        } else {
+            runCatching {
+                EntryPointAccessors.fromApplication(
+                    context.applicationContext,
+                    SessionEditorRepositoryEntryPoint::class.java,
+                ).repository()
+            }.getOrNull()
+        }
+    }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -251,7 +290,11 @@ fun SessionEditorSheet(
     var startLogicalMin by rememberSaveable { mutableIntStateOf(initialStartMin) }
     var endLogicalMin by rememberSaveable { mutableIntStateOf(initialEndMin) }
     var hasEditedTimes by rememberSaveable { mutableStateOf(false) }
+    var selectedFocusFeel by rememberSaveable(existingSession?.id) {
+        mutableStateOf(existingSession?.focusFeel)
+    }
     var note by rememberSaveable { mutableStateOf(existingSession?.note.orEmpty()) }
+    var isSaving by remember { mutableStateOf(false) }
     var validationMessage by remember { mutableStateOf<String?>(null) }
     var activeTimePickerField by remember { mutableStateOf<ActiveTimePickerField?>(null) }
 
@@ -813,7 +856,89 @@ fun SessionEditorSheet(
                         }
                     }
 
-                    // 5. Note
+                    // 5. Optional Focus Feel Selector (Deep | Steady | Scattered — tap active to clear)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Focus Feel",
+                                style = typography.title,
+                                color = palette.inkPrimary,
+                            )
+                            Text(
+                                text = selectedFocusFeel?.let { "${it.label} · tap to clear" } ?: "Optional",
+                                style = typography.caption,
+                                color = when (selectedFocusFeel) {
+                                    FocusFeel.DEEP -> palette.positive
+                                    FocusFeel.STEADY -> palette.accent
+                                    FocusFeel.SCATTERED -> palette.warning
+                                    null -> palette.inkTertiary
+                                },
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FocusFeel.entries.forEach { feel ->
+                                val isSelected = selectedFocusFeel == feel
+                                val feelTint = when (feel) {
+                                    FocusFeel.DEEP -> palette.positive
+                                    FocusFeel.STEADY -> palette.accent
+                                    FocusFeel.SCATTERED -> palette.warning
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(shapes.chip)
+                                        .background(
+                                            if (isSelected) {
+                                                feelTint.copy(alpha = if (palette.isDark) 0.22f else 0.14f)
+                                            } else {
+                                                palette.interactive.copy(alpha = 0.48f)
+                                            },
+                                        )
+                                        .border(
+                                            width = if (isSelected) 1.dp else 0.5.dp,
+                                            color = if (isSelected) feelTint else palette.hairline,
+                                            shape = shapes.chip,
+                                        )
+                                        .tactilePressScale(pressedScale = 0.96f)
+                                        .semantics {
+                                            selected = isSelected
+                                            contentDescription = if (isSelected) {
+                                                "${feel.label} focus feel selected, tap to clear"
+                                            } else {
+                                                "Mark session feel as ${feel.label}"
+                                            }
+                                        }
+                                        .clickable(role = Role.Checkbox) {
+                                            val next = toggleFocusFeelSelection(selectedFocusFeel, feel)
+                                            selectedFocusFeel = next
+                                            haptic.modeDetent()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = feel.label,
+                                        style = typography.label,
+                                        color = if (isSelected) feelTint else palette.inkSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 6. Note
                     OutlinedTextField(
                         value = note,
                         onValueChange = { if (it.length <= 240) note = it },
@@ -848,42 +973,100 @@ fun SessionEditorSheet(
                         ),
                     )
 
-                    // 6. Primary Save + Optional Delete
+                    // 7. Primary Save + Optional Delete
                     Button(
                         onClick = {
+                            if (isSaving) return@Button
                             if (editValidationError != null) {
                                 haptic.actionRejected()
                                 validationMessage = editValidationError
                                 return@Button
                             }
                             haptic.subtleTap()
-                            val dispatched = if (existingSession == null) {
-                                onAddManualSession(
-                                    selectedSubjectId,
-                                    selectedSubTopicId,
-                                    selectedTagIds,
-                                    computedStartUtcMs,
-                                    computedEndUtcMs,
-                                    note.trim().takeIf { it.isNotEmpty() },
-                                )
+                            val trimmedNote = note.trim().takeIf { it.isNotEmpty() }
+                            if (existingSession == null) {
+                                if (selectedFocusFeel != null && repository != null) {
+                                    isSaving = true
+                                    coroutineScope.launch {
+                                        runCatching {
+                                            val createdIds = repository.addManualSession(
+                                                subjectId = selectedSubjectId,
+                                                subTopicId = selectedSubTopicId,
+                                                tagIds = selectedTagIds,
+                                                startUtcMs = computedStartUtcMs,
+                                                endUtcMs = computedEndUtcMs,
+                                                note = trimmedNote,
+                                                zoneId = zoneId,
+                                            )
+                                            for (createdId in createdIds) {
+                                                if (onUpdateFocusFeel != null) {
+                                                    onUpdateFocusFeel(createdId, selectedFocusFeel)
+                                                } else {
+                                                    repository.updateSessionFocusFeel(createdId, selectedFocusFeel)
+                                                }
+                                            }
+                                        }.onSuccess {
+                                            isSaving = false
+                                            onDismiss()
+                                        }.onFailure { err ->
+                                            isSaving = false
+                                            haptic.actionRejected()
+                                            validationMessage = err.message ?: "Unable to log manual session"
+                                        }
+                                    }
+                                } else {
+                                    val dispatched = onAddManualSession(
+                                        selectedSubjectId,
+                                        selectedSubTopicId,
+                                        selectedTagIds,
+                                        computedStartUtcMs,
+                                        computedEndUtcMs,
+                                        trimmedNote,
+                                    )
+                                    if (dispatched) onDismiss()
+                                }
+                            } else if (selectedFocusFeel != existingSession.focusFeel && (onUpdateFocusFeel != null || repository != null)) {
+                                // Persist updated focusFeel before onEditSession so SessionEditCalculator
+                                // reads and preserves the new feel atomically across all split pieces.
+                                isSaving = true
+                                coroutineScope.launch {
+                                    runCatching {
+                                        if (onUpdateFocusFeel != null) {
+                                            onUpdateFocusFeel(existingSession.id, selectedFocusFeel)
+                                        } else {
+                                            repository?.updateSessionFocusFeel(existingSession.id, selectedFocusFeel)
+                                        }
+                                    }
+                                    val dispatched = onEditSession(
+                                        existingSession.id,
+                                        selectedSubjectId,
+                                        selectedSubTopicId,
+                                        selectedTagIds,
+                                        computedStartUtcMs,
+                                        computedEndUtcMs,
+                                        trimmedNote,
+                                    )
+                                    isSaving = false
+                                    if (dispatched) onDismiss()
+                                }
                             } else {
-                                onEditSession(
+                                val dispatched = onEditSession(
                                     existingSession.id,
                                     selectedSubjectId,
                                     selectedSubTopicId,
                                     selectedTagIds,
                                     computedStartUtcMs,
                                     computedEndUtcMs,
-                                    note.trim().takeIf { it.isNotEmpty() },
+                                    trimmedNote,
                                 )
+                                if (dispatched) onDismiss()
                             }
-                            if (dispatched) onDismiss()
                         },
-                        enabled = editValidationError == null,
+                        enabled = editValidationError == null && !isSaving,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
-                            .tactilePressScale(enabled = editValidationError == null),
+                            .tactilePressScale(enabled = editValidationError == null && !isSaving),
                         shape = shapes.control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.accent,

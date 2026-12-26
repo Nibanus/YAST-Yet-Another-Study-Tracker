@@ -170,6 +170,7 @@ class TimerEngine @Inject constructor(
 
         lastSubjectForBreak = subject
         lastPomodoroCycleIndex = cycleIndex
+        persistence.setLastStudiedSubjectId(subject.id)
         applyActiveRuntimeLocked(newRuntime, persist = true, syncService = true)
         _liveState.value
     }
@@ -410,9 +411,119 @@ class TimerEngine @Inject constructor(
     }
 
     /**
-     * Finishes an active Pomodoro break. Break time is never saved to `study_sessions`.
-     * When [startNextFocus] is `true`, immediately starts the next Pomodoro focus session for the
-     * same subject.
+     * Atomically commits the active Flowtime focus session (saving/discarding per
+     * `minSessionDiscardSec` and rebuilding rollups), computes the proportional earned break
+     * duration via `prefs.flowtimeBreakDivisor` (`3..6`, minimum `60s` when `>= 60s` studied),
+     * and transitions seamlessly into a Flowtime break countdown (emitting
+     * [TimerEvent.WarningBeforeEnd] + [TimerEvent.BreakCompleted] as it completes).
+     */
+    suspend fun takeFlowtimeBreak(): LiveTimerState = mutex.withLock {
+        val current = runtime ?: return@withLock _liveState.value
+        val prevState = current.activeState
+        if (prevState.isBreak) return@withLock _liveState.value
+
+        val prefs = persistence.getUserPreferences()
+        val nowElapsed = clock.elapsedRealtimeMs()
+        val nowWallUtc = clock.currentWallUtcMs()
+        val zoneId = clock.systemZoneId()
+
+        val earnedBreakMs = _liveState.value
+            .computeEarnedBreakMs(nowElapsedMs = nowElapsed, divisor = prefs.flowtimeBreakDivisor)
+            .coerceAtLeast(1_000L)
+
+        val nextCycleIndex = prevState.pomodoroCycleIndex + 1
+        val finalization = prepareFinalization(
+            runtime = current,
+            nowElapsedMs = nowElapsed,
+            nowWallUtcMs = nowWallUtc,
+            prefs = prefs,
+            discardOverride = false,
+            capAtTarget = false,
+        )
+
+        val breakState = ActiveTimerState(
+            sessionId = UuidV7.generate(),
+            splitGroupId = null,
+            subjectId = prevState.subjectId,
+            subTopicId = null,
+            todoId = null,
+            tagIds = emptyList(),
+            timerMode = TimerMode.FLOWMODORO,
+            status = TimerStatus.RUNNING,
+            isBreak = true,
+            isOvertime = false,
+            sessionStartUtcMs = nowWallUtc,
+            segmentStartUtcMs = nowWallUtc,
+            segmentStartElapsedMs = nowElapsed,
+            accumulatedActiveMs = 0L,
+            accumulatedPausedMs = 0L,
+            pauseCount = 0,
+            currentBlockMs = 0L,
+            longestBlockMs = 0L,
+            targetDurationMs = earnedBreakMs,
+            pomodoroCycleIndex = nextCycleIndex,
+            bootCount = bootCountProvider.currentBootCount(),
+            lastCheckpointUtcMs = nowWallUtc,
+            lastCheckpointElapsedMs = nowElapsed,
+            shutdownDetectedUtcMs = null,
+            timezoneId = zoneId.id,
+            dayResetMinutes = prefs.dayResetMinutes,
+        )
+
+        val breakRuntime = ActiveRuntime(
+            activeState = breakState,
+            pauses = emptyList(),
+            subjectName = current.subjectName,
+            subjectColorSlot = current.subjectColorSlot,
+            subjectColorHex = current.subjectColorHex,
+            priorSplitActiveMs = 0L,
+            allowOvertime = false,
+            warningEmitted = false,
+        )
+        val breakSnapshot = ActiveTimerSnapshot(state = breakState, pauses = emptyList())
+
+        cancelScheduledJobsLocked()
+        runtime = breakRuntime
+        _liveState.value = breakRuntime.toLiveTimerState()
+
+        when (finalization) {
+            is PreparedFinalization.ToSave -> {
+                persistence.commitFinalizedSessions(
+                    sessions = finalization.materialized.sessions,
+                    pauses = finalization.materialized.pauses,
+                    tagIdsBySessionId = finalization.materialized.tagIdsBySessionId,
+                    affectedDayKeys = finalization.materialized.affectedDayKeys,
+                    dayResetMinutes = prevState.dayResetMinutes,
+                    pauseGraceMs = prefs.pauseMergeGraceMs,
+                    nowUtcMs = nowWallUtc,
+                    clearActiveTimer = false,
+                    nextActiveTimer = breakSnapshot,
+                )
+            }
+            is PreparedFinalization.ToDiscard -> {
+                persistence.saveActiveTimer(breakState, emptyList())
+            }
+        }
+
+        lastSubjectForBreak = persistence.getSubject(prevState.subjectId)
+            ?: Subject(
+                id = prevState.subjectId,
+                name = current.subjectName,
+                colorSlotIndex = current.subjectColorSlot,
+                colorHex = current.subjectColorHex,
+                createdAtMs = 0L,
+                updatedAtMs = 0L,
+            )
+        lastPomodoroCycleIndex = nextCycleIndex
+        scheduleJobsForRuntimeLocked(breakRuntime)
+        serviceController.syncService(_liveState.value)
+        _liveState.value
+    }
+
+    /**
+     * Finishes an active break (Flowtime or legacy Pomodoro). Break time is never saved to
+     * `study_sessions`. When [startNextFocus] is `true`, immediately starts the next focus session
+     * for the same subject in the break's timer mode.
      */
     suspend fun finishBreak(startNextFocus: Boolean = false): LiveTimerState = mutex.withLock {
         val current = runtime
@@ -423,6 +534,7 @@ class TimerEngine @Inject constructor(
         val subjectId = current.activeState.subjectId
         val cycleIndex = current.activeState.pomodoroCycleIndex
         val subjectName = current.subjectName
+        val breakMode = current.activeState.timerMode
 
         cancelScheduledJobsLocked()
         runtime = null
@@ -441,7 +553,7 @@ class TimerEngine @Inject constructor(
             return@withLock LiveTimerState.IDLE
         }
 
-        // Start next Pomodoro focus cycle immediately on the same subject.
+        // Start next focus cycle immediately on the same subject.
         val subject = persistence.getSubject(subjectId)
             ?: Subject(
                 id = subjectId,
@@ -455,19 +567,26 @@ class TimerEngine @Inject constructor(
         val nowElapsed = clock.elapsedRealtimeMs()
         val nowWallUtc = clock.currentWallUtcMs()
         val zoneId = clock.systemZoneId()
+        val nextFocusMode = if (breakMode == TimerMode.POMODORO) TimerMode.POMODORO else TimerMode.FLOWMODORO
+        val nextTargetMs = if (nextFocusMode == TimerMode.POMODORO) {
+            prefs.pomodoroFocusMin.toLong() * 60_000L
+        } else {
+            null
+        }
+        val nextAllowOvertime = nextFocusMode == TimerMode.POMODORO && prefs.pomodoroAutoOvertime
 
         val focusState = ActiveTimerState(
             sessionId = UuidV7.generate(),
             splitGroupId = null,
             subjectId = subject.id,
-            timerMode = TimerMode.POMODORO,
+            timerMode = nextFocusMode,
             status = TimerStatus.RUNNING,
             isBreak = false,
             isOvertime = false,
             sessionStartUtcMs = nowWallUtc,
             segmentStartUtcMs = nowWallUtc,
             segmentStartElapsedMs = nowElapsed,
-            targetDurationMs = prefs.pomodoroFocusMin.toLong() * 60_000L,
+            targetDurationMs = nextTargetMs,
             pomodoroCycleIndex = cycleIndex,
             bootCount = bootCountProvider.currentBootCount(),
             lastCheckpointUtcMs = nowWallUtc,
@@ -483,8 +602,9 @@ class TimerEngine @Inject constructor(
             subjectColorSlot = subject.colorSlotIndex,
             subjectColorHex = subject.colorHex,
             priorSplitActiveMs = 0L,
-            allowOvertime = prefs.pomodoroAutoOvertime,
+            allowOvertime = nextAllowOvertime,
         )
+        persistence.setLastStudiedSubjectId(subject.id)
         applyActiveRuntimeLocked(focusRuntime, persist = true, syncService = true)
         _liveState.value
     }
@@ -1123,6 +1243,7 @@ class TimerEngine @Inject constructor(
 
         lastSubjectForBreak = newSubject
         lastPomodoroCycleIndex = 0
+        persistence.setLastStudiedSubjectId(newSubject.id)
         scheduleJobsForRuntimeLocked(newRuntime)
         serviceController.syncService(_liveState.value)
 
@@ -1196,6 +1317,7 @@ class TimerEngine @Inject constructor(
         )
         lastSubjectForBreak = subject
         lastPomodoroCycleIndex = 0
+        persistence.setLastStudiedSubjectId(subject.id)
         applyActiveRuntimeLocked(newRuntime, persist = true, syncService = true)
         return _liveState.value
     }
@@ -1321,7 +1443,26 @@ class TimerEngine @Inject constructor(
                         handleTargetReachedLocked(active)
                         return@launch
                     }
-                    remaining
+
+                    val prefs = persistence.getUserPreferences()
+                    val warningMs = prefs.warningCueBeforeEndSec.toLong() * 1_000L
+                    if (!active.warningEmitted && warningMs > 0L && targetMs > warningMs) {
+                        val timeUntilWarning = remaining - warningMs
+                        if (timeUntilWarning <= 0L) {
+                            runtime = active.copy(warningEmitted = true)
+                            _events.tryEmit(
+                                TimerEvent.WarningBeforeEnd(
+                                    remainingMs = remaining,
+                                    isBreak = s.isBreak,
+                                ),
+                            )
+                            remaining
+                        } else {
+                            timeUntilWarning
+                        }
+                    } else {
+                        remaining
+                    }
                 }
                 delay(delayMs.coerceAtLeast(1L))
             }
@@ -1782,6 +1923,7 @@ class TimerEngine @Inject constructor(
         val subjectColorHex: String,
         val priorSplitActiveMs: Long,
         val allowOvertime: Boolean,
+        val warningEmitted: Boolean = false,
     )
 
     private data class MaterializedSessions(

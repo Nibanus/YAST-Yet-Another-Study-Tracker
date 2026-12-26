@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -208,7 +207,9 @@ fun MainAppShell(
                 is TimerEvent.TargetCompleted,
                 is TimerEvent.BreakCompleted,
                 -> haptic.goalReached()
-                is TimerEvent.DayBoundarySplit -> Unit
+                is TimerEvent.DayBoundarySplit,
+                is TimerEvent.WarningBeforeEnd,
+                -> Unit
             }
         }
     }
@@ -273,10 +274,15 @@ fun MainAppShell(
     }
 
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.ground),
+        modifier = Modifier.fillMaxSize(),
     ) {
+        RootBackgroundLayer(
+            wallpaperPath = todayUiState.preferences.wallpaperPath,
+            scrimAlpha = todayUiState.preferences.wallpaperScrimAlpha,
+            groundColor = palette.ground,
+            modifier = Modifier.fillMaxSize(),
+        )
+
         val adaptiveLayout = remember(maxWidth, maxHeight) {
             computeStudyAdaptiveLayout(maxWidth = maxWidth, maxHeight = maxHeight)
         }

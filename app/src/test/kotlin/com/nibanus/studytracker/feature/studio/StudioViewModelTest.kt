@@ -6,10 +6,13 @@ import com.nibanus.studytracker.core.database.export.ExportStats
 import com.nibanus.studytracker.core.database.export.RestoreErrorCode
 import com.nibanus.studytracker.core.database.export.RestoreResult
 import com.nibanus.studytracker.core.model.ActiveSegment
+import com.nibanus.studytracker.core.model.CustomSound
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailyDurationBucket
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.SessionWithDetails
@@ -22,6 +25,7 @@ import com.nibanus.studytracker.core.model.ThemeAppearanceMode
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
+import com.nibanus.studytracker.core.model.analytics.PlannedChapterItem
 import com.nibanus.studytracker.core.model.theme.OklchContrastSolver
 import com.nibanus.studytracker.core.model.theme.StarterThemes
 import com.nibanus.studytracker.core.model.theme.ThemeCodec
@@ -30,12 +34,19 @@ import com.nibanus.studytracker.core.model.theme.ThemeDensity
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import com.nibanus.studytracker.core.model.theme.ThemeTypographyPairing
 import com.nibanus.studytracker.data.StudyTrackerRepository
+import com.nibanus.studytracker.ui.WallpaperImageStore
+import com.nibanus.studytracker.ui.WallpaperStorage
+import com.nibanus.studytracker.ui.computeWallpaperInSampleSize
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -443,6 +454,177 @@ class StudioViewModelTest {
         // Draft was not corrupted by oversized import
         assertThat(vm.uiState.value.draftSpec.name).isEqualTo("Streamed Kyoto")
     }
+
+    @Test
+    fun wallpaperScrimClamping_andImportClearFlow_enforcesBoundsAndCleansStorage() = runTest {
+        val repo = FakeStudioRepository()
+        val fakeWallpaperStore = FakeWallpaperStorage(
+            nextImportResult = Result.success("/app/files/wallpapers/active_wallpaper_1001.jpg"),
+        )
+        val vm = StudioViewModel(repo, fakeWallpaperStore, testDispatcher)
+        runCurrent()
+
+        // 1. Import photo persists saved path cleanly
+        vm.importWallpaper { ByteArrayInputStream(byteArrayOf(1, 2, 3)) }
+        runCurrent()
+        assertThat(repo.prefsFlow.value.wallpaperPath)
+            .isEqualTo("/app/files/wallpapers/active_wallpaper_1001.jpg")
+        assertThat(vm.uiState.value.isImportingWallpaper).isFalse()
+        assertThat(vm.uiState.value.wallpaperError).isNull()
+
+        // 2. Scrim alpha clamps strictly to [0.35f, 0.90f] (and NaN falls back safely)
+        vm.setWallpaperScrimAlpha(0.99f)
+        runCurrent()
+        assertThat(repo.prefsFlow.value.wallpaperScrimAlpha)
+            .isWithin(0.001f).of(StudioViewModel.MAX_WALLPAPER_SCRIM_ALPHA)
+
+        vm.setWallpaperScrimAlpha(0.10f)
+        runCurrent()
+        assertThat(repo.prefsFlow.value.wallpaperScrimAlpha)
+            .isWithin(0.001f).of(StudioViewModel.MIN_WALLPAPER_SCRIM_ALPHA)
+
+        vm.setWallpaperScrimAlpha(0.62f)
+        runCurrent()
+        assertThat(repo.prefsFlow.value.wallpaperScrimAlpha).isWithin(0.001f).of(0.62f)
+
+        vm.setWallpaperScrimAlpha(Float.NaN)
+        runCurrent()
+        assertThat(repo.prefsFlow.value.wallpaperScrimAlpha).isWithin(0.001f).of(0.65f)
+
+        // 3. Import error reports inline message without wiping active wallpaper
+        fakeWallpaperStore.nextImportResult = Result.failure(IllegalArgumentException("Not a valid image"))
+        vm.importWallpaper { ByteArrayInputStream(byteArrayOf(0)) }
+        runCurrent()
+        assertThat(vm.uiState.value.wallpaperError).contains("Not a valid image")
+        assertThat(repo.prefsFlow.value.wallpaperPath)
+            .isEqualTo("/app/files/wallpapers/active_wallpaper_1001.jpg")
+
+        vm.clearWallpaperError()
+        assertThat(vm.uiState.value.wallpaperError).isNull()
+
+        // 4. Clear removes preference and cleans local file via storage
+        vm.clearWallpaper()
+        runCurrent()
+        assertThat(repo.prefsFlow.value.wallpaperPath).isNull()
+        assertThat(fakeWallpaperStore.clearedPaths)
+            .containsExactly("/app/files/wallpapers/active_wallpaper_1001.jpg")
+    }
+
+    @Test
+    fun wallpaperSampleSizeAndPathConfinedCleanup_stayWithinDisplayBudget() = runTest {
+        assertThat(computeWallpaperInSampleSize(1080, 2400)).isEqualTo(1)
+        assertThat(computeWallpaperInSampleSize(2160, 4800)).isEqualTo(2)
+        assertThat(computeWallpaperInSampleSize(3024, 4032)).isEqualTo(4)
+        assertThat(computeWallpaperInSampleSize(2161, 2400)).isEqualTo(4)
+        assertThat(computeWallpaperInSampleSize(0, 0)).isEqualTo(1)
+
+        // Verify clearWallpaper deletes active_wallpaper_*.jpg inside wallpapersDir ONLY
+        val tempRoot = Files.createTempDirectory("yast_wallpaper_test").toFile()
+        try {
+            val wallpapersDir = File(tempRoot, "wallpapers").apply { mkdirs() }
+            val activeFile = File(wallpapersDir, "active_wallpaper_12345.jpg").apply {
+                writeBytes(byteArrayOf(1, 2, 3))
+            }
+            val outsideFile = File(tempRoot, "do_not_delete.jpg").apply {
+                writeBytes(byteArrayOf(4, 5, 6))
+            }
+
+            val store = WallpaperImageStore(wallpapersDir = wallpapersDir, ioDispatcher = testDispatcher)
+            store.clearWallpaper(outsideFile.absolutePath)
+
+            assertThat(outsideFile.exists()).isTrue()
+            assertThat(activeFile.exists()).isFalse()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mechanicalSplitFlapFace_selectionUpdatesDraftAndPersistsToRepository() = runTest {
+        val repo = FakeStudioRepository()
+        val vm = StudioViewModel(repo, testDispatcher)
+        runCurrent()
+
+        vm.setActiveTimerFace(TimerFaceId.MECHANICAL_SPLIT_FLAP)
+        runCurrent()
+
+        assertThat(vm.uiState.value.draftSpec.defaultTimerFace)
+            .isEqualTo(TimerFaceId.MECHANICAL_SPLIT_FLAP)
+        assertThat(repo.prefsFlow.value.activeTimerFace)
+            .isEqualTo(TimerFaceId.MECHANICAL_SPLIT_FLAP)
+
+        // Applying draft preserves MECHANICAL_SPLIT_FLAP cleanly
+        vm.applyDraftAsActive()
+        runCurrent()
+        assertThat(repo.prefsFlow.value.activeTimerFace)
+            .isEqualTo(TimerFaceId.MECHANICAL_SPLIT_FLAP)
+        assertThat(vm.uiState.value.committedSpec.defaultTimerFace)
+            .isEqualTo(TimerFaceId.MECHANICAL_SPLIT_FLAP)
+    }
+
+    @Test
+    fun autoBackupFolderAndFrequency_persistsNormalizesClearsAndFormatsLabels() = runTest {
+        val repo = FakeStudioRepository()
+        val vm = StudioViewModel(repo, testDispatcher)
+        runCurrent()
+
+        val treeUri = "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FYAST%20Backups"
+        vm.setAutoBackupFolder("  $treeUri  ")
+        vm.setAutoBackupFrequency(StudioViewModel.AUTO_BACKUP_DAILY_DAYS)
+        runCurrent()
+
+        assertThat(repo.prefsFlow.value.autoBackupTreeUri).isEqualTo(treeUri)
+        assertThat(repo.prefsFlow.value.autoBackupFrequencyDays).isEqualTo(1)
+
+        vm.setAutoBackupFrequency(StudioViewModel.AUTO_BACKUP_WEEKLY_DAYS)
+        runCurrent()
+        assertThat(repo.prefsFlow.value.autoBackupFrequencyDays).isEqualTo(7)
+
+        // Negative values normalize to Off (0); non-daily positive values normalize to Weekly (7)
+        vm.setAutoBackupFrequency(-2)
+        runCurrent()
+        assertThat(repo.prefsFlow.value.autoBackupFrequencyDays).isEqualTo(0)
+
+        vm.setAutoBackupFrequency(3)
+        runCurrent()
+        assertThat(repo.prefsFlow.value.autoBackupFrequencyDays).isEqualTo(7)
+
+        // Clearing folder clears URI and disables schedule cleanly
+        vm.clearAutoBackupFolder()
+        runCurrent()
+        assertThat(repo.prefsFlow.value.autoBackupTreeUri).isNull()
+        assertThat(repo.prefsFlow.value.autoBackupFrequencyDays).isEqualTo(0)
+
+        // Pure-JVM label formatters
+        assertThat(formatBackupTreeUriLabel(null)).isEqualTo("No folder selected")
+        assertThat(formatBackupTreeUriLabel(treeUri)).isEqualTo("Documents / YAST Backups")
+        assertThat(
+            formatBackupTreeUriLabel("content://com.android.externalstorage.documents/tree/primary%3A"),
+        ).isEqualTo("Internal storage")
+        assertThat(
+            formatBackupTreeUriLabel("content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ABackups"),
+        ).isEqualTo("1A2B-3C4D / Backups")
+
+        assertThat(formatLastAutoBackupLabel(0L, ZoneOffset.UTC)).isEqualTo("Last backup: Not run yet")
+        val sampleUtcMs = Instant.parse("2026-12-26T18:32:00Z").toEpochMilli()
+        assertThat(formatLastAutoBackupLabel(sampleUtcMs, ZoneOffset.UTC))
+            .isEqualTo("Last backup: Dec 26, 2026 · 18:32")
+    }
+}
+
+private class FakeWallpaperStorage(
+    var nextImportResult: Result<String> = Result.success("/tmp/active_wallpaper_1.jpg"),
+) : WallpaperStorage {
+    val clearedPaths = mutableListOf<String?>()
+
+    override suspend fun importWallpaper(openStream: () -> InputStream?): Result<String> {
+        openStream()?.use { /* drain or close */ }
+        return nextImportResult
+    }
+
+    override suspend fun clearWallpaper(path: String?) {
+        clearedPaths += path
+    }
 }
 
 private class FakeStudioRepository(
@@ -627,4 +809,32 @@ private class FakeStudioRepository(
     override suspend fun splitSession(sessionId: String, splitUtcMs: Long, secondHalfSubjectId: String?, zoneId: ZoneId): Pair<String, String> = "" to ""
     override suspend fun softDeleteSession(sessionId: String): Boolean = false
     override suspend fun restoreDeletedSession(sessionId: String): Boolean = false
+    override fun observeDailyCheckIn(dayKey: StudyDayKey): Flow<DailyCheckIn?> = flowOf(null)
+    override fun observeDailyCheckInsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<DailyCheckIn>> = flowOf(emptyList())
+    override suspend fun getDailyCheckInsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<DailyCheckIn> = emptyList()
+    override suspend fun upsertDailyCheckIn(checkIn: DailyCheckIn) = Unit
+    override suspend fun deleteDailyCheckIn(dayKey: StudyDayKey) = Unit
+    override fun observeCustomSounds(): Flow<List<CustomSound>> = flowOf(emptyList())
+    override suspend fun getCustomSound(soundId: String): CustomSound? = null
+    override suspend fun upsertCustomSound(sound: CustomSound) = Unit
+    override suspend fun deleteCustomSound(soundId: String) = Unit
+    override suspend fun scheduleChapterTodos(subjectId: String, plannedItems: List<PlannedChapterItem>): List<Todo> = emptyList()
+    override fun observeSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<StudySession>> = flowOf(emptyList())
+    override suspend fun getSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<StudySession> = emptyList()
+    override fun observeRecentSessions(limit: Int): Flow<List<StudySession>> = flowOf(emptyList())
+    override suspend fun updateSessionFocusFeel(sessionId: String, focusFeel: FocusFeel?): Boolean = false
+    override suspend fun exportDailyCheckInsCsv(outputStream: OutputStream): ExportStats = ExportStats(0, 0L)
+    override suspend fun setFlowtimeBreakDivisor(divisor: Int) { prefsFlow.update { it.copy(flowtimeBreakDivisor = divisor) } }
+    override suspend fun setForgivingGraceDaysPerWeek(days: Int) { prefsFlow.update { it.copy(forgivingGraceDaysPerWeek = days) } }
+    override suspend fun setWeeklyTargetDays(days: Int) { prefsFlow.update { it.copy(weeklyTargetDays = days) } }
+    override suspend fun setAudioCuesEnabled(enabled: Boolean) { prefsFlow.update { it.copy(audioCuesEnabled = enabled) } }
+    override suspend fun setWarningCueBeforeEndSec(seconds: Int) { prefsFlow.update { it.copy(warningCueBeforeEndSec = seconds) } }
+    override suspend fun setSelectedAmbientSoundId(soundId: String?) { prefsFlow.update { it.copy(selectedAmbientSoundId = soundId) } }
+    override suspend fun setAmbientVolume(volume: Float) { prefsFlow.update { it.copy(ambientVolume = volume) } }
+    override suspend fun setWallpaperPath(path: String?) { prefsFlow.update { it.copy(wallpaperPath = path) } }
+    override suspend fun setWallpaperScrimAlpha(alpha: Float) { prefsFlow.update { it.copy(wallpaperScrimAlpha = alpha) } }
+    override suspend fun setAutoBackupTreeUri(treeUri: String?) { prefsFlow.update { it.copy(autoBackupTreeUri = treeUri) } }
+    override suspend fun setAutoBackupFrequencyDays(days: Int) { prefsFlow.update { it.copy(autoBackupFrequencyDays = days) } }
+    override suspend fun setLastAutoBackupUtcMs(utcMs: Long) { prefsFlow.update { it.copy(lastAutoBackupUtcMs = utcMs) } }
+    override suspend fun setLastStudiedSubjectId(subjectId: String?) { prefsFlow.update { it.copy(lastStudiedSubjectId = subjectId) } }
 }

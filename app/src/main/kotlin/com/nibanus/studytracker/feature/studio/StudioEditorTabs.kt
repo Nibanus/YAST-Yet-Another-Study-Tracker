@@ -32,7 +32,10 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,6 +53,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -645,16 +650,22 @@ private fun ShareActionPill(
 }
 
 // =============================================================================
-// TAB 2: SURFACES (Appearance, Pure OLED, Frosted Blur Slider, Corners, Density)
+// TAB 2: SURFACES (Appearance, Pure OLED, Frosted Blur, Custom Photo, Corners, Density)
 // =============================================================================
 
 fun LazyListScope.surfacesEditorItems(
     preferences: UserPreferences,
     draftSpec: ThemeSpecV1,
+    isImportingWallpaper: Boolean = false,
+    wallpaperError: String? = null,
     onAppearanceModeChange: (ThemeAppearanceMode) -> Unit,
     onOledTrueBlackChange: (Boolean) -> Unit,
     onBlurRadiusChange: (blurDp: Float, recordHistory: Boolean) -> Unit,
     onReduceTransparencyChange: (Boolean) -> Unit,
+    onChooseWallpaper: () -> Unit = {},
+    onClearWallpaper: () -> Unit = {},
+    onWallpaperScrimAlphaChange: (Float) -> Unit = {},
+    onDismissWallpaperError: () -> Unit = {},
     onCornerStyleChange: (ThemeCornerStyle) -> Unit,
     onDensityChange: (ThemeDensity) -> Unit,
 ) {
@@ -747,6 +758,207 @@ fun LazyListScope.surfacesEditorItems(
                     onReduceTransparencyChange(it)
                 },
             )
+        }
+    }
+
+    // Custom Background Photo (Zero storage permissions via Android SAF + Single-pass dim scrim)
+    item(key = "surfaces_wallpaper") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val shapes = StudyTrackerThemeTokens.shapes
+        val haptic = LocalHapticEngine.current
+        val hasWallpaper = !preferences.wallpaperPath.isNullOrBlank()
+        val scrimAlpha = preferences.wallpaperScrimAlpha.coerceIn(
+            StudioViewModel.MIN_WALLPAPER_SCRIM_ALPHA,
+            StudioViewModel.MAX_WALLPAPER_SCRIM_ALPHA,
+        )
+
+        Column(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "CUSTOM BACKGROUND PHOTO",
+                style = typography.caption,
+                color = palette.inkTertiary,
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shapes.card)
+                    .background(palette.raised)
+                    .border(0.5.dp, palette.hairline, shapes.card)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(shapes.chip)
+                            .background(if (hasWallpaper) palette.accentContainer else palette.elevated)
+                            .border(
+                                width = 0.5.dp,
+                                color = if (hasWallpaper) palette.accent.copy(alpha = 0.45f) else palette.hairline,
+                                shape = shapes.chip,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wallpaper,
+                            contentDescription = null,
+                            tint = if (hasWallpaper) palette.accent else palette.inkSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Custom Background Photo",
+                            style = typography.sectionLabel,
+                            color = palette.inkPrimary,
+                        )
+                        Text(
+                            text = when {
+                                isImportingWallpaper -> "Optimizing photo locally…"
+                                hasWallpaper -> "Active behind Today, Timeline, Insights & Studio"
+                                else -> "Downsampled offline via Android SAF · zero storage permissions"
+                            },
+                            style = typography.bodyCompact,
+                            color = palette.inkSecondary,
+                        )
+                    }
+
+                    if (isImportingWallpaper) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.accent,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(shapes.control)
+                            .background(palette.accentContainer)
+                            .border(0.5.dp, palette.accent.copy(alpha = 0.45f), shapes.control)
+                            .tactilePressScale(pressedScale = 0.96f)
+                            .clickable(
+                                enabled = !isImportingWallpaper,
+                                role = Role.Button,
+                                onClickLabel = "Choose custom background photo",
+                            ) {
+                                haptic.modeDetent()
+                                onChooseWallpaper()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Choose Photo",
+                            style = typography.label,
+                            color = palette.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    if (hasWallpaper) {
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(shapes.control)
+                                .background(palette.elevated)
+                                .border(0.5.dp, palette.hairline, shapes.control)
+                                .tactilePressScale(pressedScale = 0.96f)
+                                .clickable(
+                                    enabled = !isImportingWallpaper,
+                                    role = Role.Button,
+                                    onClickLabel = "Clear custom background photo",
+                                ) {
+                                    haptic.subtleTap()
+                                    onClearWallpaper()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = palette.danger,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Clear",
+                                style = typography.label,
+                                color = palette.danger,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                HairlineDivider()
+
+                TactilePillSlider(
+                    value = scrimAlpha,
+                    onValueChange = onWallpaperScrimAlphaChange,
+                    label = "Readability Dim",
+                    valueText = "${(scrimAlpha * 100f).roundToInt()}%",
+                    valueRange = StudioViewModel.MIN_WALLPAPER_SCRIM_ALPHA..StudioViewModel.MAX_WALLPAPER_SCRIM_ALPHA,
+                    steps = 54,
+                    enabled = hasWallpaper && !isImportingWallpaper,
+                )
+
+                if (wallpaperError != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shapes.control)
+                            .background(palette.danger.copy(alpha = 0.14f))
+                            .border(0.5.dp, palette.danger.copy(alpha = 0.38f), shapes.control)
+                            .clickable(onClick = onDismissWallpaperError)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = palette.danger,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = wallpaperError,
+                            style = typography.bodyCompact,
+                            color = palette.inkPrimary,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -1432,7 +1644,7 @@ fun LazyListScope.typeEditorItems(
 }
 
 // =============================================================================
-// TAB 5: CLOCK (3 v1.0 Faces + 2 v1.5 Preview Cards + OLED Dim Controls)
+// TAB 5: CLOCK (4 Active Faces + Upcoming Preview + OLED Dim Controls)
 // =============================================================================
 
 fun LazyListScope.clockEditorItems(
@@ -1505,6 +1717,63 @@ fun LazyListScope.clockEditorItems(
         )
     }
 
+    item(key = "clock_face_split_flap") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val shapes = StudyTrackerThemeTokens.shapes
+        val haptic = LocalHapticEngine.current
+        TimerFaceCard(
+            title = "Mechanical Split-Flap",
+            subtitle = "Anodized flip-clock tiles with hinged mechanical split line",
+            isSelected = activeFace == TimerFaceId.MECHANICAL_SPLIT_FLAP,
+            tag = null,
+            enabled = true,
+            onClick = {
+                haptic.modeDetent()
+                onSelectTimerFace(TimerFaceId.MECHANICAL_SPLIT_FLAP)
+            },
+            preview = {
+                val splitColor = palette.ground.copy(alpha = 0.85f)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("01", "14").forEach { pair ->
+                        Box(
+                            modifier = Modifier
+                                .size(width = 20.dp, height = 24.dp)
+                                .clip(shapes.chip)
+                                .background(palette.elevated)
+                                .border(0.5.dp, palette.hairline, shapes.chip)
+                                .drawWithContent {
+                                    drawContent()
+                                    val midY = size.height * 0.5f
+                                    drawLine(
+                                        color = splitColor,
+                                        start = Offset(0f, midY),
+                                        end = Offset(size.width, midY),
+                                        strokeWidth = 1.dp.toPx(),
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = pair,
+                                style = typography.caption.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+                                ),
+                                color = palette.inkPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            },
+        )
+    }
+
     item(key = "clock_face_oled") {
         val palette = StudyTrackerThemeTokens.palette
         val typography = StudyTrackerThemeTokens.typography
@@ -1541,23 +1810,13 @@ fun LazyListScope.clockEditorItems(
         )
     }
 
-    // Subtle v1.5 Preview Cards (Mechanical Split-Flap & Editorial Vertical)
+    // Subtle Upcoming Face Preview Card (Editorial Vertical)
     item(key = "clock_faces_upcoming") {
-        Row(
+        UpcomingTimerFaceCard(
+            title = "Editorial Vertical",
+            specimen = "01\n14",
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            UpcomingTimerFaceCard(
-                title = "Mechanical Split-Flap",
-                specimen = "01 | 14",
-                modifier = Modifier.weight(1f),
-            )
-            UpcomingTimerFaceCard(
-                title = "Editorial Vertical",
-                specimen = "01\n14",
-                modifier = Modifier.weight(1f),
-            )
-        }
+        )
     }
 
     // OLED Dim Luminance & Night Controls
@@ -1773,7 +2032,7 @@ private fun UpcomingTimerFaceCard(
                     .padding(horizontal = 7.dp, vertical = 2.dp),
             ) {
                 Text(
-                    text = "v1.5",
+                    text = "Soon",
                     style = typography.caption.copy(fontSize = 10.sp),
                     color = palette.inkTertiary,
                 )

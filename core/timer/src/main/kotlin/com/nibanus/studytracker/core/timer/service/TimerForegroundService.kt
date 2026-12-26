@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
+import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
 import com.nibanus.studytracker.core.timer.TimerEngine
@@ -84,7 +85,13 @@ class TimerForegroundService : Service() {
                         ACTION_PAUSE -> timerEngine.pause()
                         ACTION_RESUME -> timerEngine.resume()
                         ACTION_STOP -> timerEngine.stop()
-                        ACTION_START_BREAK -> timerEngine.startBreak()
+                        ACTION_START_BREAK -> {
+                            if (timerEngine.liveState.value.mode == TimerMode.FLOWMODORO) {
+                                timerEngine.takeFlowtimeBreak()
+                            } else {
+                                timerEngine.startBreak()
+                            }
+                        }
                         ACTION_FINISH_BREAK -> timerEngine.finishBreak(startNextFocus = false)
                     }
                     reconcileForegroundAfterAction()

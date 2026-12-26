@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.nibanus.studytracker.core.database.StudyTrackerDatabase
 import com.nibanus.studytracker.core.database.dao.StudySessionDao
 import com.nibanus.studytracker.core.database.rollup.RollupRebuilder
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.TimerDefaults
 import java.time.ZoneId
 import javax.inject.Inject
@@ -38,6 +39,7 @@ class SessionEditorService @Inject constructor(
         dayResetMinutes: Int = TimerDefaults.DEFAULT_DAY_RESET_MINUTES,
         pauseGraceMs: Long = TimerDefaults.PAUSE_MERGE_GRACE_MS,
         nowUtcMs: Long = System.currentTimeMillis(),
+        focusFeel: FocusFeel? = null,
     ): List<String> {
         val plan = SessionEditCalculator.planManualSession(
             subjectId = subjectId,
@@ -50,6 +52,7 @@ class SessionEditorService @Inject constructor(
             dayResetMinutes = dayResetMinutes,
             pauseGraceMs = pauseGraceMs,
             nowUtcMs = nowUtcMs,
+            focusFeel = focusFeel,
         )
 
         database.withTransaction {
@@ -87,6 +90,8 @@ class SessionEditorService @Inject constructor(
         dayResetMinutes: Int = TimerDefaults.DEFAULT_DAY_RESET_MINUTES,
         pauseGraceMs: Long = TimerDefaults.PAUSE_MERGE_GRACE_MS,
         nowUtcMs: Long = System.currentTimeMillis(),
+        newFocusFeel: FocusFeel? = null,
+        updateFocusFeel: Boolean = false,
     ): List<String> = database.withTransaction {
         val existingWithPauses = studySessionDao.getSessionWithPauses(sessionId)
             ?: throw IllegalArgumentException("Session not found: $sessionId")
@@ -110,6 +115,8 @@ class SessionEditorService @Inject constructor(
             dayResetMinutes = dayResetMinutes,
             pauseGraceMs = pauseGraceMs,
             nowUtcMs = nowUtcMs,
+            newFocusFeel = newFocusFeel,
+            updateFocusFeel = updateFocusFeel,
         )
 
         studySessionDao.upsertSessions(plan.allSessions)
@@ -238,5 +245,21 @@ class SessionEditorService @Inject constructor(
             nowUtcMs = nowUtcMs,
         )
         true
+    }
+
+    /**
+     * Atomically updates [StudySessionEntity.focusFeel] on an active finalized session.
+     * Returns `true` if a non-deleted session row was updated.
+     */
+    suspend fun updateSessionFocusFeel(
+        sessionId: String,
+        focusFeel: FocusFeel?,
+        nowUtcMs: Long = System.currentTimeMillis(),
+    ): Boolean = database.withTransaction {
+        studySessionDao.updateFocusFeel(
+            id = sessionId,
+            focusFeel = focusFeel?.code,
+            updatedAtMs = nowUtcMs,
+        ) > 0
     }
 }

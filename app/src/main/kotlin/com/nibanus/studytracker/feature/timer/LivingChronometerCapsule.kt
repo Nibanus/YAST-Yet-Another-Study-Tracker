@@ -84,7 +84,7 @@ object TimerMorphKeys {
  * - Centered top grabber pill signaling 1:1 upward swipe into full-screen [FocusModeScreen].
  * - `48.dp` `600 ms` [HoldToConfirmButton] Stop protection (1-tap fallback under TalkBack) with
  *   radial progress ring, progressive haptic ticks, and gentle `"Hold to stop"` micro-hint.
- * - Razor-thin `2.dp` bottom live progress hairline for Pomodoro / Countdown / Break sessions.
+ * - Razor-thin `2.dp` bottom live progress hairline for Countdown & Flowtime Break sessions.
  * - Isolated leaf 1Hz chronometer ticking via [LiveSessionClockText] with zero `liveRegion` spam
  *   and clear on-demand TalkBack readout.
  * - `heightIn(min = 56.dp)` + bounded clock font-scale so `1.3×–1.5×` never clips or squeezes buttons.
@@ -426,7 +426,7 @@ fun LivingChronometerCapsule(
                 }
             }
 
-            // Razor-thin bottom Pomodoro / Countdown / Break progress hairline
+            // Razor-thin bottom Countdown / Flowtime Break progress hairline
             if (liveTimerState.targetDurationMs != null && liveTimerState.targetDurationMs!! > 0L) {
                 LiveTargetProgressBar(
                     liveTimerState = liveTimerState,

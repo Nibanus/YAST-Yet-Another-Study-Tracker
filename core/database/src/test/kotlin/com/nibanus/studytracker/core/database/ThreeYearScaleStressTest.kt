@@ -361,9 +361,10 @@ class ThreeYearScaleStressTest {
         val dataRows = parsedRows.drop(1)
         assertThat(dataRows).hasSize(expectedSessionCount)
 
-        // active_seconds is column index 9 in SESSIONS_CSV_HEADER
+        // active_seconds is column index 9 in SESSIONS_CSV_HEADER (17 columns incl. focus_feel)
+        val expectedColumnCount = DataPortabilityCodec.SESSIONS_CSV_HEADER.split(',').size
         val csvActiveSecondsSum = dataRows.sumOf { row ->
-            assertThat(row).hasSize(16)
+            assertThat(row).hasSize(expectedColumnCount)
             row[9].toLong()
         }
         assertThat(csvActiveSecondsSum).isEqualTo(expectedActiveSeconds)

@@ -4,7 +4,9 @@ import com.nibanus.studytracker.core.database.dao.DDayGoalWithSubjects
 import com.nibanus.studytracker.core.database.dao.StudySessionWithPausesAndTags
 import com.nibanus.studytracker.core.database.entity.ActiveSegmentEntity
 import com.nibanus.studytracker.core.database.entity.ActiveTimerStateEntity
+import com.nibanus.studytracker.core.database.entity.CustomSoundEntity
 import com.nibanus.studytracker.core.database.entity.DDayGoalEntity
+import com.nibanus.studytracker.core.database.entity.DailyCheckInEntity
 import com.nibanus.studytracker.core.database.entity.DailyDurationBucketEntity
 import com.nibanus.studytracker.core.database.entity.DailySubjectRollupEntity
 import com.nibanus.studytracker.core.database.entity.HourlyActivityRollupEntity
@@ -18,9 +20,12 @@ import com.nibanus.studytracker.core.database.entity.ThemeEntity
 import com.nibanus.studytracker.core.database.entity.TodoEntity
 import com.nibanus.studytracker.core.model.ActiveSegment
 import com.nibanus.studytracker.core.model.ActiveTimerState
+import com.nibanus.studytracker.core.model.CustomSound
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailyDurationBucket
 import com.nibanus.studytracker.core.model.DailySubjectRollup
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.PauseReason
 import com.nibanus.studytracker.core.model.RecurrenceMask
@@ -144,6 +149,7 @@ fun StudySessionEntity.toModel(): StudySession = StudySession(
     createdAtMs = createdAtMs,
     updatedAtMs = updatedAtMs,
     deletedAtMs = deletedAtMs,
+    focusFeel = FocusFeel.fromCode(focusFeel),
 )
 
 fun StudySession.toEntity(): StudySessionEntity = StudySessionEntity(
@@ -169,6 +175,7 @@ fun StudySession.toEntity(): StudySessionEntity = StudySessionEntity(
     createdAtMs = createdAtMs,
     updatedAtMs = updatedAtMs,
     deletedAtMs = deletedAtMs,
+    focusFeel = focusFeel?.code,
 )
 
 fun SessionPauseEntity.toModel(): SessionPause = SessionPause(
@@ -404,6 +411,38 @@ fun RestDayEntity.toModel(): RestDay = RestDay(
 fun RestDay.toEntity(): RestDayEntity = RestDayEntity(
     studyDayKey = studyDayKey.value,
     note = note,
+    createdAtMs = createdAtUtcMs,
+)
+
+fun DailyCheckInEntity.toModel(): DailyCheckIn = DailyCheckIn(
+    studyDayKey = StudyDayKey(studyDayKey),
+    energyLevel = energyLevel,
+    sleepHoursTenths = sleepHoursTenths,
+    note = note,
+    updatedAtUtcMs = updatedAtMs,
+)
+
+fun DailyCheckIn.toEntity(): DailyCheckInEntity = DailyCheckInEntity(
+    studyDayKey = studyDayKey.value,
+    energyLevel = energyLevel?.coerceIn(DailyCheckIn.MIN_ENERGY_LEVEL, DailyCheckIn.MAX_ENERGY_LEVEL),
+    sleepHoursTenths = sleepHoursTenths?.coerceIn(DailyCheckIn.MIN_SLEEP_TENTHS, DailyCheckIn.MAX_SLEEP_TENTHS),
+    note = note?.trim()?.takeIf { it.isNotEmpty() },
+    updatedAtMs = updatedAtUtcMs,
+)
+
+fun CustomSoundEntity.toModel(): CustomSound = CustomSound(
+    id = id,
+    title = title,
+    filePath = filePath,
+    durationMs = durationMs,
+    createdAtUtcMs = createdAtMs,
+)
+
+fun CustomSound.toEntity(): CustomSoundEntity = CustomSoundEntity(
+    id = id,
+    title = title.trim(),
+    filePath = filePath,
+    durationMs = durationMs.coerceAtLeast(0L),
     createdAtMs = createdAtUtcMs,
 )
 

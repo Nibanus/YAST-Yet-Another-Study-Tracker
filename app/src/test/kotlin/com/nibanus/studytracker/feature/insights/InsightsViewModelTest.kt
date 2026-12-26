@@ -6,10 +6,13 @@ import com.nibanus.studytracker.core.database.export.ExportStats
 import com.nibanus.studytracker.core.database.export.RestoreErrorCode
 import com.nibanus.studytracker.core.database.export.RestoreResult
 import com.nibanus.studytracker.core.model.ActiveSegment
+import com.nibanus.studytracker.core.model.CustomSound
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailyDurationBucket
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.SessionWithDetails
@@ -20,11 +23,13 @@ import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.Tag
 import com.nibanus.studytracker.core.model.ThemeAppearanceMode
 import com.nibanus.studytracker.core.model.TimerFaceId
+import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.UuidV7
 import com.nibanus.studytracker.core.model.analytics.AnalyticsPeriod
 import com.nibanus.studytracker.core.model.analytics.HeatmapMode
+import com.nibanus.studytracker.core.model.analytics.PlannedChapterItem
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import com.nibanus.studytracker.core.timer.MonotonicClock
 import com.nibanus.studytracker.data.StudyTrackerRepository
@@ -454,6 +459,213 @@ class InsightsViewModelTest {
         }
     }
 
+    @Test
+    fun forgivingStreakAndWeeklyConsistency_respectsGraceDaysAndWeeklyTarget() = runTest(testDispatcher) {
+        val f = createFixture(
+            preferences = UserPreferences(
+                dailyTotalGoalSec = 2 * 3_600,
+                forgivingGraceDaysPerWeek = 1,
+                weeklyTargetDays = 5,
+            ),
+        )
+        // Mon Dec 21, Tue Dec 22, [Wed Dec 23 missed -> 1 grace day!], Thu Dec 24, Fri Dec 25, Sat Dec 26
+        // That gives 5 active days in the Mon..Sat ISO week (5/5 = 100%) and 5d forgiving streak!
+        f.repo.seedRollup(makeRollup(StudyDayKey(20261221), mathSubject.id, activeMs = 60 * 60_000L))
+        f.repo.seedRollup(makeRollup(dec22Key, mathSubject.id, activeMs = 60 * 60_000L))
+        // dec23Key intentionally omitted (missed non-rest day -> bridged by 1 forgiving grace day)
+        f.repo.seedRollup(makeRollup(dec24Key, mathSubject.id, activeMs = 60 * 60_000L))
+        f.repo.seedRollup(makeRollup(dec25Key, mathSubject.id, activeMs = 60 * 60_000L))
+        f.repo.seedRollup(makeRollup(dec26Key, mathSubject.id, activeMs = 60 * 60_000L))
+
+        f.viewModel.uiState.test {
+            val state = awaitUntil { it.isLoaded }
+            val mom = state.momentum!!
+            assertThat(state.forgivingGraceDaysPerWeek).isEqualTo(1)
+            assertThat(mom.currentStreakDays).isEqualTo(3) // strict streak stops at Dec 24..26
+            assertThat(mom.forgivingStreakDays).isEqualTo(5) // bridges Dec 23 via 1 grace day!
+            assertThat(mom.graceDaysUsedThisWeek).isEqualTo(1)
+            assertThat(mom.weeklyActiveDays).isEqualTo(5)
+            assertThat(mom.weeklyTargetDays).isEqualTo(5)
+            assertThat(mom.weeklyConsistencyRatio).isWithin(0.01f).of(1.0f)
+
+            assertThat(formatWeeklyConsistencyLabel(mom)).isEqualTo("5/5 days · 100% this week")
+            assertThat(formatForgivingStreakLabel(mom)).isEqualTo("5d forgiving streak")
+            assertThat(formatGraceRemainingLabel(1, mom.graceDaysUsedThisWeek))
+                .isEqualTo("Grace day used this week")
+            assertThat(formatGraceRemainingLabel(2, 1)).isEqualTo("1 grace day left this week")
+            assertThat(formatGraceRemainingLabel(0, 0)).isNull()
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun sessionMosaicTiles_surfacesRecentSessionsWeightedAndSubjectFiltered() = runTest(testDispatcher) {
+        val f = createFixture()
+        val s1 = makeSession(
+            id = "sess-1",
+            dayKey = dec24Key,
+            subjectId = mathSubject.id,
+            startUtcMs = dec26TenAmUtcMs - 48 * 3_600_000L,
+            activeMs = 20 * 60_000L,
+            focusFeel = FocusFeel.SCATTERED,
+        )
+        val s2 = makeSession(
+            id = "sess-2",
+            dayKey = dec25Key,
+            subjectId = chemSubject.id,
+            startUtcMs = dec26TenAmUtcMs - 24 * 3_600_000L,
+            activeMs = 45 * 60_000L,
+            focusFeel = FocusFeel.STEADY,
+        )
+        val s3 = makeSession(
+            id = "sess-3",
+            dayKey = dec26Key,
+            subjectId = mathSubject.id,
+            startUtcMs = dec26TenAmUtcMs,
+            activeMs = 90 * 60_000L,
+            focusFeel = FocusFeel.DEEP,
+        )
+        f.repo.seedSession(s1)
+        f.repo.seedSession(s2)
+        f.repo.seedSession(s3)
+
+        f.viewModel.uiState.test {
+            var state = awaitUntil { it.isLoaded && it.mosaicTiles.size == 3 }
+
+            // Newest-first ordering: s3 (90m, DEEP, weight 3), s2 (45m, STEADY, weight 2), s1 (20m, SCATTERED, weight 1)
+            assertThat(state.mosaicTiles.map { it.sessionId }).containsExactly("sess-3", "sess-2", "sess-1").inOrder()
+            assertThat(state.mosaicTiles[0].visualWeight).isEqualTo(3)
+            assertThat(state.mosaicTiles[0].focusFeel).isEqualTo(FocusFeel.DEEP)
+            assertThat(state.mosaicTiles[2].visualWeight).isEqualTo(1)
+            assertThat(state.subjectNameById[mathSubject.id]).isEqualTo("Mathematics")
+
+            // Deterministic mosaic geometry & hit-testing verification
+            val geometry = computeSessionMosaicGeometry(
+                tiles = state.mosaicTiles,
+                canvasWidthPx = 360f,
+                rowHeightPx = 22f,
+                gapPx = 4f,
+            )
+            assertThat(geometry).hasSize(3)
+            assertThat(geometry[0].width).isGreaterThan(geometry[2].width)
+            assertThat(hitTestMosaicTile(geometry[1].left + 2f, geometry[1].top + 2f, geometry)).isEqualTo(1)
+            assertThat(hitTestMosaicTile(500f, 500f, geometry)).isEqualTo(-1)
+            assertThat(formatMosaicCollectedFooter(3)).isEqualTo("3 sessions collected · tap a tile to inspect")
+            assertThat(formatMosaicCollectedFooter(1)).isEqualTo("1 session collected · tap a tile to inspect")
+
+            // Filtering by Mathematics keeps only Math tiles (s3, s1)
+            f.viewModel.selectSubject(mathSubject.id)
+            state = awaitUntil { it.selectedSubjectId == mathSubject.id && it.mosaicTiles.size == 2 }
+            assertThat(state.mosaicTiles.map { it.sessionId }).containsExactly("sess-3", "sess-1").inOrder()
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun contextCorrelation_enforcesMinSamplesAndSurfacesSleepEnergyAndFocusFeel() = runTest(testDispatcher) {
+        val f = createFixture()
+        // 2 good-sleep + high-energy days (3h & 4h -> avg 3h 30m)
+        f.repo.seedRollup(makeRollup(dec26Key, mathSubject.id, activeMs = 4 * 3_600_000L))
+        f.repo.seedRollup(makeRollup(dec25Key, mathSubject.id, activeMs = 3 * 3_600_000L))
+        // 2 short-sleep + low-energy days (1h & 2h -> avg 1h 30m)
+        f.repo.seedRollup(makeRollup(dec24Key, mathSubject.id, activeMs = 2 * 3_600_000L))
+        f.repo.seedRollup(makeRollup(dec23Key, mathSubject.id, activeMs = 1 * 3_600_000L))
+
+        // Start with only 1 day per side -> must NOT surface noisy averages!
+        f.repo.seedCheckIn(
+            DailyCheckIn(
+                studyDayKey = dec26Key,
+                energyLevel = 5,
+                sleepHoursTenths = 80,
+                updatedAtUtcMs = dec26TenAmUtcMs,
+            ),
+        )
+        f.repo.seedCheckIn(
+            DailyCheckIn(
+                studyDayKey = dec24Key,
+                energyLevel = 2,
+                sleepHoursTenths = 50,
+                updatedAtUtcMs = dec26TenAmUtcMs,
+            ),
+        )
+
+        // Also tag 2 sessions (1 DEEP 60m, 1 STEADY 30m)
+        f.repo.seedSession(
+            makeSession(
+                id = "feel-1",
+                dayKey = dec26Key,
+                subjectId = mathSubject.id,
+                startUtcMs = dec26TenAmUtcMs,
+                activeMs = 60 * 60_000L,
+                focusFeel = FocusFeel.DEEP,
+            ),
+        )
+        f.repo.seedSession(
+            makeSession(
+                id = "feel-2",
+                dayKey = dec25Key,
+                subjectId = chemSubject.id,
+                startUtcMs = dec26TenAmUtcMs - 24 * 3_600_000L,
+                activeMs = 30 * 60_000L,
+                focusFeel = FocusFeel.STEADY,
+            ),
+        )
+
+        f.viewModel.uiState.test {
+            var state = awaitUntil { it.isLoaded && it.contextCorrelation != null }
+            val initialCorr = state.contextCorrelation!!
+            assertThat(initialCorr.hasSleepInsight).isFalse()
+            assertThat(initialCorr.hasEnergyInsight).isFalse()
+            assertThat(needsMoreCheckInsForPatterns(initialCorr)).isTrue()
+            assertThat(initialCorr.totalTaggedSessions).isEqualTo(2)
+
+            // Add second day on each side -> meets >= 2 days/side threshold!
+            f.repo.seedCheckIn(
+                DailyCheckIn(
+                    studyDayKey = dec25Key,
+                    energyLevel = 4,
+                    sleepHoursTenths = 75,
+                    updatedAtUtcMs = dec26TenAmUtcMs,
+                ),
+            )
+            f.repo.seedCheckIn(
+                DailyCheckIn(
+                    studyDayKey = dec23Key,
+                    energyLevel = 1,
+                    sleepHoursTenths = 55,
+                    updatedAtUtcMs = dec26TenAmUtcMs,
+                ),
+            )
+
+            state = awaitUntil { it.contextCorrelation?.hasSleepInsight == true }
+            val corr = state.contextCorrelation!!
+            assertThat(corr.hasSleepInsight).isTrue()
+            assertThat(corr.hasEnergyInsight).isTrue()
+            assertThat(needsMoreCheckInsForPatterns(corr)).isFalse()
+            assertThat(corr.goodSleepAvgMs).isEqualTo(210 * 60_000L) // 3h 30m
+            assertThat(corr.shortSleepAvgMs).isEqualTo(90 * 60_000L) // 1h 30m
+            assertThat(formatCorrelationDiff(corr.goodSleepAvgMs!! - corr.shortSleepAvgMs!!)).isEqualTo("+2h")
+            assertThat(corr.highEnergyAvgMs).isEqualTo(210 * 60_000L)
+            assertThat(corr.lowEnergyAvgMs).isEqualTo(90 * 60_000L)
+
+            val deepStat = corr.feelBreakdown.first { it.feel == FocusFeel.DEEP }
+            assertThat(deepStat.sessionCount).isEqualTo(1)
+            assertThat(deepStat.averageDurationMs).isEqualTo(60 * 60_000L)
+
+            // Subject filter narrows Focus Feel breakdown to Mathematics only (1 DEEP session)
+            f.viewModel.selectSubject(mathSubject.id)
+            state = awaitUntil { it.selectedSubjectId == mathSubject.id && it.contextCorrelation?.totalTaggedSessions == 1 }
+            assertThat(state.contextCorrelation!!.feelBreakdown.first { it.feel == FocusFeel.DEEP }.sessionCount)
+                .isEqualTo(1)
+            assertThat(state.contextCorrelation!!.feelBreakdown.first { it.feel == FocusFeel.STEADY }.sessionCount)
+                .isEqualTo(0)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     private suspend fun app.cash.turbine.ReceiveTurbine<InsightsUiState>.awaitUntil(
         predicate: (InsightsUiState) -> Boolean,
     ): InsightsUiState {
@@ -504,6 +716,29 @@ class InsightsViewModelTest {
         isDeep45 = durationMs >= 45 * 60_000L,
     )
 
+    private fun makeSession(
+        id: String,
+        dayKey: StudyDayKey,
+        subjectId: String,
+        startUtcMs: Long,
+        activeMs: Long,
+        focusFeel: FocusFeel? = null,
+    ): StudySession = StudySession(
+        id = id,
+        subjectId = subjectId,
+        timerMode = TimerMode.FLOWMODORO,
+        startUtcMs = startUtcMs,
+        endUtcMs = startUtcMs + activeMs,
+        activeDurationMs = activeMs,
+        longestUninterruptedMs = activeMs,
+        studyDayKey = dayKey,
+        timezoneId = utcZone.id,
+        utcOffsetMin = 0,
+        createdAtMs = startUtcMs,
+        updatedAtMs = startUtcMs + activeMs,
+        focusFeel = focusFeel,
+    )
+
     private class FakeInsightsClock(
         private val scheduler: TestCoroutineScheduler,
         private val initialWallUtcMs: Long,
@@ -526,6 +761,8 @@ class InsightsViewModelTest {
         private val hourlyFlow = MutableStateFlow<List<HourlyActivityRollup>>(emptyList())
         private val restDaysFlow = MutableStateFlow<List<RestDay>>(emptyList())
         private val dDayGoalsFlow = MutableStateFlow<List<DDayGoal>>(emptyList())
+        private val checkInsFlow = MutableStateFlow<List<DailyCheckIn>>(emptyList())
+        private val sessionsFlow = MutableStateFlow<List<StudySession>>(emptyList())
 
         fun seedRollup(rollup: DailySubjectRollup) {
             rollupsFlow.update { it + rollup }
@@ -545,6 +782,16 @@ class InsightsViewModelTest {
 
         fun seedDDayGoals(goals: List<DDayGoal>) {
             dDayGoalsFlow.value = goals
+        }
+
+        fun seedCheckIn(checkIn: DailyCheckIn) {
+            checkInsFlow.update { list ->
+                list.filterNot { it.studyDayKey == checkIn.studyDayKey } + checkIn
+            }
+        }
+
+        fun seedSession(session: StudySession) {
+            sessionsFlow.update { it + session }
         }
 
         override val preferences: Flow<UserPreferences> = prefsFlow
@@ -712,5 +959,47 @@ class InsightsViewModelTest {
         override suspend fun setReduceTransparency(enabled: Boolean) = Unit
         override suspend fun setDynamicColorMode(mode: DynamicColorMode) = Unit
         override suspend fun setAppearanceMode(mode: ThemeAppearanceMode) = Unit
+        override fun observeDailyCheckIn(dayKey: StudyDayKey): Flow<DailyCheckIn?> =
+            checkInsFlow.map { list -> list.firstOrNull { it.studyDayKey == dayKey } }
+        override fun observeDailyCheckInsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<DailyCheckIn>> =
+            checkInsFlow.map { list -> list.filter { it.studyDayKey.value in startKey.value..endKey.value } }
+        override suspend fun getDailyCheckInsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<DailyCheckIn> =
+            checkInsFlow.value.filter { it.studyDayKey.value in startKey.value..endKey.value }
+        override suspend fun upsertDailyCheckIn(checkIn: DailyCheckIn) = seedCheckIn(checkIn)
+        override suspend fun deleteDailyCheckIn(dayKey: StudyDayKey) {
+            checkInsFlow.update { list -> list.filterNot { it.studyDayKey == dayKey } }
+        }
+        override fun observeCustomSounds(): Flow<List<CustomSound>> = flowOf(emptyList())
+        override suspend fun getCustomSound(soundId: String): CustomSound? = null
+        override suspend fun upsertCustomSound(sound: CustomSound) = Unit
+        override suspend fun deleteCustomSound(soundId: String) = Unit
+        override suspend fun scheduleChapterTodos(subjectId: String, plannedItems: List<PlannedChapterItem>): List<Todo> = emptyList()
+        override fun observeSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<StudySession>> =
+            sessionsFlow.map { list ->
+                list.filter { it.deletedAtMs == null && it.studyDayKey.value in startKey.value..endKey.value }
+            }
+        override suspend fun getSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<StudySession> =
+            sessionsFlow.value.filter { it.deletedAtMs == null && it.studyDayKey.value in startKey.value..endKey.value }
+        override fun observeRecentSessions(limit: Int): Flow<List<StudySession>> =
+            sessionsFlow.map { list ->
+                list.filter { it.deletedAtMs == null }
+                    .sortedWith(compareByDescending<StudySession> { it.startUtcMs }.thenByDescending { it.id })
+                    .take(limit)
+            }
+        override suspend fun updateSessionFocusFeel(sessionId: String, focusFeel: FocusFeel?): Boolean = false
+        override suspend fun exportDailyCheckInsCsv(outputStream: OutputStream): ExportStats = ExportStats(0, 0L)
+        override suspend fun setFlowtimeBreakDivisor(divisor: Int) = Unit
+        override suspend fun setForgivingGraceDaysPerWeek(days: Int) = Unit
+        override suspend fun setWeeklyTargetDays(days: Int) = Unit
+        override suspend fun setAudioCuesEnabled(enabled: Boolean) = Unit
+        override suspend fun setWarningCueBeforeEndSec(seconds: Int) = Unit
+        override suspend fun setSelectedAmbientSoundId(soundId: String?) = Unit
+        override suspend fun setAmbientVolume(volume: Float) = Unit
+        override suspend fun setWallpaperPath(path: String?) = Unit
+        override suspend fun setWallpaperScrimAlpha(alpha: Float) = Unit
+        override suspend fun setAutoBackupTreeUri(treeUri: String?) = Unit
+        override suspend fun setAutoBackupFrequencyDays(days: Int) = Unit
+        override suspend fun setLastAutoBackupUtcMs(utcMs: Long) = Unit
+        override suspend fun setLastStudiedSubjectId(subjectId: String?) = Unit
     }
 }

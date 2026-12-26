@@ -1,6 +1,7 @@
 package com.nibanus.studytracker.core.model.analytics
 
 import com.nibanus.studytracker.core.model.StudyDayKey
+import com.nibanus.studytracker.core.model.TimerDefaults
 import java.time.temporal.ChronoUnit
 import kotlinx.serialization.Serializable
 
@@ -202,6 +203,16 @@ data class MomentumMetrics(
     /** Current consecutive days meeting `>= dailyGoalMs` (bridging Rest Days). */
     val currentGoalStreakDays: Int,
     val trendPoints: List<RollingTrendPoint>,
+    /** Forgiving streak allowing up to `graceDaysPerWeek` missed non-rest days per ISO week (Rest Days remain neutral bridges). */
+    val forgivingStreakDays: Int = currentStreakDays,
+    /** Distinct active study days in the current ISO week (Mon..Sun containing [anchorDayKey]). */
+    val weeklyActiveDays: Int = 0,
+    /** User's target active study days per week (`1..7`). */
+    val weeklyTargetDays: Int = TimerDefaults.DEFAULT_WEEKLY_TARGET_DAYS,
+    /** Guilt-free weekly consistency ratio in `[0f, 1f]`. */
+    val weeklyConsistencyRatio: Float = 0f,
+    /** Number of forgiving grace days consumed in the current ISO week. */
+    val graceDaysUsedThisWeek: Int = 0,
 )
 
 /**

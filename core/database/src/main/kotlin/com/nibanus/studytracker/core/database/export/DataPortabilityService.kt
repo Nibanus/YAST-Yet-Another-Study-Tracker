@@ -66,17 +66,34 @@ class DataPortabilityService @Inject constructor(
         }
 
     /**
-     * Streams pivot-ready daily subject rollups as UTF-8 BOM-free RFC 4180 CSV to [outputStream].
+     * Streams pivot-ready daily subject rollups (with daily check-in sleep/energy context) as
+     * UTF-8 BOM-free RFC 4180 CSV to [outputStream].
      */
     suspend fun exportDailySummaryCsv(outputStream: OutputStream): ExportStats =
         withContext(Dispatchers.IO) {
             val subjectsById = database.subjectDao().getAllSubjects()
                 .associate { it.id to it.toModel() }
             val rollups = database.rollupDao().getAllDailyRollups().map { it.toModel() }
+            val checkInsByDay = database.dailyCheckInDao().getAllCheckIns()
+                .map { it.toModel() }
+                .associateBy { it.studyDayKey }
 
             DataPortabilityCodec.writeDailySummaryCsv(
                 rollups = rollups,
                 subjectsById = subjectsById,
+                outputStream = outputStream,
+                checkInsByDay = checkInsByDay,
+            )
+        }
+
+    /**
+     * Streams all daily sleep/energy check-ins as UTF-8 BOM-free RFC 4180 CSV to [outputStream].
+     */
+    suspend fun exportDailyCheckInsCsv(outputStream: OutputStream): ExportStats =
+        withContext(Dispatchers.IO) {
+            val checkIns = database.dailyCheckInDao().getAllCheckIns().map { it.toModel() }
+            DataPortabilityCodec.writeDailyCheckInsCsv(
+                checkIns = checkIns,
                 outputStream = outputStream,
             )
         }
@@ -110,6 +127,7 @@ class DataPortabilityService @Inject constructor(
             val dDayGoals = database.dDayGoalDao().getAllActiveGoalsWithSubjects()
                 .map { it.toModel() }
             val restDays = database.restDayDao().getAllRestDays().map { it.toModel() }
+            val dailyCheckIns = database.dailyCheckInDao().getAllCheckIns().map { it.toModel() }
             val customThemes = database.themeDao().getAllThemes()
                 .filter { !it.isBuiltin }
                 .mapNotNull { it.toThemeSpecOrNull() }
@@ -129,6 +147,7 @@ class DataPortabilityService @Inject constructor(
                 dDayGoals = dDayGoals,
                 restDays = restDays,
                 customThemes = customThemes,
+                dailyCheckIns = dailyCheckIns,
             )
 
             DataPortabilityCodec.writeFullJson(exportPayload, outputStream)

@@ -6,6 +6,7 @@ import androidx.glance.appwidget.updateAll
 import com.nibanus.studytracker.core.model.DDayGoal
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.ThemeAppearanceMode
@@ -32,9 +33,9 @@ import kotlinx.coroutines.launch
  * Reactive, zero-polling Glance widget synchronization coordinator.
  *
  * Observes strictly discrete state streams (timer transitions, active subjects, logical day +
- * daily rollups, pinned D-Day goal, and widget-relevant preferences) with a 250ms debounce and
- * `distinctUntilChanged()`. Never schedules 1Hz widget updates, and short-circuits cleanly via
- * [GlanceAppWidgetManager.getGlanceIds] when no widgets are placed on the home screen.
+ * 28-day rollups & rest days, pinned D-Day goal, and widget-relevant preferences) with a 250ms
+ * debounce and `distinctUntilChanged()`. Never schedules 1Hz widget updates, and short-circuits
+ * cleanly via [GlanceAppWidgetManager.getGlanceIds] when no widgets are placed on the home screen.
  */
 @Singleton
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -61,8 +62,18 @@ class StudyTrackerWidgetUpdater @Inject constructor(
                 liveDayKey ?: wallDayKey
             }.distinctUntilChanged()
 
-            val dayAndRollupsFlow = currentDayKeyFlow.flatMapLatest { dayKey ->
-                repository.observeDailyRollupsForDay(dayKey).map { rollups -> dayKey to rollups }
+            val dayWindowDataFlow = currentDayKeyFlow.flatMapLatest { dayKey ->
+                val windowStart = dayKey.minusDays((WidgetSnapshotBuilder.HEATMAP_TOTAL_DAYS - 1).toLong())
+                combine(
+                    repository.observeDailyRollupsInRange(windowStart, dayKey),
+                    repository.observeRestDaysInRange(windowStart, dayKey),
+                ) { rollups, restDays ->
+                    DayWindowData(
+                        todayKey = dayKey,
+                        windowRollups = rollups,
+                        windowRestDays = restDays,
+                    )
+                }
             }
 
             val relevantPrefsFlow = repository.preferences.map { prefs ->
@@ -73,21 +84,22 @@ class StudyTrackerWidgetUpdater @Inject constructor(
                     activeThemeId = prefs.activeThemeId,
                     oledTrueBlack = prefs.oledTrueBlack,
                     dynamicColorMode = prefs.dynamicColorMode,
+                    forgivingGraceDaysPerWeek = prefs.forgivingGraceDaysPerWeek,
+                    weeklyTargetDays = prefs.weeklyTargetDays,
                 )
             }.distinctUntilChanged()
 
             combine(
                 timerEngine.liveState,
                 repository.observeActiveSubjects(),
-                dayAndRollupsFlow,
+                dayWindowDataFlow,
                 repository.observePinnedDDayGoal(),
                 relevantPrefsFlow,
-            ) { liveState, subjects, (dayKey, rollups), pinnedGoal, prefsKey ->
+            ) { liveState, subjects, dayWindow, pinnedGoal, prefsKey ->
                 WidgetSyncTrigger(
                     liveState = liveState,
                     subjects = subjects,
-                    todayKey = dayKey,
-                    todayRollups = rollups,
+                    dayWindow = dayWindow,
                     pinnedDDayGoal = pinnedGoal,
                     prefs = prefsKey,
                 )
@@ -120,7 +132,20 @@ class StudyTrackerWidgetUpdater @Inject constructor(
                 TodayCommandCenterWidget().updateAll(context)
             }
         }
+
+        runCatching {
+            val heatmapIds = manager.getGlanceIds(HeatmapStripWidget::class.java)
+            if (heatmapIds.isNotEmpty()) {
+                HeatmapStripWidget().updateAll(context)
+            }
+        }
     }
+
+    private data class DayWindowData(
+        val todayKey: StudyDayKey,
+        val windowRollups: List<DailySubjectRollup>,
+        val windowRestDays: List<RestDay>,
+    )
 
     private data class WidgetPreferenceKey(
         val dayResetMinutes: Int,
@@ -129,13 +154,14 @@ class StudyTrackerWidgetUpdater @Inject constructor(
         val activeThemeId: String,
         val oledTrueBlack: Boolean,
         val dynamicColorMode: DynamicColorMode,
+        val forgivingGraceDaysPerWeek: Int,
+        val weeklyTargetDays: Int,
     )
 
     private data class WidgetSyncTrigger(
         val liveState: LiveTimerState,
         val subjects: List<Subject>,
-        val todayKey: StudyDayKey,
-        val todayRollups: List<DailySubjectRollup>,
+        val dayWindow: DayWindowData,
         val pinnedDDayGoal: DDayGoal?,
         val prefs: WidgetPreferenceKey,
     )

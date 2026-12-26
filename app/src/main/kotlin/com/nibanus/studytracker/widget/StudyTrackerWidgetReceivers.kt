@@ -16,3 +16,10 @@ class CompactTimerPillWidgetReceiver : GlanceAppWidgetReceiver() {
 class TodayCommandCenterWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TodayCommandCenterWidget()
 }
+
+/**
+ * BroadcastReceiver hosting the 4x2 (resizable to 4x1) [HeatmapStripWidget].
+ */
+class HeatmapStripWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = HeatmapStripWidget()
+}

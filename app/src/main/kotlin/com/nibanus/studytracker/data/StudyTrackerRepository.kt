@@ -1,6 +1,8 @@
 package com.nibanus.studytracker.data
 
+import com.nibanus.studytracker.core.database.dao.CustomSoundDao
 import com.nibanus.studytracker.core.database.dao.DDayGoalDao
+import com.nibanus.studytracker.core.database.dao.DailyCheckInDao
 import com.nibanus.studytracker.core.database.dao.RestDayDao
 import com.nibanus.studytracker.core.database.dao.RollupDao
 import com.nibanus.studytracker.core.database.dao.StudySessionDao
@@ -13,13 +15,17 @@ import com.nibanus.studytracker.core.database.export.RestoreResult
 import com.nibanus.studytracker.core.database.mapper.toEntity
 import com.nibanus.studytracker.core.database.mapper.toModel
 import com.nibanus.studytracker.core.database.mapper.toThemeSpecOrNull
+import com.nibanus.studytracker.core.database.planner.ChapterScheduleService
 import com.nibanus.studytracker.core.database.preferences.UserPreferencesRepository
 import com.nibanus.studytracker.core.database.session.SessionEditorService
 import com.nibanus.studytracker.core.model.ActiveSegment
+import com.nibanus.studytracker.core.model.CustomSound
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailyDurationBucket
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.SessionWithDetails
@@ -32,6 +38,7 @@ import com.nibanus.studytracker.core.model.ThemeAppearanceMode
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
+import com.nibanus.studytracker.core.model.analytics.PlannedChapterItem
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import java.io.InputStream
 import java.io.OutputStream
@@ -93,12 +100,35 @@ interface StudyTrackerRepository {
     fun observeRestDaysInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<RestDay>>
     suspend fun toggleRestDay(dayKey: StudyDayKey, note: String? = null): Boolean
 
+    // Daily Sleep / Energy Check-Ins
+    fun observeDailyCheckIn(dayKey: StudyDayKey): Flow<DailyCheckIn?>
+    fun observeDailyCheckInsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<DailyCheckIn>>
+    suspend fun getDailyCheckInsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<DailyCheckIn>
+    suspend fun upsertDailyCheckIn(checkIn: DailyCheckIn)
+    suspend fun deleteDailyCheckIn(dayKey: StudyDayKey)
+
+    // Custom Ambient Sounds
+    fun observeCustomSounds(): Flow<List<CustomSound>>
+    suspend fun getCustomSound(soundId: String): CustomSound?
+    suspend fun upsertCustomSound(sound: CustomSound)
+    suspend fun deleteCustomSound(soundId: String)
+
+    // Deterministic Chapter / Unit Schedule Planner
+    suspend fun scheduleChapterTodos(
+        subjectId: String,
+        plannedItems: List<PlannedChapterItem>,
+    ): List<Todo>
+
     // Rollups, Timeline & Transactional Session Editing
     fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>>
     fun observeDailyRollupsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<DailySubjectRollup>>
     suspend fun getDailyRollupsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<DailySubjectRollup>
     fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>>
+    fun observeSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<StudySession>>
+    suspend fun getSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<StudySession>
+    fun observeRecentSessions(limit: Int = 60): Flow<List<StudySession>>
     fun observeSessionsWithDetailsForDay(dayKey: StudyDayKey): Flow<List<SessionWithDetails>>
+    suspend fun updateSessionFocusFeel(sessionId: String, focusFeel: FocusFeel?): Boolean
     fun observeActiveSegmentsForDay(dayKey: StudyDayKey): Flow<List<ActiveSegment>>
     fun observeActiveSegmentsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<ActiveSegment>>
     suspend fun getActiveSegmentsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<ActiveSegment>
@@ -121,6 +151,7 @@ interface StudyTrackerRepository {
     // Open Data Portability (CSV, JSON, .motbackup ZIP, Raw SQLite & Staged Restore)
     suspend fun exportSessionsCsv(outputStream: OutputStream): ExportStats
     suspend fun exportDailySummaryCsv(outputStream: OutputStream): ExportStats
+    suspend fun exportDailyCheckInsCsv(outputStream: OutputStream): ExportStats
     suspend fun exportJson(outputStream: OutputStream): ExportStats
     suspend fun exportMotBackup(outputStream: OutputStream): ExportStats
     suspend fun exportRawSqlite(outputStream: OutputStream): ExportStats
@@ -177,6 +208,19 @@ interface StudyTrackerRepository {
     suspend fun setReduceTransparency(enabled: Boolean)
     suspend fun setDynamicColorMode(mode: DynamicColorMode)
     suspend fun setAppearanceMode(mode: ThemeAppearanceMode)
+    suspend fun setFlowtimeBreakDivisor(divisor: Int)
+    suspend fun setForgivingGraceDaysPerWeek(days: Int)
+    suspend fun setWeeklyTargetDays(days: Int)
+    suspend fun setAudioCuesEnabled(enabled: Boolean)
+    suspend fun setWarningCueBeforeEndSec(seconds: Int)
+    suspend fun setSelectedAmbientSoundId(soundId: String?)
+    suspend fun setAmbientVolume(volume: Float)
+    suspend fun setWallpaperPath(path: String?)
+    suspend fun setWallpaperScrimAlpha(alpha: Float)
+    suspend fun setAutoBackupTreeUri(treeUri: String?)
+    suspend fun setAutoBackupFrequencyDays(days: Int)
+    suspend fun setLastAutoBackupUtcMs(utcMs: Long)
+    suspend fun setLastStudiedSubjectId(subjectId: String?)
 }
 
 @Singleton
@@ -187,8 +231,11 @@ class RoomStudyTrackerRepository @Inject constructor(
     private val todoDao: TodoDao,
     private val dDayGoalDao: DDayGoalDao,
     private val restDayDao: RestDayDao,
+    private val dailyCheckInDao: DailyCheckInDao,
+    private val customSoundDao: CustomSoundDao,
     private val themeDao: ThemeDao,
     private val sessionEditorService: SessionEditorService,
+    private val chapterScheduleService: ChapterScheduleService,
     private val dataPortabilityService: DataPortabilityService,
     private val userPreferencesRepository: UserPreferencesRepository,
 ) : StudyTrackerRepository {
@@ -382,6 +429,58 @@ class RoomStudyTrackerRepository @Inject constructor(
             nowUtcMs = System.currentTimeMillis(),
         )
 
+    // Daily Sleep / Energy Check-Ins
+
+    override fun observeDailyCheckIn(dayKey: StudyDayKey): Flow<DailyCheckIn?> =
+        dailyCheckInDao.observeCheckIn(dayKey.value).map { it?.toModel() }
+
+    override fun observeDailyCheckInsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<DailyCheckIn>> =
+        dailyCheckInDao.observeCheckInsInRange(startKey.value, endKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override suspend fun getDailyCheckInsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): List<DailyCheckIn> =
+        dailyCheckInDao.getCheckInsInRange(startKey.value, endKey.value).map { it.toModel() }
+
+    override suspend fun upsertDailyCheckIn(checkIn: DailyCheckIn) {
+        dailyCheckInDao.upsert(checkIn.toEntity())
+    }
+
+    override suspend fun deleteDailyCheckIn(dayKey: StudyDayKey) {
+        dailyCheckInDao.delete(dayKey.value)
+    }
+
+    // Custom Ambient Sounds
+
+    override fun observeCustomSounds(): Flow<List<CustomSound>> =
+        customSoundDao.observeAllCustomSounds().map { list -> list.map { it.toModel() } }
+
+    override suspend fun getCustomSound(soundId: String): CustomSound? =
+        customSoundDao.getById(soundId)?.toModel()
+
+    override suspend fun upsertCustomSound(sound: CustomSound) {
+        customSoundDao.upsert(sound.toEntity())
+    }
+
+    override suspend fun deleteCustomSound(soundId: String) {
+        customSoundDao.delete(soundId)
+    }
+
+    // Deterministic Chapter / Unit Schedule Planner
+
+    override suspend fun scheduleChapterTodos(
+        subjectId: String,
+        plannedItems: List<PlannedChapterItem>,
+    ): List<Todo> = chapterScheduleService.scheduleChapterTodos(
+        subjectId = subjectId,
+        plannedItems = plannedItems,
+    )
+
     // Rollups, Timeline & Transactional Session Editing
 
     override fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>> =
@@ -403,9 +502,34 @@ class RoomStudyTrackerRepository @Inject constructor(
     override fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>> =
         studySessionDao.observeSessionsForDay(dayKey.value).map { list -> list.map { it.toModel() } }
 
+    override fun observeSessionsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<StudySession>> =
+        studySessionDao.observeSessionsInRange(startKey.value, endKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override suspend fun getSessionsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): List<StudySession> =
+        studySessionDao.getSessionsInRange(startKey.value, endKey.value).map { it.toModel() }
+
+    override fun observeRecentSessions(limit: Int): Flow<List<StudySession>> =
+        studySessionDao.observeRecentSessions(limit.coerceAtLeast(1))
+            .map { list -> list.map { it.toModel() } }
+
     override fun observeSessionsWithDetailsForDay(dayKey: StudyDayKey): Flow<List<SessionWithDetails>> =
         studySessionDao.observeSessionsWithPausesAndTagsForDay(dayKey.value)
             .map { list -> list.map { it.toModel() } }
+
+    override suspend fun updateSessionFocusFeel(
+        sessionId: String,
+        focusFeel: FocusFeel?,
+    ): Boolean = sessionEditorService.updateSessionFocusFeel(
+        sessionId = sessionId,
+        focusFeel = focusFeel,
+    )
 
     override fun observeActiveSegmentsForDay(dayKey: StudyDayKey): Flow<List<ActiveSegment>> =
         rollupDao.observeActiveSegmentsForDay(dayKey.value)
@@ -492,6 +616,9 @@ class RoomStudyTrackerRepository @Inject constructor(
 
     override suspend fun exportDailySummaryCsv(outputStream: OutputStream): ExportStats =
         dataPortabilityService.exportDailySummaryCsv(outputStream)
+
+    override suspend fun exportDailyCheckInsCsv(outputStream: OutputStream): ExportStats =
+        dataPortabilityService.exportDailyCheckInsCsv(outputStream)
 
     override suspend fun exportJson(outputStream: OutputStream): ExportStats =
         dataPortabilityService.exportFullJson(outputStream)
@@ -646,4 +773,43 @@ class RoomStudyTrackerRepository @Inject constructor(
 
     override suspend fun setAppearanceMode(mode: ThemeAppearanceMode) =
         userPreferencesRepository.setAppearanceMode(mode)
+
+    override suspend fun setFlowtimeBreakDivisor(divisor: Int) =
+        userPreferencesRepository.setFlowtimeBreakDivisor(divisor)
+
+    override suspend fun setForgivingGraceDaysPerWeek(days: Int) =
+        userPreferencesRepository.setForgivingGraceDaysPerWeek(days)
+
+    override suspend fun setWeeklyTargetDays(days: Int) =
+        userPreferencesRepository.setWeeklyTargetDays(days)
+
+    override suspend fun setAudioCuesEnabled(enabled: Boolean) =
+        userPreferencesRepository.setAudioCuesEnabled(enabled)
+
+    override suspend fun setWarningCueBeforeEndSec(seconds: Int) =
+        userPreferencesRepository.setWarningCueBeforeEndSec(seconds)
+
+    override suspend fun setSelectedAmbientSoundId(soundId: String?) =
+        userPreferencesRepository.setSelectedAmbientSoundId(soundId)
+
+    override suspend fun setAmbientVolume(volume: Float) =
+        userPreferencesRepository.setAmbientVolume(volume)
+
+    override suspend fun setWallpaperPath(path: String?) =
+        userPreferencesRepository.setWallpaperPath(path)
+
+    override suspend fun setWallpaperScrimAlpha(alpha: Float) =
+        userPreferencesRepository.setWallpaperScrimAlpha(alpha)
+
+    override suspend fun setAutoBackupTreeUri(treeUri: String?) =
+        userPreferencesRepository.setAutoBackupTreeUri(treeUri)
+
+    override suspend fun setAutoBackupFrequencyDays(days: Int) =
+        userPreferencesRepository.setAutoBackupFrequencyDays(days)
+
+    override suspend fun setLastAutoBackupUtcMs(utcMs: Long) =
+        userPreferencesRepository.setLastAutoBackupUtcMs(utcMs)
+
+    override suspend fun setLastStudiedSubjectId(subjectId: String?) =
+        userPreferencesRepository.setLastStudiedSubjectId(subjectId)
 }

@@ -10,6 +10,8 @@ import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.TimerStatus
 import com.nibanus.studytracker.core.model.UserPreferences
+import com.nibanus.studytracker.core.model.analytics.AnalyticsCalculator
+import com.nibanus.studytracker.core.model.analytics.HeatmapMode
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -27,6 +29,9 @@ object WidgetSnapshotBuilder {
     const val MAX_PROGRESS_SEGMENTS: Int = 5
     const val PROGRESS_BAR_SLOT_COUNT: Int = 10
     const val OVERFLOW_SEGMENT_SUBJECT_ID: String = "__other__"
+    const val HEATMAP_WEEK_ROWS: Int = 4
+    const val HEATMAP_DAYS_PER_WEEK: Int = 7
+    const val HEATMAP_TOTAL_DAYS: Int = HEATMAP_WEEK_ROWS * HEATMAP_DAYS_PER_WEEK
     private const val OVERFLOW_COLOR_SLOT: Int = 11 // Neutral Slate OKLCH slot
 
     /**
@@ -245,6 +250,110 @@ object WidgetSnapshotBuilder {
             barSlots = barSlots,
             topSubjects = topSubjects,
             isEmpty = topSubjects.isEmpty(),
+        )
+    }
+
+    /**
+     * Builds the immutable [HeatmapStripWidgetState] for the 4x2 (resizable to 4x1) Consistency
+     * Strip widget covering the rolling last 28 days (4 rows × 7 columns ending on [todayKey]).
+     */
+    fun buildHeatmapStripState(
+        liveTimerState: LiveTimerState,
+        rollups: List<DailySubjectRollup>,
+        restDayKeys: Set<StudyDayKey>,
+        preferences: UserPreferences,
+        todayKey: StudyDayKey,
+        nowElapsedMs: Long,
+    ): HeatmapStripWidgetState {
+        val activeElapsedMs = resolveLiveActiveElapsedMs(liveTimerState, nowElapsedMs)
+        val liveTodayContributionMs = resolveLiveTodayContributionMs(liveTimerState, todayKey, activeElapsedMs)
+        val liveSubjectId = liveTimerState.subjectId
+
+        val effectiveRollups = if (liveTodayContributionMs > 0L && liveSubjectId != null) {
+            rollups + DailySubjectRollup(
+                studyDayKey = todayKey,
+                subjectId = liveSubjectId,
+                totalActiveMs = liveTodayContributionMs,
+                totalPausedMs = 0L,
+                sessionCount = 1,
+                pauseCount = 0,
+                segmentCount = 1,
+                longestUninterruptedMs = liveTodayContributionMs,
+                deepWorkMs25m = 0L,
+                deepWorkMs45m = 0L,
+                microUnder10Ms = 0L,
+                firstStartUtcMs = 0L,
+                lastEndUtcMs = 0L,
+                updatedAtMs = 0L,
+            )
+        } else {
+            rollups
+        }
+
+        val dailyGoalMs = preferences.dailyTotalGoalSec.coerceAtLeast(0).toLong() * 1_000L
+        val heatmapMode = if (dailyGoalMs > 0L) {
+            HeatmapMode.GOAL_RELATIVE
+        } else {
+            HeatmapMode.ADAPTIVE_QUARTILE
+        }
+        val startDayKey = todayKey.minusDays((HEATMAP_TOTAL_DAYS - 1).toLong())
+
+        val heatmap = AnalyticsCalculator.computeContributionHeatmap(
+            startDayKey = startDayKey,
+            endDayKey = todayKey,
+            rollups = effectiveRollups,
+            mode = heatmapMode,
+            dailyGoalMs = dailyGoalMs,
+            restDayKeys = restDayKeys,
+        )
+
+        val momentum = AnalyticsCalculator.computeMomentum(
+            anchorDayKey = todayKey,
+            rollups = effectiveRollups,
+            restDayKeys = restDayKeys,
+            dailyGoalMs = dailyGoalMs,
+            trendWindowDays = HEATMAP_TOTAL_DAYS,
+            graceDaysPerWeek = preferences.forgivingGraceDaysPerWeek,
+            weeklyTargetDays = preferences.weeklyTargetDays,
+        )
+
+        val todayTotalMs = effectiveRollups
+            .asSequence()
+            .filter { it.studyDayKey == todayKey }
+            .sumOf { it.totalActiveMs.coerceAtLeast(0L) }
+
+        val widgetCells = heatmap.cells.map { cell ->
+            WidgetHeatmapCell(
+                dayKey = cell.dayKey,
+                activeMs = cell.activeMs,
+                intensityLevel = cell.intensityLevel.coerceIn(0, 4),
+                isRestDay = cell.isRestDay,
+                isToday = cell.dayKey == todayKey,
+            )
+        }
+        val weeks = widgetCells.chunked(HEATMAP_DAYS_PER_WEEK)
+        val recentSevenDays = weeks.lastOrNull().orEmpty()
+
+        val weeklyPercent = (momentum.weeklyConsistencyRatio * 100f).roundToInt().coerceIn(0, 100)
+        val weeklyConsistencyLabel =
+            "${momentum.weeklyActiveDays}/${momentum.weeklyTargetDays} · ${weeklyPercent}%"
+        val forgivingStreakLabel = "${momentum.forgivingStreakDays}d"
+
+        return HeatmapStripWidgetState(
+            todayKey = todayKey,
+            todayTotalMs = todayTotalMs,
+            formattedTodayTotal = DurationFormatter.formatCompact(todayTotalMs),
+            weeklyActiveDays = momentum.weeklyActiveDays,
+            weeklyTargetDays = momentum.weeklyTargetDays,
+            weeklyConsistencyPercent = weeklyPercent,
+            weeklyConsistencyLabel = weeklyConsistencyLabel,
+            forgivingStreakDays = momentum.forgivingStreakDays,
+            forgivingStreakLabel = forgivingStreakLabel,
+            graceDaysPerWeek = preferences.forgivingGraceDaysPerWeek,
+            graceDaysUsedThisWeek = momentum.graceDaysUsedThisWeek,
+            weeks = weeks,
+            recentSevenDays = recentSevenDays,
+            hasAnyActivity = heatmap.activeDaysCount > 0 || todayTotalMs > 0L,
         )
     }
 

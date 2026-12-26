@@ -813,9 +813,8 @@ private fun TimelineSessionRow(
     } else {
         when (session.timerMode) {
             TimerMode.STOPWATCH -> "Stopwatch"
-            TimerMode.POMODORO -> "Pomodoro"
+            TimerMode.POMODORO, TimerMode.FLOWMODORO -> "Flowtime"
             TimerMode.COUNTDOWN -> "Countdown"
-            TimerMode.FLOWMODORO -> "Flowmodoro"
         }
     }
 

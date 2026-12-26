@@ -118,6 +118,15 @@ interface SubjectDao {
     @Query(
         """
         SELECT * FROM sub_topics
+        WHERE subject_id = :subjectId AND deleted_at_ms IS NULL AND is_archived = 0
+        ORDER BY sort_order ASC, created_at_ms ASC
+        """,
+    )
+    suspend fun getSubTopicsForSubject(subjectId: String): List<SubTopicEntity>
+
+    @Query(
+        """
+        SELECT * FROM sub_topics
         WHERE deleted_at_ms IS NULL AND is_archived = 0
         ORDER BY subject_id ASC, sort_order ASC, created_at_ms ASC
         """,

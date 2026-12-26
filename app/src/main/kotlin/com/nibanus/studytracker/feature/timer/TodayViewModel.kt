@@ -3,8 +3,14 @@ package com.nibanus.studytracker.feature.timer
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nibanus.studytracker.audio.AmbientPlaybackState
+import com.nibanus.studytracker.audio.CustomAudioImporter
+import com.nibanus.studytracker.audio.YastAudioController
+import com.nibanus.studytracker.core.model.CustomSound
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailySubjectRollup
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.RecurrenceMask
 import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.StudyDayKey
@@ -21,12 +27,16 @@ import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
 import com.nibanus.studytracker.core.timer.StopSessionResult
 import com.nibanus.studytracker.core.timer.TimerEngine
+import com.nibanus.studytracker.core.timer.TimerEvent
 import com.nibanus.studytracker.core.timer.UndoSwitchToken
 import com.nibanus.studytracker.data.StudyTrackerRepository
 import com.nibanus.studytracker.data.observeCurrentStudyDayKey
 import com.nibanus.studytracker.feature.planner.TodayPlannerActions
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.InputStream
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,16 +44,132 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Non-blocking post-session focus feel prompt shown on Today after saving a session `>= 1 min`.
+ */
+@Immutable
+data class PendingFocusFeelPrompt(
+    val sessionId: String,
+    val subjectName: String,
+    val totalActiveMs: Long,
+)
+
+/**
+ * Lightweight audio gateway decoupling [TodayViewModel] from Android [YastAudioController]
+ * so pure-JVM unit tests can verify playback and volume transitions without Android Context.
+ */
+internal interface TimerAudioBridge {
+    val playbackState: StateFlow<AmbientPlaybackState>
+    fun playBuiltInAmbient(soundId: String, volume: Float)
+    fun playCustomFileAmbient(soundId: String, title: String, filePath: String, volume: Float)
+    fun setVolume(volume: Float)
+    fun pauseAmbient()
+    fun resumeAmbient()
+    fun stopAmbient()
+}
+
+private class YastAudioControllerBridge(
+    private val controller: YastAudioController,
+) : TimerAudioBridge {
+    override val playbackState: StateFlow<AmbientPlaybackState> = controller.playbackState
+
+    override fun playBuiltInAmbient(soundId: String, volume: Float) {
+        controller.playBuiltInAmbient(soundId = soundId, volume = volume)
+    }
+
+    override fun playCustomFileAmbient(
+        soundId: String,
+        title: String,
+        filePath: String,
+        volume: Float,
+    ) {
+        controller.playCustomFileAmbient(
+            soundId = soundId,
+            title = title,
+            filePath = filePath,
+            volume = volume,
+        )
+    }
+
+    override fun setVolume(volume: Float) {
+        controller.setVolume(volume)
+    }
+
+    override fun pauseAmbient() {
+        controller.pauseAmbient()
+    }
+
+    override fun resumeAmbient() {
+        controller.resumeAmbient()
+    }
+
+    override fun stopAmbient() {
+        controller.stopAmbient()
+    }
+}
+
+internal class NoOpTimerAudioBridge : TimerAudioBridge {
+    private val _playbackState = MutableStateFlow(AmbientPlaybackState())
+    override val playbackState: StateFlow<AmbientPlaybackState> = _playbackState.asStateFlow()
+
+    override fun playBuiltInAmbient(soundId: String, volume: Float) {
+        _playbackState.value = AmbientPlaybackState(
+            activeSoundId = soundId,
+            activeTitle = soundId,
+            isPlaying = true,
+            volume = volume.coerceIn(0f, 1f),
+        )
+    }
+
+    override fun playCustomFileAmbient(
+        soundId: String,
+        title: String,
+        filePath: String,
+        volume: Float,
+    ) {
+        _playbackState.value = AmbientPlaybackState(
+            activeSoundId = soundId,
+            activeTitle = title,
+            isPlaying = true,
+            volume = volume.coerceIn(0f, 1f),
+        )
+    }
+
+    override fun setVolume(volume: Float) {
+        _playbackState.value = _playbackState.value.copy(volume = volume.coerceIn(0f, 1f))
+    }
+
+    override fun pauseAmbient() {
+        _playbackState.value = _playbackState.value.copy(isPlaying = false)
+    }
+
+    override fun resumeAmbient() {
+        if (_playbackState.value.activeSoundId != null) {
+            _playbackState.value = _playbackState.value.copy(isPlaying = true)
+        }
+    }
+
+    override fun stopAmbient() {
+        _playbackState.value = _playbackState.value.copy(
+            activeSoundId = null,
+            activeTitle = null,
+            isPlaying = false,
+        )
+    }
+}
 
 /**
  * Immutable UI projection for [TodayScreen].
- * Contains ONLY discrete database/preference state — NEVER 1Hz elapsed tick values.
+ * Contains ONLY discrete database/preference/audio state — NEVER 1Hz elapsed tick values.
  */
 @Immutable
 data class TodayUiState(
@@ -60,6 +186,11 @@ data class TodayUiState(
     val activeDDayGoals: List<DDayGoal> = emptyList(),
     val pinnedDDayGoal: DDayGoal? = null,
     val todayRestDay: RestDay? = null,
+    val todayCheckIn: DailyCheckIn? = null,
+    val customSounds: List<CustomSound> = emptyList(),
+    val audioPlaybackState: AmbientPlaybackState = AmbientPlaybackState(),
+    val pendingFocusFeelPrompt: PendingFocusFeelPrompt? = null,
+    val audioImportError: String? = null,
     val isLoaded: Boolean = false,
 ) {
     val isRestDay: Boolean
@@ -100,6 +231,7 @@ private data class DayScopedTodayData(
     val todayTodos: List<Todo>,
     val yesterdayUnfinishedTodos: List<Todo>,
     val todayRestDay: RestDay?,
+    val todayCheckIn: DailyCheckIn?,
 )
 
 private data class TaxonomyData(
@@ -114,21 +246,89 @@ private data class GoalsData(
     val pinnedGoal: DDayGoal?,
 )
 
+private data class AudioAndContextData(
+    val customSounds: List<CustomSound>,
+    val audioPlaybackState: AmbientPlaybackState,
+    val pendingFocusFeelPrompt: PendingFocusFeelPrompt?,
+    val audioImportError: String?,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
-class TodayViewModel @Inject constructor(
+class TodayViewModel private constructor(
     private val repository: StudyTrackerRepository,
     private val timerEngine: TimerEngine,
     val clock: MonotonicClock,
+    private val audioBridge: TimerAudioBridge,
+    private val customAudioImporter: CustomAudioImporter?,
+    private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel(), TodayPlannerActions {
+
+    @Inject
+    constructor(
+        repository: StudyTrackerRepository,
+        timerEngine: TimerEngine,
+        clock: MonotonicClock,
+        audioController: YastAudioController,
+        customAudioImporter: CustomAudioImporter,
+    ) : this(
+        repository = repository,
+        timerEngine = timerEngine,
+        clock = clock,
+        audioBridge = YastAudioControllerBridge(audioController),
+        customAudioImporter = customAudioImporter,
+        ioDispatcher = Dispatchers.IO,
+    )
+
+    internal constructor(
+        repository: StudyTrackerRepository,
+        timerEngine: TimerEngine,
+        clock: MonotonicClock,
+        audioBridge: TimerAudioBridge = NoOpTimerAudioBridge(),
+        customAudioImporter: CustomAudioImporter? = null,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        @Suppress("UNUSED_PARAMETER") forTesting: Boolean = true,
+    ) : this(
+        repository = repository,
+        timerEngine = timerEngine,
+        clock = clock,
+        audioBridge = audioBridge,
+        customAudioImporter = customAudioImporter,
+        ioDispatcher = ioDispatcher,
+    )
 
     /** Discrete active timer transitions ONLY — never 1Hz ticks. */
     val liveTimerState: StateFlow<LiveTimerState> = timerEngine.liveState
 
+    /** Discrete ambient playback state exposed directly for Focus Mode header & mixer. */
+    val audioPlaybackState: StateFlow<AmbientPlaybackState> = audioBridge.playbackState
+
     private val _selectedMode = MutableStateFlow(TimerMode.STOPWATCH)
+    private val _pendingFocusFeelPrompt = MutableStateFlow<PendingFocusFeelPrompt?>(null)
+    private val _audioImportError = MutableStateFlow<String?>(null)
 
     private val _events = MutableSharedFlow<TodayUiEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<TodayUiEvent> = _events.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            timerEngine.events.collect { event ->
+                if (event is TimerEvent.TargetCompleted) {
+                    val saved = event.stopResult as? StopSessionResult.Saved
+                    if (saved != null && saved.totalActiveMs >= MIN_FOCUS_FEEL_PROMPT_MS) {
+                        val sessionId = saved.sessions.lastOrNull()?.id
+                        if (sessionId != null) {
+                            _pendingFocusFeelPrompt.value = PendingFocusFeelPrompt(
+                                sessionId = sessionId,
+                                subjectName = event.subjectName,
+                                totalActiveMs = saved.totalActiveMs,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private val currentStudyDayKeyFlow = combine(
         observeCurrentStudyDayKey(repository.preferences, clock),
@@ -143,13 +343,15 @@ class TodayViewModel @Inject constructor(
             repository.observeTodosForDay(dayKey),
             repository.observeYesterdayUnfinishedTodos(dayKey.minusDays(1)),
             repository.observeRestDay(dayKey),
-        ) { rollups, todayTodos, yesterdayUnfinished, restDay ->
+            repository.observeDailyCheckIn(dayKey),
+        ) { rollups, todayTodos, yesterdayUnfinished, restDay, checkIn ->
             DayScopedTodayData(
                 todayKey = dayKey,
                 rollups = rollups,
                 todayTodos = todayTodos,
                 yesterdayUnfinishedTodos = yesterdayUnfinished,
                 todayRestDay = restDay,
+                todayCheckIn = checkIn,
             )
         }
     }
@@ -190,13 +392,35 @@ class TodayViewModel @Inject constructor(
         )
     }
 
+    private val audioAndContextDataFlow = combine(
+        repository.observeCustomSounds(),
+        audioBridge.playbackState,
+        _pendingFocusFeelPrompt,
+        _audioImportError,
+    ) { customSounds, playbackState, feelPrompt, importError ->
+        AudioAndContextData(
+            customSounds = customSounds,
+            audioPlaybackState = playbackState,
+            pendingFocusFeelPrompt = feelPrompt,
+            audioImportError = importError,
+        )
+    }
+
+    private val modeAndPreferencesFlow = combine(
+        repository.preferences,
+        _selectedMode,
+    ) { prefs, selectedMode ->
+        prefs to selectedMode.toActiveUiMode()
+    }
+
     val uiState: StateFlow<TodayUiState> = combine(
         dayScopedDataFlow,
         taxonomyDataFlow,
         goalsDataFlow,
-        repository.preferences,
-        _selectedMode,
-    ) { dayData, taxonomy, goals, prefs, selectedMode ->
+        modeAndPreferencesFlow,
+        audioAndContextDataFlow,
+    ) { dayData, taxonomy, goals, modeAndPrefs, audioContext ->
+        val (prefs, activeMode) = modeAndPrefs
         val rollupBySubject = dayData.rollups.associateBy { it.subjectId }
         val progressList = taxonomy.activeSubjects.map { subject ->
             val rollup = rollupBySubject[subject.id]
@@ -213,7 +437,7 @@ class TodayViewModel @Inject constructor(
         TodayUiState(
             todayKey = dayData.todayKey,
             preferences = prefs,
-            selectedMode = selectedMode,
+            selectedMode = activeMode,
             subjectProgressList = progressList,
             todayCommittedTotalMs = committedTotalMs,
             archivedSubjects = taxonomy.archivedSubjects,
@@ -224,6 +448,11 @@ class TodayViewModel @Inject constructor(
             activeDDayGoals = goals.activeGoals,
             pinnedDDayGoal = goals.pinnedGoal,
             todayRestDay = dayData.todayRestDay,
+            todayCheckIn = dayData.todayCheckIn,
+            customSounds = audioContext.customSounds,
+            audioPlaybackState = audioContext.audioPlaybackState,
+            pendingFocusFeelPrompt = audioContext.pendingFocusFeelPrompt,
+            audioImportError = audioContext.audioImportError,
             isLoaded = true,
         )
     }.stateIn(
@@ -239,8 +468,7 @@ class TodayViewModel @Inject constructor(
     )
 
     fun selectMode(mode: TimerMode) {
-        if (mode == TimerMode.FLOWMODORO) return // v1.5
-        _selectedMode.value = mode
+        _selectedMode.value = mode.toActiveUiMode()
     }
 
     /**
@@ -248,12 +476,12 @@ class TodayViewModel @Inject constructor(
      * - Same active subject running -> pause
      * - Same active subject paused -> resume
      * - Different active study subject -> atomic [TimerEngine.switchSubject] + emit Undo Snackbar event
-     * - Idle or on Pomodoro break -> start fresh session in the currently selected [TimerMode]
+     * - Idle or on break -> start fresh session in the currently selected [TimerMode]
      */
     fun onSubjectPlayPause(subjectId: String) {
         viewModelScope.launch {
             val current = timerEngine.liveState.value
-            val mode = _selectedMode.value
+            val mode = _selectedMode.value.toActiveUiMode()
 
             when {
                 current.isActive && !current.isBreak && current.subjectId == subjectId -> {
@@ -280,6 +508,7 @@ class TodayViewModel @Inject constructor(
                     }
                 }
                 else -> {
+                    _pendingFocusFeelPrompt.value = null
                     timerEngine.start(
                         subjectId = subjectId,
                         mode = mode,
@@ -305,6 +534,16 @@ class TodayViewModel @Inject constructor(
             val minDiscard = uiState.value.preferences.minSessionDiscardSec
             when (val result = timerEngine.stop(discardOverride = discardOverride)) {
                 is StopSessionResult.Saved -> {
+                    if (result.totalActiveMs >= MIN_FOCUS_FEEL_PROMPT_MS) {
+                        val savedSessionId = result.sessions.lastOrNull()?.id
+                        if (savedSessionId != null) {
+                            _pendingFocusFeelPrompt.value = PendingFocusFeelPrompt(
+                                sessionId = savedSessionId,
+                                subjectName = activeSubjectName,
+                                totalActiveMs = result.totalActiveMs,
+                            )
+                        }
+                    }
                     _events.emit(
                         TodayUiEvent.SessionSaved(
                             subjectName = activeSubjectName,
@@ -322,16 +561,204 @@ class TodayViewModel @Inject constructor(
         }
     }
 
-    fun startPomodoroBreak() {
+    /**
+     * Atomically commits the active Flowtime session and transitions into the proportional
+     * earned break countdown (`activeElapsed / flowtimeBreakDivisor`, min 60s).
+     */
+    fun takeFlowtimeBreak() {
         viewModelScope.launch {
-            timerEngine.startBreak()
+            timerEngine.takeFlowtimeBreak()
         }
     }
 
-    fun finishPomodoroBreak(startNextFocus: Boolean) {
+    /**
+     * Ends an active break countdown cleanly. When [startNextFocus] is `true`, launches the next
+     * focus session for the same subject immediately.
+     */
+    fun finishBreak(startNextFocus: Boolean) {
         viewModelScope.launch {
             timerEngine.finishBreak(startNextFocus = startNextFocus)
         }
+    }
+
+    /** Preserved compatibility entry point called by `MainShell.kt`. */
+    fun startPomodoroBreak() {
+        viewModelScope.launch {
+            if (timerEngine.liveState.value.mode == TimerMode.POMODORO) {
+                timerEngine.startBreak()
+            } else {
+                timerEngine.takeFlowtimeBreak()
+            }
+        }
+    }
+
+    /** Preserved compatibility entry point called by `MainShell.kt`. */
+    fun finishPomodoroBreak(startNextFocus: Boolean) {
+        finishBreak(startNextFocus = startNextFocus)
+    }
+
+    // -------------------------------------------------------------------------
+    // YAST v1.5 Daily Check-In, Post-Session Focus Feel & Real Audio Mixer
+    // -------------------------------------------------------------------------
+
+    fun saveDailyCheckIn(
+        energyLevel: Int?,
+        sleepHoursTenths: Int?,
+        note: String?,
+    ) {
+        viewModelScope.launch {
+            val todayKey = resolveCurrentTodayKey()
+            val cleanedEnergy = energyLevel?.coerceIn(
+                DailyCheckIn.MIN_ENERGY_LEVEL,
+                DailyCheckIn.MAX_ENERGY_LEVEL,
+            )
+            val cleanedSleep = sleepHoursTenths?.coerceIn(
+                DailyCheckIn.MIN_SLEEP_TENTHS,
+                DailyCheckIn.MAX_SLEEP_TENTHS,
+            )
+            val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }?.take(160)
+
+            if (cleanedEnergy == null && cleanedSleep == null && cleanedNote == null) {
+                repository.deleteDailyCheckIn(todayKey)
+            } else {
+                repository.upsertDailyCheckIn(
+                    DailyCheckIn(
+                        studyDayKey = todayKey,
+                        energyLevel = cleanedEnergy,
+                        sleepHoursTenths = cleanedSleep,
+                        note = cleanedNote,
+                        updatedAtUtcMs = clock.currentWallUtcMs(),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun deleteDailyCheckIn() {
+        viewModelScope.launch {
+            val todayKey = resolveCurrentTodayKey()
+            repository.deleteDailyCheckIn(todayKey)
+        }
+    }
+
+    fun setSessionFocusFeel(
+        sessionId: String,
+        feel: FocusFeel?,
+    ) {
+        viewModelScope.launch {
+            repository.updateSessionFocusFeel(sessionId = sessionId, focusFeel = feel)
+            if (_pendingFocusFeelPrompt.value?.sessionId == sessionId) {
+                _pendingFocusFeelPrompt.value = null
+            }
+        }
+    }
+
+    fun dismissFocusFeelPrompt() {
+        _pendingFocusFeelPrompt.value = null
+    }
+
+    fun toggleBuiltInAmbient(soundId: String) {
+        viewModelScope.launch {
+            val current = audioBridge.playbackState.value
+            if (current.activeSoundId == soundId && current.isPlaying) {
+                audioBridge.stopAmbient()
+                repository.setSelectedAmbientSoundId(null)
+            } else {
+                val vol = resolvePreferredAmbientVolume()
+                audioBridge.playBuiltInAmbient(soundId = soundId, volume = vol)
+                repository.setSelectedAmbientSoundId(soundId)
+            }
+        }
+    }
+
+    fun playCustomAmbient(sound: CustomSound) {
+        viewModelScope.launch {
+            val current = audioBridge.playbackState.value
+            if (current.activeSoundId == sound.id && current.isPlaying) {
+                audioBridge.stopAmbient()
+                repository.setSelectedAmbientSoundId(null)
+            } else {
+                val vol = resolvePreferredAmbientVolume()
+                audioBridge.playCustomFileAmbient(
+                    soundId = sound.id,
+                    title = sound.title,
+                    filePath = sound.filePath,
+                    volume = vol,
+                )
+                repository.setSelectedAmbientSoundId(sound.id)
+            }
+        }
+    }
+
+    fun stopAmbient() {
+        viewModelScope.launch {
+            audioBridge.stopAmbient()
+            repository.setSelectedAmbientSoundId(null)
+        }
+    }
+
+    fun setAmbientVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        audioBridge.setVolume(clamped)
+        viewModelScope.launch {
+            repository.setAmbientVolume(clamped)
+        }
+    }
+
+    fun importCustomSound(
+        openStream: () -> InputStream?,
+        suggestedDisplayName: String,
+    ) {
+        val importer = customAudioImporter ?: return
+        viewModelScope.launch {
+            _audioImportError.value = null
+            val result = importer.importFromStream(
+                openStream = openStream,
+                suggestedDisplayName = suggestedDisplayName,
+            )
+            result.fold(
+                onSuccess = { imported ->
+                    val customSound = CustomSound(
+                        id = imported.id,
+                        title = imported.displayName,
+                        filePath = imported.filePath,
+                        durationMs = 0L,
+                        createdAtUtcMs = clock.currentWallUtcMs(),
+                    )
+                    repository.upsertCustomSound(customSound)
+                },
+                onFailure = { err ->
+                    _audioImportError.value = err.message?.takeIf { it.isNotBlank() }
+                        ?: "Unsupported or unreadable audio file"
+                },
+            )
+        }
+    }
+
+    fun clearAudioImportError() {
+        _audioImportError.value = null
+    }
+
+    fun deleteCustomSound(sound: CustomSound) {
+        viewModelScope.launch {
+            if (audioBridge.playbackState.value.activeSoundId == sound.id) {
+                audioBridge.stopAmbient()
+                repository.setSelectedAmbientSoundId(null)
+            }
+            withContext(ioDispatcher) {
+                customAudioImporter?.deleteFile(sound.filePath)
+            }
+            repository.deleteCustomSound(sound.id)
+        }
+    }
+
+    private suspend fun resolvePreferredAmbientVolume(): Float {
+        val prefs = if (uiState.value.isLoaded) {
+            uiState.value.preferences
+        } else {
+            repository.preferences.first()
+        }
+        return prefs.ambientVolume.coerceIn(0f, 1f)
     }
 
     fun undoSubjectSwitch(token: UndoSwitchToken) {
@@ -873,6 +1300,44 @@ class TodayViewModel @Inject constructor(
         viewModelScope.launch { repository.setCountdownDefaultMin(minutes) }
     }
 
+    fun setFlowtimeBreakDivisor(divisor: Int) {
+        viewModelScope.launch {
+            val clamped = divisor.coerceIn(
+                TimerDefaults.MIN_FLOWTIME_BREAK_DIVISOR,
+                TimerDefaults.MAX_FLOWTIME_BREAK_DIVISOR,
+            )
+            repository.setFlowtimeBreakDivisor(clamped)
+        }
+    }
+
+    fun setForgivingGraceDaysPerWeek(days: Int) {
+        viewModelScope.launch {
+            val clamped = days.coerceIn(
+                TimerDefaults.MIN_FORGIVING_GRACE_DAYS_PER_WEEK,
+                TimerDefaults.MAX_FORGIVING_GRACE_DAYS_PER_WEEK,
+            )
+            repository.setForgivingGraceDaysPerWeek(clamped)
+        }
+    }
+
+    fun setWeeklyTargetDays(days: Int) {
+        viewModelScope.launch {
+            val clamped = days.coerceIn(
+                TimerDefaults.MIN_WEEKLY_TARGET_DAYS,
+                TimerDefaults.MAX_WEEKLY_TARGET_DAYS,
+            )
+            repository.setWeeklyTargetDays(clamped)
+        }
+    }
+
+    fun setAudioCuesEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setAudioCuesEnabled(enabled) }
+    }
+
+    fun setWarningCueBeforeEndSec(seconds: Int) {
+        viewModelScope.launch { repository.setWarningCueBeforeEndSec(seconds.coerceIn(0, 300)) }
+    }
+
     fun setDailyTotalGoalSec(seconds: Int) {
         viewModelScope.launch { repository.setDailyTotalGoalSec(seconds.coerceIn(0, 86_400)) }
     }
@@ -911,6 +1376,9 @@ class TodayViewModel @Inject constructor(
     }
 
     companion object {
+        /** Minimum saved session length (`>= 1 min`) to offer the optional Focus Feel chip bar. */
+        const val MIN_FOCUS_FEEL_PROMPT_MS: Long = 60_000L
+
         /** Curated 12-slot OKLCH hex codes matching `DarkSubjectPalette` for pure-JVM safety. */
         val SUBJECT_SLOT_HEX_CODES: List<String> = listOf(
             "#6BA3FF", // 0 Cobalt

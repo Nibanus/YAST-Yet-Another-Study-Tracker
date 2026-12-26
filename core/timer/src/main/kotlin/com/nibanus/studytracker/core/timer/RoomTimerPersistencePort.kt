@@ -38,6 +38,10 @@ class RoomTimerPersistencePort @Inject constructor(
     override suspend fun getUserPreferences(): UserPreferences =
         userPreferencesRepository.preferences.first()
 
+    override suspend fun setLastStudiedSubjectId(subjectId: String?) {
+        userPreferencesRepository.setLastStudiedSubjectId(subjectId)
+    }
+
     override suspend fun getSubject(subjectId: String): Subject? =
         subjectDao.getById(subjectId)?.toModel()
 

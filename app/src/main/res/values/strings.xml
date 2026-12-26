@@ -5,4 +5,7 @@
     <string name="widget_compact_pill_description">1-tap play, pause, stop, and live status for your YAST study timer.</string>
     <string name="widget_today_command_label">YAST · Today</string>
     <string name="widget_today_command_description">Today\'s study total, multi-subject progress bar, pinned D-Day, and 4 quick-start subjects.</string>
+    <string name="widget_heatmap_strip_label">YAST · Consistency Strip</string>
+    <string name="widget_heatmap_strip_description">4-week consistency heatmap, weekly consistency %, forgiving streak, and today\'s total.</string>
+    <string name="tile_quick_timer_label">YAST Timer</string>
 </resources>

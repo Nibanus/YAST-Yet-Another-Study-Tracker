@@ -143,4 +143,13 @@ sealed interface TimerEvent {
         val committedDayKeys: Set<StudyDayKey>,
         val newDayKey: StudyDayKey,
     ) : TimerEvent
+
+    /**
+     * Emitted once at `UserPreferences.warningCueBeforeEndSec` before a Countdown focus session
+     * or Break countdown finishes (strictly when `targetDurationMs > warningMs && warningCueBeforeEndSec > 0`).
+     */
+    data class WarningBeforeEnd(
+        val remainingMs: Long,
+        val isBreak: Boolean,
+    ) : TimerEvent
 }

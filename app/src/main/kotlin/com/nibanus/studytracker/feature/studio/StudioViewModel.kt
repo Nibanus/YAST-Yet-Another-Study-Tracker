@@ -8,6 +8,7 @@ import com.nibanus.studytracker.core.database.export.ExportStats
 import com.nibanus.studytracker.core.database.export.RestoreResult
 import com.nibanus.studytracker.core.model.DynamicColorMode
 import com.nibanus.studytracker.core.model.ThemeAppearanceMode
+import com.nibanus.studytracker.core.model.TimerDefaults
 import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.UuidV7
@@ -19,6 +20,8 @@ import com.nibanus.studytracker.core.model.theme.ThemeDecodeResult
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import com.nibanus.studytracker.data.StudyTrackerRepository
 import com.nibanus.studytracker.ui.StarterThemeIds
+import com.nibanus.studytracker.ui.WallpaperImageStore
+import com.nibanus.studytracker.ui.WallpaperStorage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -81,18 +84,34 @@ data class StudioUiState(
     val hasUnsavedChanges: Boolean = false,
     val portabilityStatus: PortabilityStatus = PortabilityStatus.Idle,
     val lastImportResult: ThemeImportResult? = null,
+    val isImportingWallpaper: Boolean = false,
+    val wallpaperError: String? = null,
 )
 
 @HiltViewModel
 class StudioViewModel internal constructor(
     private val repository: StudyTrackerRepository,
+    private val wallpaperStore: WallpaperStorage?,
     private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
     @Inject
-    constructor(repository: StudyTrackerRepository) : this(
+    constructor(
+        repository: StudyTrackerRepository,
+        wallpaperImageStore: WallpaperImageStore,
+    ) : this(
         repository = repository,
+        wallpaperStore = wallpaperImageStore,
         ioDispatcher = Dispatchers.IO,
+    )
+
+    internal constructor(
+        repository: StudyTrackerRepository,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(
+        repository = repository,
+        wallpaperStore = null,
+        ioDispatcher = ioDispatcher,
     )
 
     private val undoStack = ArrayDeque<ThemeSpecV1>()
@@ -530,6 +549,90 @@ class StudioViewModel internal constructor(
     }
 
     // -------------------------------------------------------------------------
+    // Custom Photo Wallpaper & Automatic Local SAF Folder Backups
+    // -------------------------------------------------------------------------
+
+    fun importWallpaper(openStream: () -> InputStream?) {
+        val store = wallpaperStore
+        if (store == null) {
+            _uiState.update {
+                it.copy(
+                    isImportingWallpaper = false,
+                    wallpaperError = "Wallpaper storage is unavailable.",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isImportingWallpaper = true, wallpaperError = null) }
+            val result = store.importWallpaper(openStream)
+            result.fold(
+                onSuccess = { savedPath ->
+                    repository.setWallpaperPath(savedPath)
+                    _uiState.update {
+                        it.copy(isImportingWallpaper = false, wallpaperError = null)
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isImportingWallpaper = false,
+                            wallpaperError = error.message ?: "Unable to import selected photo.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun clearWallpaper() {
+        val previousPath = _uiState.value.preferences.wallpaperPath
+        viewModelScope.launch {
+            repository.setWallpaperPath(null)
+            wallpaperStore?.clearWallpaper(previousPath)
+            _uiState.update { it.copy(wallpaperError = null) }
+        }
+    }
+
+    fun setWallpaperScrimAlpha(alpha: Float) {
+        val clamped = if (alpha.isNaN()) {
+            TimerDefaults.DEFAULT_WALLPAPER_SCRIM_ALPHA
+        } else {
+            alpha.coerceIn(MIN_WALLPAPER_SCRIM_ALPHA, MAX_WALLPAPER_SCRIM_ALPHA)
+        }
+        viewModelScope.launch { repository.setWallpaperScrimAlpha(clamped) }
+    }
+
+    fun clearWallpaperError() {
+        _uiState.update { it.copy(wallpaperError = null) }
+    }
+
+    fun setAutoBackupFolder(treeUri: String?) {
+        val cleaned = treeUri?.trim()?.takeIf { it.isNotEmpty() }
+        viewModelScope.launch {
+            repository.setAutoBackupTreeUri(cleaned)
+        }
+    }
+
+    fun clearAutoBackupFolder() {
+        viewModelScope.launch {
+            repository.setAutoBackupTreeUri(null)
+            repository.setAutoBackupFrequencyDays(AUTO_BACKUP_OFF_DAYS)
+        }
+    }
+
+    fun setAutoBackupFrequency(days: Int) {
+        val normalized = when {
+            days <= 0 -> AUTO_BACKUP_OFF_DAYS
+            days == AUTO_BACKUP_DAILY_DAYS -> AUTO_BACKUP_DAILY_DAYS
+            else -> AUTO_BACKUP_WEEKLY_DAYS
+        }
+        viewModelScope.launch {
+            repository.setAutoBackupFrequencyDays(normalized)
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Open Data Portability (SAF Streams — Strictly Off-Main via ioDispatcher)
     // -------------------------------------------------------------------------
 
@@ -804,6 +907,11 @@ class StudioViewModel internal constructor(
         const val MAX_HISTORY_STEPS: Int = 30
         const val MIN_OLED_DIM_LUMINANCE: Float = 0.15f
         const val MAX_OLED_DIM_LUMINANCE: Float = 0.45f
+        const val MIN_WALLPAPER_SCRIM_ALPHA: Float = 0.35f
+        const val MAX_WALLPAPER_SCRIM_ALPHA: Float = 0.90f
+        const val AUTO_BACKUP_OFF_DAYS: Int = 0
+        const val AUTO_BACKUP_DAILY_DAYS: Int = 1
+        const val AUTO_BACKUP_WEEKLY_DAYS: Int = 7
 
         internal fun formatBytesCompact(bytes: Long): String {
             if (bytes < 1024L) return "$bytes B"

@@ -2,7 +2,9 @@ package com.nibanus.studytracker.core.database.export
 
 import com.google.common.truth.Truth.assertThat
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailySubjectRollup
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.PauseReason
 import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.SessionPause
@@ -81,6 +83,7 @@ class DataPortabilityFormattingTest {
             note = "Solved \"hard\" set,\nreviewed notes",
             createdAtMs = 1_798_282_800_000L,
             updatedAtMs = 1_798_282_800_000L,
+            focusFeel = FocusFeel.DEEP,
         )
 
         val sessionsOut = ByteArrayOutputStream()
@@ -103,9 +106,16 @@ class DataPortabilityFormattingTest {
         assertThat(csvText).startsWith(DataPortabilityCodec.SESSIONS_CSV_HEADER + "\r\n")
         assertThat(csvText).contains("\"Chemistry, \"\"Organic\"\"\"")
         assertThat(csvText).contains("Stereochemistry,Midterm,POMODORO,3300,300,300,1,2400,false")
-        assertThat(csvText).contains("\"Solved \"\"hard\"\" set,\nreviewed notes\"")
+        assertThat(csvText).contains("\"Solved \"\"hard\"\" set,\nreviewed notes\",DEEP")
 
-        // Daily summary CSV
+        // Daily summary CSV (including daily check-in energy + sleep hours)
+        val checkIn = DailyCheckIn(
+            studyDayKey = StudyDayKey(20261226),
+            energyLevel = 4,
+            sleepHoursTenths = 75,
+            note = "Well rested, ready",
+            updatedAtUtcMs = 1_798_282_800_000L,
+        )
         val rollup = DailySubjectRollup(
             studyDayKey = StudyDayKey(20261226),
             subjectId = subject.id,
@@ -127,11 +137,20 @@ class DataPortabilityFormattingTest {
             rollups = listOf(rollup),
             subjectsById = mapOf(subject.id to subject),
             outputStream = dailyOut,
+            checkInsByDay = mapOf(checkIn.studyDayKey to checkIn),
         )
         val dailyText = String(dailyOut.toByteArray(), StandardCharsets.UTF_8)
         assertThat(dailyStats.rowCount).isEqualTo(1)
         assertThat(dailyText).startsWith(DataPortabilityCodec.DAILY_SUMMARY_CSV_HEADER + "\r\n")
-        assertThat(dailyText).contains("20261226,2026-12-26,Saturday,\"Chemistry, \"\"Organic\"\"\",3300,300,1,1,2400,0,2400")
+        assertThat(dailyText).contains("20261226,2026-12-26,Saturday,\"Chemistry, \"\"Organic\"\"\",3300,300,1,1,2400,0,2400,4,7.5")
+
+        // Dedicated Daily Check-Ins CSV
+        val checkInsOut = ByteArrayOutputStream()
+        val checkInsStats = DataPortabilityCodec.writeDailyCheckInsCsv(listOf(checkIn), checkInsOut)
+        val checkInsText = String(checkInsOut.toByteArray(), StandardCharsets.UTF_8)
+        assertThat(checkInsStats.rowCount).isEqualTo(1)
+        assertThat(checkInsText).startsWith(DataPortabilityCodec.DAILY_CHECKINS_CSV_HEADER + "\r\n")
+        assertThat(checkInsText).contains("20261226,2026-12-26,4,7.5,\"Well rested, ready\"")
     }
 
     @Test
@@ -187,6 +206,7 @@ class DataPortabilityFormattingTest {
                         utcOffsetMin = 0,
                         createdAtMs = 70_000L,
                         updatedAtMs = 70_000L,
+                        focusFeel = FocusFeel.STEADY,
                     ),
                     pauses = listOf(
                         SessionPause(
@@ -227,6 +247,15 @@ class DataPortabilityFormattingTest {
                 RestDay(studyDayKey = StudyDayKey(20261225), note = "Holiday", createdAtUtcMs = 1_000L),
             ),
             customThemes = listOf(customTheme),
+            dailyCheckIns = listOf(
+                DailyCheckIn(
+                    studyDayKey = StudyDayKey(20261226),
+                    energyLevel = 5,
+                    sleepHoursTenths = 80,
+                    note = "Sharp morning",
+                    updatedAtUtcMs = 1_798_282_800_000L,
+                ),
+            ),
         )
 
         val out = ByteArrayOutputStream()
@@ -236,7 +265,10 @@ class DataPortabilityFormattingTest {
 
         val decoded = DataPortabilityCodec.readFullJson(ByteArrayInputStream(out.toByteArray()))
         assertThat(decoded).isEqualTo(payload)
+        assertThat(decoded.schemaVersion).isEqualTo(2)
         assertThat(decoded.appName).isEqualTo("Yet Another Study Tracker (YAST)")
+        assertThat(decoded.sessions.single().session.focusFeel).isEqualTo(FocusFeel.STEADY)
+        assertThat(decoded.dailyCheckIns).hasSize(1)
     }
 
     @Test
@@ -255,8 +287,9 @@ class DataPortabilityFormattingTest {
             exportedAtUtcMs = 1_798_282_800_000L,
         )
 
-        // 1. Valid .motbackup ZIP round-trip
-        val zipFile = tempFolder.newFile("valid.motbackup")
+        // 1. Valid v2 .motbackup ZIP round-trip (default schemaVersion = 2)
+        assertThat(manifest.schemaVersion).isEqualTo(2)
+        val zipFile = tempFolder.newFile("valid_v2.motbackup")
         FileOutputStream(zipFile).use { out ->
             val stats = DataPortabilityCodec.writeMotBackupZip(fakeSqlite, manifest, out)
             assertThat(stats.rowCount).isEqualTo(42)
@@ -270,6 +303,18 @@ class DataPortabilityFormattingTest {
         assertThat(ready.sourceFormat).isEqualTo(BackupSourceFormat.MOTBACKUP_ZIP)
         assertThat(ready.manifest).isEqualTo(manifest)
         assertThat(ready.stagedSqliteFile.readBytes()).isEqualTo(dbBytes)
+
+        // 1b. Backward-compatible v1 .motbackup ZIP (schemaVersion = 1) is ALSO accepted cleanly!
+        val v1Manifest = manifest.copy(schemaVersion = 1)
+        val v1ZipFile = tempFolder.newFile("legacy_v1.motbackup")
+        FileOutputStream(v1ZipFile).use { out ->
+            DataPortabilityCodec.writeMotBackupZip(fakeSqlite, v1Manifest, out)
+        }
+        val stageV1 = tempFolder.newFolder("stage_v1")
+        val extractedV1 = DataPortabilityCodec.extractAndVerifyBackup(v1ZipFile, stageV1)
+        assertThat(extractedV1).isInstanceOf(DataPortabilityCodec.StagedBackupExtraction.Ready::class.java)
+        assertThat((extractedV1 as DataPortabilityCodec.StagedBackupExtraction.Ready).manifest?.schemaVersion)
+            .isEqualTo(1)
 
         // 2. Raw .sqlite detection
         val stageRaw = tempFolder.newFolder("stage_raw")
@@ -361,13 +406,15 @@ class DataPortabilityFormattingTest {
             "room_master_table" to listOf("id", "identity_hash"),
             "sqlite_sequence" to listOf("name", "seq"),
             "subjects" to listOf("id", "name", "color_hex"),
-            "study_sessions" to listOf("id", "subject_id", "active_duration_ms"),
+            "study_sessions" to listOf("id", "subject_id", "active_duration_ms", "focus_feel"),
+            "daily_checkins" to listOf("study_day_key", "energy_level", "sleep_hours_tenths", "note", "updated_at_ms"),
+            "custom_sounds" to listOf("id", "title", "file_path", "duration_ms", "created_at_ms"),
             "rest_days" to listOf("study_day_key", "note"),
         )
+        // Legacy v1 backup source (missing focus_feel column, daily_checkins, custom_sounds, rest_days)
         val sourceSchema = linkedMapOf(
             "subjects" to listOf("id", "name", "legacy_col"),
             "study_sessions" to listOf("id", "subject_id", "active_duration_ms"),
-            // rest_days intentionally absent from source -> still cleared in main!
         )
 
         val statements = DataPortabilityCodec.buildInPlaceRestoreStatements(
@@ -381,6 +428,8 @@ class DataPortabilityFormattingTest {
             "INSERT INTO main.\"subjects\" (\"id\", \"name\") SELECT \"id\", \"name\" FROM \"restore_src\".\"subjects\";",
             "DELETE FROM main.\"study_sessions\";",
             "INSERT INTO main.\"study_sessions\" (\"id\", \"subject_id\", \"active_duration_ms\") SELECT \"id\", \"subject_id\", \"active_duration_ms\" FROM \"restore_src\".\"study_sessions\";",
+            "DELETE FROM main.\"daily_checkins\";",
+            "DELETE FROM main.\"custom_sounds\";",
             "DELETE FROM main.\"rest_days\";",
         ).inOrder()
     }

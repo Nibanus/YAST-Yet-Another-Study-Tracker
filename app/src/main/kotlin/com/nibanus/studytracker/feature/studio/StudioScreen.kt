@@ -106,6 +106,15 @@ fun StudioScreen(
         }
     }
 
+    // SAF launcher: Pick custom background photo (zero storage permissions, downsampled on IO)
+    val pickWallpaperLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importWallpaper { context.contentResolver.openInputStream(uri) }
+        }
+    }
+
     // Keep effective preferences synced with the parameter passed from MainShell
     val activePrefs = preferences
 
@@ -202,6 +211,8 @@ fun StudioScreen(
                             StudioEditorTab.SURFACES -> surfacesEditorItems(
                                 preferences = activePrefs,
                                 draftSpec = uiState.draftSpec,
+                                isImportingWallpaper = uiState.isImportingWallpaper,
+                                wallpaperError = uiState.wallpaperError,
                                 onAppearanceModeChange = onAppearanceModeChange,
                                 onOledTrueBlackChange = { enabled ->
                                     viewModel.updateDraft { it.copy(oledTrueBlack = enabled) }
@@ -212,6 +223,12 @@ fun StudioScreen(
                                     }
                                 },
                                 onReduceTransparencyChange = onReduceTransparencyChange,
+                                onChooseWallpaper = {
+                                    pickWallpaperLauncher.launch(arrayOf("image/*"))
+                                },
+                                onClearWallpaper = viewModel::clearWallpaper,
+                                onWallpaperScrimAlphaChange = viewModel::setWallpaperScrimAlpha,
+                                onDismissWallpaperError = viewModel::clearWallpaperError,
                                 onCornerStyleChange = { style ->
                                     viewModel.updateDraft { it.copy(cornerStyle = style) }
                                 },
@@ -315,6 +332,12 @@ fun StudioScreen(
     if (showPortabilitySheet) {
         DataPortabilitySheet(
             status = uiState.portabilityStatus,
+            autoBackupTreeUri = activePrefs.autoBackupTreeUri,
+            autoBackupFrequencyDays = activePrefs.autoBackupFrequencyDays,
+            lastAutoBackupUtcMs = activePrefs.lastAutoBackupUtcMs,
+            onAutoBackupFolderSelected = viewModel::setAutoBackupFolder,
+            onClearAutoBackupFolder = viewModel::clearAutoBackupFolder,
+            onAutoBackupFrequencyChange = viewModel::setAutoBackupFrequency,
             onExportSessionsCsv = { opener -> viewModel.exportSessionsCsv(opener) },
             onExportDailySummaryCsv = { opener -> viewModel.exportDailySummaryCsv(opener) },
             onExportJson = { opener -> viewModel.exportJson(opener) },

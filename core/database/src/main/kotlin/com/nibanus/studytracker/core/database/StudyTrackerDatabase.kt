@@ -3,7 +3,9 @@ package com.nibanus.studytracker.core.database
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import com.nibanus.studytracker.core.database.dao.ActiveTimerDao
+import com.nibanus.studytracker.core.database.dao.CustomSoundDao
 import com.nibanus.studytracker.core.database.dao.DDayGoalDao
+import com.nibanus.studytracker.core.database.dao.DailyCheckInDao
 import com.nibanus.studytracker.core.database.dao.RestDayDao
 import com.nibanus.studytracker.core.database.dao.RollupDao
 import com.nibanus.studytracker.core.database.dao.StudySessionDao
@@ -13,8 +15,10 @@ import com.nibanus.studytracker.core.database.dao.TodoDao
 import com.nibanus.studytracker.core.database.entity.ActiveSegmentEntity
 import com.nibanus.studytracker.core.database.entity.ActiveSessionPauseEntity
 import com.nibanus.studytracker.core.database.entity.ActiveTimerStateEntity
+import com.nibanus.studytracker.core.database.entity.CustomSoundEntity
 import com.nibanus.studytracker.core.database.entity.DDayGoalEntity
 import com.nibanus.studytracker.core.database.entity.DDayGoalSubjectEntity
+import com.nibanus.studytracker.core.database.entity.DailyCheckInEntity
 import com.nibanus.studytracker.core.database.entity.DailyDurationBucketEntity
 import com.nibanus.studytracker.core.database.entity.DailySubjectRollupEntity
 import com.nibanus.studytracker.core.database.entity.HourlyActivityRollupEntity
@@ -30,7 +34,7 @@ import com.nibanus.studytracker.core.database.entity.ThemeEntity
 import com.nibanus.studytracker.core.database.entity.TodoEntity
 
 /**
- * Local-first SQLite WAL database for Yet Another Study Tracker (YAST) (18 physical v1 tables).
+ * Local-first SQLite WAL database for Yet Another Study Tracker (YAST) (20 physical v2 tables).
  * Schema exports to `core/database/schemas/` via the `androidx.room` Gradle plugin.
  */
 @Database(
@@ -53,8 +57,10 @@ import com.nibanus.studytracker.core.database.entity.TodoEntity
         HourlyActivityRollupEntity::class,
         DailyDurationBucketEntity::class,
         RollupMetadataEntity::class,
+        DailyCheckInEntity::class,
+        CustomSoundEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class StudyTrackerDatabase : RoomDatabase() {
@@ -66,6 +72,8 @@ abstract class StudyTrackerDatabase : RoomDatabase() {
     abstract fun todoDao(): TodoDao
     abstract fun dDayGoalDao(): DDayGoalDao
     abstract fun restDayDao(): RestDayDao
+    abstract fun dailyCheckInDao(): DailyCheckInDao
+    abstract fun customSoundDao(): CustomSoundDao
 
     companion object {
         const val DATABASE_NAME: String = "study_tracker.db"

@@ -1,6 +1,8 @@
 package com.nibanus.studytracker.core.database.export
 
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailySubjectRollup
+import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.StudySession
 import com.nibanus.studytracker.core.model.SubTopic
 import com.nibanus.studytracker.core.model.Subject
@@ -81,10 +83,13 @@ object DataPortabilityCodec {
     )
 
     const val SESSIONS_CSV_HEADER: String =
-        "session_id,study_day_key,start_iso8601,end_iso8601,timezone_id,subject_name,sub_topic_name,tags,timer_mode,active_seconds,paused_seconds,overtime_seconds,pause_count,longest_uninterrupted_seconds,is_manual,note"
+        "session_id,study_day_key,start_iso8601,end_iso8601,timezone_id,subject_name,sub_topic_name,tags,timer_mode,active_seconds,paused_seconds,overtime_seconds,pause_count,longest_uninterrupted_seconds,is_manual,note,focus_feel"
 
     const val DAILY_SUMMARY_CSV_HEADER: String =
-        "study_day_key,date_iso,weekday,subject_name,active_seconds,paused_seconds,session_count,pause_count,deep_work_25m_seconds,deep_work_45m_seconds,longest_uninterrupted_seconds"
+        "study_day_key,date_iso,weekday,subject_name,active_seconds,paused_seconds,session_count,pause_count,deep_work_25m_seconds,deep_work_45m_seconds,longest_uninterrupted_seconds,energy_level,sleep_hours"
+
+    const val DAILY_CHECKINS_CSV_HEADER: String =
+        "study_day_key,date_iso,energy_level,sleep_hours,note"
 
     const val MAX_MANIFEST_BYTES: Int = 256 * 1024
     const val MAX_STAGED_DB_BYTES: Long = 512L * 1024L * 1024L
@@ -192,6 +197,7 @@ object DataPortabilityCodec {
                     (session.longestUninterruptedMs / 1_000L).toString(),
                     session.isManualEntry.toString(),
                     session.note.orEmpty(),
+                    session.focusFeel?.name.orEmpty(),
                 ),
             )
             writer.write(row)
@@ -203,12 +209,14 @@ object DataPortabilityCodec {
     }
 
     /**
-     * Streams daily subject rollups as UTF-8 BOM-free RFC 4180 CSV to [outputStream].
+     * Streams daily subject rollups (with optional daily check-in sleep/energy context) as UTF-8
+     * BOM-free RFC 4180 CSV to [outputStream].
      */
     fun writeDailySummaryCsv(
         rollups: List<DailySubjectRollup>,
         subjectsById: Map<String, Subject>,
         outputStream: OutputStream,
+        checkInsByDay: Map<StudyDayKey, DailyCheckIn> = emptyMap(),
     ): ExportStats {
         val counting = CountingOutputStream(outputStream)
         val writer = BufferedWriter(OutputStreamWriter(counting, StandardCharsets.UTF_8))
@@ -221,6 +229,11 @@ object DataPortabilityCodec {
             val localDate = r.studyDayKey.toLocalDate()
             val weekday = localDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.US)
             val subjectName = subjectsById[r.subjectId]?.name ?: r.subjectId
+            val checkIn = checkInsByDay[r.studyDayKey]
+            val energyStr = checkIn?.energyLevel?.toString().orEmpty()
+            val sleepStr = checkIn?.sleepHoursTenths
+                ?.let { String.format(Locale.US, "%.1f", it / 10.0) }
+                .orEmpty()
             val row = formatCsvRow(
                 listOf(
                     r.studyDayKey.value.toString(),
@@ -234,6 +247,43 @@ object DataPortabilityCodec {
                     (r.deepWorkMs25m / 1_000L).toString(),
                     (r.deepWorkMs45m / 1_000L).toString(),
                     (r.longestUninterruptedMs / 1_000L).toString(),
+                    energyStr,
+                    sleepStr,
+                ),
+            )
+            writer.write(row)
+            writer.write("\r\n")
+            rows += 1
+        }
+        writer.flush()
+        return ExportStats(rowCount = rows, bytesWritten = counting.bytesWritten)
+    }
+
+    /**
+     * Streams daily sleep/energy check-ins as UTF-8 BOM-free RFC 4180 CSV to [outputStream].
+     */
+    fun writeDailyCheckInsCsv(
+        checkIns: List<DailyCheckIn>,
+        outputStream: OutputStream,
+    ): ExportStats {
+        val counting = CountingOutputStream(outputStream)
+        val writer = BufferedWriter(OutputStreamWriter(counting, StandardCharsets.UTF_8))
+
+        writer.write(DAILY_CHECKINS_CSV_HEADER)
+        writer.write("\r\n")
+
+        var rows = 0
+        for (checkIn in checkIns) {
+            val sleepStr = checkIn.sleepHoursTenths
+                ?.let { String.format(Locale.US, "%.1f", it / 10.0) }
+                .orEmpty()
+            val row = formatCsvRow(
+                listOf(
+                    checkIn.studyDayKey.value.toString(),
+                    checkIn.studyDayKey.formatIso(),
+                    checkIn.energyLevel?.toString().orEmpty(),
+                    sleepStr,
+                    checkIn.note.orEmpty(),
                 ),
             )
             writer.write(row)

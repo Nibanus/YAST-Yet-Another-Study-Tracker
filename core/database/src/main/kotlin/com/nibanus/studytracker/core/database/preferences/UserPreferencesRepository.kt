@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.nibanus.studytracker.core.model.DynamicColorMode
 import com.nibanus.studytracker.core.model.StudyDayKey
@@ -130,6 +131,104 @@ class UserPreferencesRepository @Inject constructor(
         dataStore.edit { it[Keys.HAS_SEEDED_STARTER_SUBJECTS] = true }
     }
 
+    suspend fun setFlowtimeBreakDivisor(divisor: Int) {
+        val clamped = divisor.coerceIn(
+            TimerDefaults.MIN_FLOWTIME_BREAK_DIVISOR,
+            TimerDefaults.MAX_FLOWTIME_BREAK_DIVISOR,
+        )
+        dataStore.edit { it[Keys.FLOWTIME_BREAK_DIVISOR] = clamped }
+    }
+
+    suspend fun setForgivingGraceDaysPerWeek(days: Int) {
+        val clamped = days.coerceIn(
+            TimerDefaults.MIN_FORGIVING_GRACE_DAYS_PER_WEEK,
+            TimerDefaults.MAX_FORGIVING_GRACE_DAYS_PER_WEEK,
+        )
+        dataStore.edit { it[Keys.FORGIVING_GRACE_DAYS_PER_WEEK] = clamped }
+    }
+
+    suspend fun setWeeklyTargetDays(days: Int) {
+        val clamped = days.coerceIn(
+            TimerDefaults.MIN_WEEKLY_TARGET_DAYS,
+            TimerDefaults.MAX_WEEKLY_TARGET_DAYS,
+        )
+        dataStore.edit { it[Keys.WEEKLY_TARGET_DAYS] = clamped }
+    }
+
+    suspend fun setAudioCuesEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUDIO_CUES_ENABLED] = enabled }
+    }
+
+    suspend fun setWarningCueBeforeEndSec(seconds: Int) {
+        dataStore.edit { it[Keys.WARNING_CUE_BEFORE_END_SEC] = seconds.coerceIn(0, 600) }
+    }
+
+    suspend fun setSelectedAmbientSoundId(soundId: String?) {
+        val cleaned = soundId?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (cleaned == null) {
+                prefs.remove(Keys.SELECTED_AMBIENT_SOUND_ID)
+            } else {
+                prefs[Keys.SELECTED_AMBIENT_SOUND_ID] = cleaned
+            }
+        }
+    }
+
+    suspend fun setAmbientVolume(volume: Float) {
+        dataStore.edit { it[Keys.AMBIENT_VOLUME] = volume.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setWallpaperPath(path: String?) {
+        val cleaned = path?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (cleaned == null) {
+                prefs.remove(Keys.WALLPAPER_PATH)
+            } else {
+                prefs[Keys.WALLPAPER_PATH] = cleaned
+            }
+        }
+    }
+
+    suspend fun setWallpaperScrimAlpha(alpha: Float) {
+        dataStore.edit { it[Keys.WALLPAPER_SCRIM_ALPHA] = alpha.coerceIn(0f, 0.95f) }
+    }
+
+    suspend fun setAutoBackupTreeUri(treeUri: String?) {
+        val cleaned = treeUri?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (cleaned == null) {
+                prefs.remove(Keys.AUTO_BACKUP_TREE_URI)
+            } else {
+                prefs[Keys.AUTO_BACKUP_TREE_URI] = cleaned
+            }
+        }
+    }
+
+    suspend fun setAutoBackupFrequencyDays(days: Int) {
+        val normalized = when {
+            days <= 0 -> 0
+            days == 1 -> 1
+            days == 7 -> 7
+            else -> days
+        }
+        dataStore.edit { it[Keys.AUTO_BACKUP_FREQUENCY_DAYS] = normalized }
+    }
+
+    suspend fun setLastAutoBackupUtcMs(utcMs: Long) {
+        dataStore.edit { it[Keys.LAST_AUTO_BACKUP_UTC_MS] = utcMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun setLastStudiedSubjectId(subjectId: String?) {
+        val cleaned = subjectId?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (cleaned == null) {
+                prefs.remove(Keys.LAST_STUDIED_SUBJECT_ID)
+            } else {
+                prefs[Keys.LAST_STUDIED_SUBJECT_ID] = cleaned
+            }
+        }
+    }
+
     private fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
         dayResetMinutes = (this[Keys.DAY_RESET_MINUTES] ?: TimerDefaults.DEFAULT_DAY_RESET_MINUTES)
             .coerceIn(TimerDefaults.MIN_DAY_RESET_MINUTES, TimerDefaults.MAX_DAY_RESET_MINUTES),
@@ -154,6 +253,25 @@ class UserPreferencesRepository @Inject constructor(
         dynamicColorMode = parseEnum(this[Keys.DYNAMIC_COLOR_MODE], DynamicColorMode.OFF),
         appearanceMode = parseEnum(this[Keys.APPEARANCE_MODE], ThemeAppearanceMode.DARK),
         hasSeededStarterSubjects = this[Keys.HAS_SEEDED_STARTER_SUBJECTS] ?: false,
+        flowtimeBreakDivisor = (this[Keys.FLOWTIME_BREAK_DIVISOR] ?: TimerDefaults.DEFAULT_FLOWTIME_BREAK_DIVISOR)
+            .coerceIn(TimerDefaults.MIN_FLOWTIME_BREAK_DIVISOR, TimerDefaults.MAX_FLOWTIME_BREAK_DIVISOR),
+        forgivingGraceDaysPerWeek = (this[Keys.FORGIVING_GRACE_DAYS_PER_WEEK] ?: TimerDefaults.DEFAULT_FORGIVING_GRACE_DAYS_PER_WEEK)
+            .coerceIn(TimerDefaults.MIN_FORGIVING_GRACE_DAYS_PER_WEEK, TimerDefaults.MAX_FORGIVING_GRACE_DAYS_PER_WEEK),
+        weeklyTargetDays = (this[Keys.WEEKLY_TARGET_DAYS] ?: TimerDefaults.DEFAULT_WEEKLY_TARGET_DAYS)
+            .coerceIn(TimerDefaults.MIN_WEEKLY_TARGET_DAYS, TimerDefaults.MAX_WEEKLY_TARGET_DAYS),
+        audioCuesEnabled = this[Keys.AUDIO_CUES_ENABLED] ?: true,
+        warningCueBeforeEndSec = (this[Keys.WARNING_CUE_BEFORE_END_SEC] ?: TimerDefaults.DEFAULT_WARNING_CUE_BEFORE_END_SEC)
+            .coerceIn(0, 600),
+        selectedAmbientSoundId = this[Keys.SELECTED_AMBIENT_SOUND_ID],
+        ambientVolume = (this[Keys.AMBIENT_VOLUME] ?: TimerDefaults.DEFAULT_AMBIENT_VOLUME)
+            .coerceIn(0f, 1f),
+        wallpaperPath = this[Keys.WALLPAPER_PATH],
+        wallpaperScrimAlpha = (this[Keys.WALLPAPER_SCRIM_ALPHA] ?: TimerDefaults.DEFAULT_WALLPAPER_SCRIM_ALPHA)
+            .coerceIn(0f, 0.95f),
+        autoBackupTreeUri = this[Keys.AUTO_BACKUP_TREE_URI],
+        autoBackupFrequencyDays = (this[Keys.AUTO_BACKUP_FREQUENCY_DAYS] ?: 0).coerceAtLeast(0),
+        lastAutoBackupUtcMs = (this[Keys.LAST_AUTO_BACKUP_UTC_MS] ?: 0L).coerceAtLeast(0L),
+        lastStudiedSubjectId = this[Keys.LAST_STUDIED_SUBJECT_ID],
     )
 
     private inline fun <reified E : Enum<E>> parseEnum(raw: String?, fallback: E): E =
@@ -182,6 +300,19 @@ class UserPreferencesRepository @Inject constructor(
         val DYNAMIC_COLOR_MODE = stringPreferencesKey("dynamic_color_mode")
         val APPEARANCE_MODE = stringPreferencesKey("appearance_mode")
         val HAS_SEEDED_STARTER_SUBJECTS = booleanPreferencesKey("has_seeded_starter_subjects")
+        val FLOWTIME_BREAK_DIVISOR = intPreferencesKey("flowtime_break_divisor")
+        val FORGIVING_GRACE_DAYS_PER_WEEK = intPreferencesKey("forgiving_grace_days_per_week")
+        val WEEKLY_TARGET_DAYS = intPreferencesKey("weekly_target_days")
+        val AUDIO_CUES_ENABLED = booleanPreferencesKey("audio_cues_enabled")
+        val WARNING_CUE_BEFORE_END_SEC = intPreferencesKey("warning_cue_before_end_sec")
+        val SELECTED_AMBIENT_SOUND_ID = stringPreferencesKey("selected_ambient_sound_id")
+        val AMBIENT_VOLUME = floatPreferencesKey("ambient_volume")
+        val WALLPAPER_PATH = stringPreferencesKey("wallpaper_path")
+        val WALLPAPER_SCRIM_ALPHA = floatPreferencesKey("wallpaper_scrim_alpha")
+        val AUTO_BACKUP_TREE_URI = stringPreferencesKey("auto_backup_tree_uri")
+        val AUTO_BACKUP_FREQUENCY_DAYS = intPreferencesKey("auto_backup_frequency_days")
+        val LAST_AUTO_BACKUP_UTC_MS = longPreferencesKey("last_auto_backup_utc_ms")
+        val LAST_STUDIED_SUBJECT_ID = stringPreferencesKey("last_studied_subject_id")
     }
 
     companion object {

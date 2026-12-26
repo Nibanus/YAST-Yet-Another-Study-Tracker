@@ -7,13 +7,22 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -22,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -31,6 +41,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,11 +60,13 @@ import com.nibanus.studytracker.core.designsystem.components.TabularFormattedTex
 import com.nibanus.studytracker.core.designsystem.components.TabularTimerText
 import com.nibanus.studytracker.core.designsystem.components.formatElapsedMillis
 import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
+import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.SubjectTodayProgress
+import com.nibanus.studytracker.core.model.TimerDefaults
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
@@ -73,7 +86,7 @@ import kotlinx.coroutines.delay
  * NEVER recompose on timer ticks.
  */
 @Composable
-private fun rememberBoundaryAlignedTickMs(
+internal fun rememberBoundaryAlignedTickMs(
     isTicking: Boolean,
     showSeconds: Boolean,
     clock: MonotonicClock,
@@ -98,13 +111,13 @@ private fun rememberBoundaryAlignedTickMs(
     }
 }
 
-private fun countUpNextDelayMs(currentMs: Long, showSeconds: Boolean): Long {
+internal fun countUpNextDelayMs(currentMs: Long, showSeconds: Boolean): Long {
     val step = if (showSeconds) 1_000L else 60_000L
     val remainder = currentMs.coerceAtLeast(0L) % step
     return (step - remainder) + if (showSeconds) 16L else 50L
 }
 
-private fun countDownNextDelayMs(remainingMs: Long, showSeconds: Boolean): Long {
+internal fun countDownNextDelayMs(remainingMs: Long, showSeconds: Boolean): Long {
     val clamped = remainingMs.coerceAtLeast(0L)
     if (clamped == 0L) return if (showSeconds) 500L else 5_000L
     val step = if (showSeconds) 1_000L else 60_000L
@@ -112,13 +125,13 @@ private fun countDownNextDelayMs(remainingMs: Long, showSeconds: Boolean): Long 
     return remainder + if (showSeconds) 16L else 50L
 }
 
-private fun isCountdownDisplayPhase(liveTimerState: LiveTimerState): Boolean =
+internal fun isCountdownDisplayPhase(liveTimerState: LiveTimerState): Boolean =
     liveTimerState.isBreak ||
         ((liveTimerState.mode == TimerMode.POMODORO || liveTimerState.mode == TimerMode.COUNTDOWN) &&
             liveTimerState.targetDurationMs != null &&
             !liveTimerState.isOvertime)
 
-private fun formatLiveSessionClock(
+internal fun formatLiveSessionClock(
     liveTimerState: LiveTimerState,
     nowElapsedMs: Long,
     showSeconds: Boolean,
@@ -840,4 +853,97 @@ fun PulsingSubjectDot(
             drawCircle(color = color, radius = size.minDimension / 2f)
         }
     }
+}
+
+/**
+ * Leaf-isolated Flowtime earned-break button (`"Take Break (Nm)"`).
+ *
+ * Updates strictly inside this leaf once elapsed study time reaches `>= 60s` so `FocusModeScreen`
+ * never recomposes on per-second ticks.
+ */
+@Composable
+fun LiveFlowtimeEarnedBreakButton(
+    liveTimerState: LiveTimerState,
+    breakDivisor: Int,
+    clock: MonotonicClock,
+    accent: Color,
+    container: Color,
+    onContainer: Color,
+    onTakeBreak: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (liveTimerState.mode != TimerMode.FLOWMODORO || liveTimerState.isBreak || !liveTimerState.isActive) {
+        return
+    }
+
+    val earnedMinutes by produceState(
+        initialValue = computeEarnedBreakMinutesOrNull(
+            liveTimerState = liveTimerState,
+            nowElapsedMs = clock.elapsedRealtimeMs(),
+            breakDivisor = breakDivisor,
+        ),
+        key1 = liveTimerState,
+        key2 = breakDivisor,
+    ) {
+        fun readMinutes(): Long? = computeEarnedBreakMinutesOrNull(
+            liveTimerState = liveTimerState,
+            nowElapsedMs = clock.elapsedRealtimeMs(),
+            breakDivisor = breakDivisor,
+        )
+        value = readMinutes()
+        if (!liveTimerState.isRunning) return@produceState
+        while (true) {
+            val now = clock.elapsedRealtimeMs()
+            val activeMs = liveTimerState.computeContinuousSessionElapsedMs(now)
+            val waitMs = if (activeMs < TimerDefaults.MIN_FLOWTIME_EARNED_BREAK_MS) {
+                (TimerDefaults.MIN_FLOWTIME_EARNED_BREAK_MS - activeMs + 50L).coerceIn(250L, 5_000L)
+            } else {
+                5_000L
+            }
+            delay(waitMs)
+            value = readMinutes()
+        }
+    }
+
+    val mins = earnedMinutes ?: return
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(shapes.pill)
+            .background(container)
+            .border(0.5.dp, accent.copy(alpha = 0.50f), shapes.pill)
+            .tactilePressScale(pressedScale = 0.95f)
+            .semantics { contentDescription = "Take Flowtime earned break of $mins minutes" }
+            .clickable(role = Role.Button, onClick = onTakeBreak)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Coffee,
+            contentDescription = null,
+            tint = onContainer,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = "Take Break (${mins}m)",
+            style = typography.label,
+            color = onContainer,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun computeEarnedBreakMinutesOrNull(
+    liveTimerState: LiveTimerState,
+    nowElapsedMs: Long,
+    breakDivisor: Int,
+): Long? {
+    val activeMs = liveTimerState.computeContinuousSessionElapsedMs(nowElapsedMs)
+    if (activeMs < TimerDefaults.MIN_FLOWTIME_EARNED_BREAK_MS) return null
+    val earnedMs = liveTimerState.computeEarnedBreakMs(nowElapsedMs, breakDivisor)
+    return (earnedMs / 60_000L).coerceAtLeast(1L)
 }

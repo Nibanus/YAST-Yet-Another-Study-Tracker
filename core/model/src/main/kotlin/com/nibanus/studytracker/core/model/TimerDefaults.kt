@@ -24,11 +24,30 @@ object TimerDefaults {
     const val OLED_DIM_TIMEOUT_SEC: Int = 60
     const val OLED_DIM_LUMINANCE: Float = 0.28f
 
-    /** Default Pomodoro & Countdown durations. */
+    /** Default Pomodoro (legacy) & Countdown durations. */
     const val DEFAULT_POMODORO_FOCUS_MIN: Int = 25
     const val DEFAULT_POMODORO_BREAK_MIN: Int = 5
     const val DEFAULT_POMODORO_AUTO_OVERTIME: Boolean = true
     const val DEFAULT_COUNTDOWN_MIN: Int = 45
+
+    /** Flowtime (Flowmodoro) earned-break divisor bounds (earnedBreak = active / divisor). */
+    const val DEFAULT_FLOWTIME_BREAK_DIVISOR: Int = 5
+    const val MIN_FLOWTIME_BREAK_DIVISOR: Int = 3
+    const val MAX_FLOWTIME_BREAK_DIVISOR: Int = 6
+    const val MIN_FLOWTIME_EARNED_BREAK_MS: Long = 60_000L
+
+    /** Humane forgiving streak & weekly consistency defaults. */
+    const val DEFAULT_FORGIVING_GRACE_DAYS_PER_WEEK: Int = 1
+    const val MIN_FORGIVING_GRACE_DAYS_PER_WEEK: Int = 0
+    const val MAX_FORGIVING_GRACE_DAYS_PER_WEEK: Int = 2
+    const val DEFAULT_WEEKLY_TARGET_DAYS: Int = 6
+    const val MIN_WEEKLY_TARGET_DAYS: Int = 1
+    const val MAX_WEEKLY_TARGET_DAYS: Int = 7
+
+    /** Interval audio cues, ambient audio, and custom wallpaper defaults. */
+    const val DEFAULT_WARNING_CUE_BEFORE_END_SEC: Int = 60
+    const val DEFAULT_AMBIENT_VOLUME: Float = 0.45f
+    const val DEFAULT_WALLPAPER_SCRIM_ALPHA: Float = 0.65f
 
     /** Default built-in starter theme ID. */
     const val DEFAULT_ACTIVE_THEME_ID: String = "obsidian_studio"

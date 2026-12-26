@@ -2,15 +2,20 @@ package com.nibanus.studytracker.feature.timer
 
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
+import com.nibanus.studytracker.audio.BuiltInSoundCatalog
+import com.nibanus.studytracker.audio.CustomAudioImporter
 import com.nibanus.studytracker.core.database.export.ExportStats
 import com.nibanus.studytracker.core.database.export.RestoreErrorCode
 import com.nibanus.studytracker.core.database.export.RestoreResult
 import com.nibanus.studytracker.core.model.ActiveSegment
 import com.nibanus.studytracker.core.model.ActiveTimerState
+import com.nibanus.studytracker.core.model.CustomSound
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailyDurationBucket
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.RecurrenceMask
 import com.nibanus.studytracker.core.model.RestDay
@@ -28,9 +33,13 @@ import com.nibanus.studytracker.core.model.TimerStatus
 import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.UuidV7
+import com.nibanus.studytracker.core.model.analytics.PlannedChapterItem
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
 import com.nibanus.studytracker.core.timer.ActivePauseRecord
 import com.nibanus.studytracker.core.timer.ActiveTimerSnapshot
 import com.nibanus.studytracker.core.timer.BootCountProvider
@@ -99,6 +108,8 @@ class TodayViewModelTest {
         val clock: FakeMonotonicClock,
         val store: InMemoryStudyStore,
         val timerEngine: TimerEngine,
+        val audioBridge: NoOpTimerAudioBridge,
+        val tempAudioDir: File,
         val viewModel: TodayViewModel,
     )
 
@@ -124,12 +135,23 @@ class TodayViewModelTest {
             serviceController = NoOpTimerServiceController,
             engineScope = backgroundScope,
         )
+        val audioBridge = NoOpTimerAudioBridge()
+        val tempAudioDir = Files.createTempDirectory("yast_today_vm_audio").toFile().apply {
+            deleteOnExit()
+        }
+        val importer = CustomAudioImporter(
+            storageDir = tempAudioDir,
+            ioDispatcher = testDispatcher,
+        )
         val viewModel = TodayViewModel(
             repository = store,
             timerEngine = timerEngine,
             clock = clock,
+            audioBridge = audioBridge,
+            customAudioImporter = importer,
+            ioDispatcher = testDispatcher,
         )
-        return Fixture(clock, store, timerEngine, viewModel)
+        return Fixture(clock, store, timerEngine, audioBridge, tempAudioDir, viewModel)
     }
 
     @Before
@@ -281,16 +303,248 @@ class TodayViewModelTest {
     }
 
     @Test
-    fun selectMode_appliesPomodoroTargetWhenStartingSession() = runTest(testDispatcher) {
-        val f = createFixture()
-        f.viewModel.selectMode(TimerMode.POMODORO)
-        f.viewModel.onSubjectPlayPause(mathSubject.id)
-        runCurrent()
+    fun selectMode_excludesPomodoroFromActiveModes_andMapsLegacyPomodoroToFlowtime() = runTest(testDispatcher) {
+        assertThat(TimerMode.ACTIVE_MODES)
+            .containsExactly(TimerMode.STOPWATCH, TimerMode.FLOWMODORO, TimerMode.COUNTDOWN)
+            .inOrder()
+        assertThat(TimerMode.ACTIVE_MODES).doesNotContain(TimerMode.POMODORO)
 
-        val live = f.viewModel.liveTimerState.value
-        assertThat(live.mode).isEqualTo(TimerMode.POMODORO)
-        assertThat(live.targetDurationMs).isEqualTo(25L * 60_000L)
-        assertThat(live.status).isEqualTo(TimerStatus.RUNNING)
+        val f = createFixture()
+        f.viewModel.uiState.test {
+            var state = awaitItem()
+            if (!state.isLoaded) state = awaitItem()
+
+            // Legacy POMODORO must map seamlessly to FLOWMODORO
+            f.viewModel.selectMode(TimerMode.POMODORO)
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.selectedMode).isEqualTo(TimerMode.FLOWMODORO)
+
+            f.viewModel.onSubjectPlayPause(mathSubject.id)
+            runCurrent()
+
+            val live = f.viewModel.liveTimerState.value
+            assertThat(live.mode).isEqualTo(TimerMode.FLOWMODORO)
+            assertThat(live.targetDurationMs).isNull()
+            assertThat(live.status).isEqualTo(TimerStatus.RUNNING)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun takeFlowtimeBreak_commitsFocusSessionAndStartsEarnedBreak_andFinishBreakResumesFlowtime() =
+        runTest(testDispatcher) {
+            val f = createFixture()
+            f.viewModel.selectMode(TimerMode.FLOWMODORO)
+            f.viewModel.onSubjectPlayPause(mathSubject.id)
+            runCurrent()
+
+            // Study 25 minutes in Flowtime (default divisor = 5 -> 5m earned break)
+            f.clock.advanceMs(25L * 60_000L)
+            assertThat(
+                f.viewModel.liveTimerState.value.computeEarnedBreakMs(
+                    nowElapsedMs = f.clock.elapsedRealtimeMs(),
+                    divisor = 5,
+                ),
+            ).isEqualTo(5L * 60_000L)
+
+            f.viewModel.takeFlowtimeBreak()
+            runCurrent()
+
+            // 25m focus session committed atomically; now in Flowtime break countdown for 5m
+            assertThat(f.store.savedSessionsFor(mathSubject.id)).hasSize(1)
+            assertThat(f.store.savedSessionsFor(mathSubject.id).single().activeDurationMs)
+                .isEqualTo(25L * 60_000L)
+            val breakState = f.viewModel.liveTimerState.value
+            assertThat(breakState.isBreak).isTrue()
+            assertThat(breakState.mode).isEqualTo(TimerMode.FLOWMODORO)
+            assertThat(breakState.targetDurationMs).isEqualTo(5L * 60_000L)
+            assertThat(breakState.status).isEqualTo(TimerStatus.RUNNING)
+
+            // Back to Study resumes FLOWMODORO focus immediately
+            f.viewModel.finishBreak(startNextFocus = true)
+            runCurrent()
+            val resumedFocus = f.viewModel.liveTimerState.value
+            assertThat(resumedFocus.isBreak).isFalse()
+            assertThat(resumedFocus.mode).isEqualTo(TimerMode.FLOWMODORO)
+            assertThat(resumedFocus.subjectId).isEqualTo(mathSubject.id)
+            assertThat(resumedFocus.status).isEqualTo(TimerStatus.RUNNING)
+        }
+
+    @Test
+    fun dailyCheckIn_savesAndClearsReactivelyInUiState() = runTest(testDispatcher) {
+        val f = createFixture()
+        f.viewModel.uiState.test {
+            var state = awaitItem()
+            if (!state.isLoaded) state = awaitItem()
+            assertThat(state.todayCheckIn).isNull()
+
+            f.viewModel.saveDailyCheckIn(
+                energyLevel = 4,
+                sleepHoursTenths = 75,
+                note = "Well rested",
+            )
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.todayCheckIn).isNotNull()
+            assertThat(state.todayCheckIn?.energyLevel).isEqualTo(4)
+            assertThat(state.todayCheckIn?.sleepHoursTenths).isEqualTo(75)
+            assertThat(state.todayCheckIn?.sleepHours).isEqualTo(7.5)
+            assertThat(state.todayCheckIn?.note).isEqualTo("Well rested")
+            assertThat(formatDailyCheckInPillText(state.todayCheckIn)).isEqualTo("Energy 4/5 · 7.5h")
+
+            f.viewModel.deleteDailyCheckIn()
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.todayCheckIn).isNull()
+            assertThat(formatDailyCheckInPillText(null)).isEqualTo("Check in · Energy & sleep")
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun postSessionFocusFeel_promptsOnlyForSessionsAtLeastOneMinute_andSavesFeel() = runTest(testDispatcher) {
+        val f = createFixture()
+        f.viewModel.uiState.test {
+            var state = awaitItem()
+            if (!state.isLoaded) state = awaitItem()
+            assertThat(state.pendingFocusFeelPrompt).isNull()
+
+            // Session of 30s (saved because >= 15s discard, but < 60s -> no Focus Feel prompt)
+            f.viewModel.onSubjectPlayPause(mathSubject.id)
+            runCurrent()
+            f.clock.advanceMs(30_000L)
+            f.viewModel.stopActiveTimer()
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.pendingFocusFeelPrompt).isNull()
+
+            // Session of 5 minutes (>= 60s -> triggers non-blocking Focus Feel prompt)
+            f.viewModel.onSubjectPlayPause(csSubject.id)
+            runCurrent()
+            f.clock.advanceMs(5L * 60_000L)
+            f.viewModel.stopActiveTimer()
+            runCurrent()
+            state = expectMostRecentItem()
+
+            val prompt = state.pendingFocusFeelPrompt
+            assertThat(prompt).isNotNull()
+            assertThat(prompt!!.subjectName).isEqualTo("Computer Science")
+            assertThat(prompt.totalActiveMs).isEqualTo(5L * 60_000L)
+
+            // 1-tap Deep updates saved session in repository and dismisses prompt
+            f.viewModel.setSessionFocusFeel(prompt.sessionId, FocusFeel.DEEP)
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.pendingFocusFeelPrompt).isNull()
+            val savedCsSession = f.store.savedSessionsFor(csSubject.id).single()
+            assertThat(savedCsSession.focusFeel).isEqualTo(FocusFeel.DEEP)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun audioMixer_togglesBuiltInAmbient_adjustsVolume_andImportsAndDeletesCustomSound() =
+        runTest(testDispatcher) {
+            val f = createFixture()
+            f.viewModel.uiState.test {
+                var state = awaitItem()
+                if (!state.isLoaded) state = awaitItem()
+
+                // Toggle built-in Rain on -> playing
+                f.viewModel.toggleBuiltInAmbient(BuiltInSoundCatalog.ID_RAIN)
+                runCurrent()
+                state = expectMostRecentItem()
+                assertThat(state.audioPlaybackState.isPlaying).isTrue()
+                assertThat(state.audioPlaybackState.activeSoundId).isEqualTo(BuiltInSoundCatalog.ID_RAIN)
+                assertThat(state.preferences.selectedAmbientSoundId).isEqualTo(BuiltInSoundCatalog.ID_RAIN)
+
+                // Adjust ambient volume
+                f.viewModel.setAmbientVolume(0.72f)
+                runCurrent()
+                state = expectMostRecentItem()
+                assertThat(state.audioPlaybackState.volume).isWithin(0.001f).of(0.72f)
+                assertThat(state.preferences.ambientVolume).isWithin(0.001f).of(0.72f)
+
+                // Toggle Rain again -> stops cleanly
+                f.viewModel.toggleBuiltInAmbient(BuiltInSoundCatalog.ID_RAIN)
+                runCurrent()
+                state = expectMostRecentItem()
+                assertThat(state.audioPlaybackState.isPlaying).isFalse()
+                assertThat(state.audioPlaybackState.activeSoundId).isNull()
+
+                // Import valid OggS stream as custom sound
+                val fakeOgg = byteArrayOf(
+                    'O'.code.toByte(), 'g'.code.toByte(), 'g'.code.toByte(), 'S'.code.toByte(),
+                    0, 2, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4,
+                )
+                f.viewModel.importCustomSound(
+                    openStream = { ByteArrayInputStream(fakeOgg) },
+                    suggestedDisplayName = "Cafe Rain.ogg",
+                )
+                runCurrent()
+                state = expectMostRecentItem()
+                assertThat(state.audioImportError).isNull()
+                assertThat(state.customSounds).hasSize(1)
+                val imported = state.customSounds.single()
+                assertThat(imported.title).isEqualTo("Cafe Rain")
+                assertThat(File(imported.filePath).exists()).isTrue()
+
+                // Play custom sound -> active
+                f.viewModel.playCustomAmbient(imported)
+                runCurrent()
+                state = expectMostRecentItem()
+                assertThat(state.audioPlaybackState.isPlaying).isTrue()
+                assertThat(state.audioPlaybackState.activeSoundId).isEqualTo(imported.id)
+
+                // Delete active custom sound -> stops playback, deletes file & Room entry
+                f.viewModel.deleteCustomSound(imported)
+                runCurrent()
+                state = expectMostRecentItem()
+                assertThat(state.audioPlaybackState.isPlaying).isFalse()
+                assertThat(state.customSounds).isEmpty()
+                assertThat(File(imported.filePath).exists()).isFalse()
+
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun v15SettingsMutators_persistAndClampFlowtimeConsistencyAndAudioCues() = runTest(testDispatcher) {
+        val f = createFixture()
+        f.viewModel.uiState.test {
+            var state = awaitItem()
+            if (!state.isLoaded) state = awaitItem()
+
+            f.viewModel.setFlowtimeBreakDivisor(3)
+            f.viewModel.setWeeklyTargetDays(5)
+            f.viewModel.setForgivingGraceDaysPerWeek(2)
+            f.viewModel.setAudioCuesEnabled(false)
+            f.viewModel.setWarningCueBeforeEndSec(120)
+            runCurrent()
+
+            state = expectMostRecentItem()
+            assertThat(state.preferences.flowtimeBreakDivisor).isEqualTo(3)
+            assertThat(state.preferences.weeklyTargetDays).isEqualTo(5)
+            assertThat(state.preferences.forgivingGraceDaysPerWeek).isEqualTo(2)
+            assertThat(state.preferences.audioCuesEnabled).isFalse()
+            assertThat(state.preferences.warningCueBeforeEndSec).isEqualTo(120)
+
+            // Out-of-range values clamp safely
+            f.viewModel.setFlowtimeBreakDivisor(99)
+            f.viewModel.setWeeklyTargetDays(0)
+            f.viewModel.setForgivingGraceDaysPerWeek(9)
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.preferences.flowtimeBreakDivisor).isEqualTo(6)
+            assertThat(state.preferences.weeklyTargetDays).isEqualTo(1)
+            assertThat(state.preferences.forgivingGraceDaysPerWeek).isEqualTo(2)
+
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Test
@@ -783,6 +1037,8 @@ private class InMemoryStudyStore(
     private val _todos = MutableStateFlow<List<Todo>>(emptyList())
     private val _dDayGoals = MutableStateFlow<List<DDayGoal>>(emptyList())
     private val _restDays = MutableStateFlow<Map<Int, RestDay>>(emptyMap())
+    private val _dailyCheckIns = MutableStateFlow<Map<Int, DailyCheckIn>>(emptyMap())
+    private val _customSounds = MutableStateFlow<List<CustomSound>>(emptyList())
     private val _sessions = MutableStateFlow<List<StudySession>>(emptyList())
     private val _rollups = MutableStateFlow<List<DailySubjectRollup>>(emptyList())
     private var activeSnapshot: ActiveTimerSnapshot? = null
@@ -1250,6 +1506,87 @@ private class InMemoryStudyStore(
     override suspend fun setAppearanceMode(mode: ThemeAppearanceMode) {
         _preferences.update { it.copy(appearanceMode = mode) }
     }
+
+    override fun observeDailyCheckIn(dayKey: StudyDayKey): Flow<DailyCheckIn?> =
+        _dailyCheckIns.map { it[dayKey.value] }
+
+    override fun observeDailyCheckInsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<DailyCheckIn>> =
+        _dailyCheckIns.map { map ->
+            map.values
+                .filter { it.studyDayKey.value in startKey.value..endKey.value }
+                .sortedBy { it.studyDayKey.value }
+        }
+
+    override suspend fun getDailyCheckInsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): List<DailyCheckIn> =
+        _dailyCheckIns.value.values
+            .filter { it.studyDayKey.value in startKey.value..endKey.value }
+            .sortedBy { it.studyDayKey.value }
+
+    override suspend fun upsertDailyCheckIn(checkIn: DailyCheckIn) {
+        _dailyCheckIns.update { it + (checkIn.studyDayKey.value to checkIn) }
+    }
+
+    override suspend fun deleteDailyCheckIn(dayKey: StudyDayKey) {
+        _dailyCheckIns.update { it - dayKey.value }
+    }
+
+    override fun observeCustomSounds(): Flow<List<CustomSound>> = _customSounds
+
+    override suspend fun getCustomSound(soundId: String): CustomSound? =
+        _customSounds.value.firstOrNull { it.id == soundId }
+
+    override suspend fun upsertCustomSound(sound: CustomSound) {
+        _customSounds.update { current ->
+            current.filterNot { it.id == sound.id } + sound
+        }
+    }
+
+    override suspend fun deleteCustomSound(soundId: String) {
+        _customSounds.update { current -> current.filterNot { it.id == soundId } }
+    }
+
+    override suspend fun scheduleChapterTodos(subjectId: String, plannedItems: List<PlannedChapterItem>): List<Todo> = emptyList()
+    override fun observeSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<StudySession>> =
+        _sessions.map { list -> list.filter { it.deletedAtMs == null && it.studyDayKey in startKey..endKey } }
+    override suspend fun getSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<StudySession> =
+        _sessions.value.filter { it.deletedAtMs == null && it.studyDayKey in startKey..endKey }
+    override fun observeRecentSessions(limit: Int): Flow<List<StudySession>> =
+        _sessions.map { list -> list.filter { it.deletedAtMs == null }.sortedByDescending { it.startUtcMs }.take(limit) }
+
+    override suspend fun updateSessionFocusFeel(sessionId: String, focusFeel: FocusFeel?): Boolean {
+        var updated = false
+        _sessions.update { list ->
+            list.map { session ->
+                if (session.id == sessionId) {
+                    updated = true
+                    session.copy(focusFeel = focusFeel)
+                } else {
+                    session
+                }
+            }
+        }
+        return updated
+    }
+    override suspend fun exportDailyCheckInsCsv(outputStream: OutputStream): ExportStats = ExportStats(0, 0L)
+    override suspend fun setFlowtimeBreakDivisor(divisor: Int) { _preferences.update { it.copy(flowtimeBreakDivisor = divisor) } }
+    override suspend fun setForgivingGraceDaysPerWeek(days: Int) { _preferences.update { it.copy(forgivingGraceDaysPerWeek = days) } }
+    override suspend fun setWeeklyTargetDays(days: Int) { _preferences.update { it.copy(weeklyTargetDays = days) } }
+    override suspend fun setAudioCuesEnabled(enabled: Boolean) { _preferences.update { it.copy(audioCuesEnabled = enabled) } }
+    override suspend fun setWarningCueBeforeEndSec(seconds: Int) { _preferences.update { it.copy(warningCueBeforeEndSec = seconds) } }
+    override suspend fun setSelectedAmbientSoundId(soundId: String?) { _preferences.update { it.copy(selectedAmbientSoundId = soundId) } }
+    override suspend fun setAmbientVolume(volume: Float) { _preferences.update { it.copy(ambientVolume = volume) } }
+    override suspend fun setWallpaperPath(path: String?) { _preferences.update { it.copy(wallpaperPath = path) } }
+    override suspend fun setWallpaperScrimAlpha(alpha: Float) { _preferences.update { it.copy(wallpaperScrimAlpha = alpha) } }
+    override suspend fun setAutoBackupTreeUri(treeUri: String?) { _preferences.update { it.copy(autoBackupTreeUri = treeUri) } }
+    override suspend fun setAutoBackupFrequencyDays(days: Int) { _preferences.update { it.copy(autoBackupFrequencyDays = days) } }
+    override suspend fun setLastAutoBackupUtcMs(utcMs: Long) { _preferences.update { it.copy(lastAutoBackupUtcMs = utcMs) } }
+    override suspend fun setLastStudiedSubjectId(subjectId: String?) { _preferences.update { it.copy(lastStudiedSubjectId = subjectId) } }
 
     // TimerPersistencePort
 

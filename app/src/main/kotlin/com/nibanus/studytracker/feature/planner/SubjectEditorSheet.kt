@@ -25,7 +25,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Remove
@@ -143,6 +145,8 @@ fun SubjectEditorSheet(
     val pendingNewSubTopics = remember(subject?.id) { mutableStateListOf<String>() }
     var editingSubTopicId by remember { mutableStateOf<String?>(null) }
     var editingSubTopicName by remember { mutableStateOf("") }
+    var showChapterScheduleSheet by rememberSaveable(subject?.id) { mutableStateOf(false) }
+    val todayKey = rememberCurrentLogicalStudyDayKey()
 
     val selectedColor = StudyTrackerThemeTokens.subjectColorFor(selectedSlot)
     val canSubmit = name.trim().isNotEmpty()
@@ -721,6 +725,55 @@ fun SubjectEditorSheet(
                 }
             }
 
+            // Deterministic Chapter / Unit Schedule Planner entry (for any saved subject)
+            if (subject != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(shapes.control)
+                        .background(selectedColor.container.copy(alpha = if (palette.isDark) 0.55f else 0.72f))
+                        .border(0.5.dp, selectedColor.accent.copy(alpha = 0.45f), shapes.control)
+                        .tactilePressScale(pressedScale = 0.985f)
+                        .semantics { contentDescription = "Plan Chapters or Units for ${subject.name}" }
+                        .clickable(role = Role.Button) {
+                            haptic.subtleTap()
+                            showChapterScheduleSheet = true
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarMonth,
+                        contentDescription = null,
+                        tint = selectedColor.accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Plan Chapters / Units",
+                            style = typography.sectionLabel,
+                            color = palette.inkPrimary,
+                        )
+                        Text(
+                            text = "Spread numbered or custom chapters evenly across your study days.",
+                            style = typography.bodyCompact,
+                            color = palette.inkSecondary,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = palette.inkSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
             // Primary Submit CTA
             Button(
                 onClick = ::submit,
@@ -794,6 +847,16 @@ fun SubjectEditorSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showChapterScheduleSheet && subject != null) {
+        ChapterScheduleSheet(
+            subjects = listOf(subject),
+            initialSubjectId = subject.id,
+            todayKey = todayKey,
+            initialSubTopics = subTopics,
+            onDismiss = { showChapterScheduleSheet = false },
+        )
     }
 }
 

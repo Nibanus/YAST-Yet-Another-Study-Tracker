@@ -113,3 +113,40 @@ data class CommandCenterWidgetState(
     val topSubjects: List<WidgetSubjectItem>,
     val isEmpty: Boolean,
 )
+
+/**
+ * Single logical day cell rendered inside the 4-week (28-day) [HeatmapStripWidget].
+ */
+data class WidgetHeatmapCell(
+    val dayKey: StudyDayKey,
+    val activeMs: Long,
+    /** Discrete perceptual intensity level in `0..4`. */
+    val intensityLevel: Int,
+    val isRestDay: Boolean,
+    val isToday: Boolean,
+)
+
+/**
+ * Immutable snapshot driving the 4x2 (resizable down to 4x1 compact 7-day strip)
+ * [HeatmapStripWidget].
+ */
+data class HeatmapStripWidgetState(
+    val todayKey: StudyDayKey,
+    val todayTotalMs: Long,
+    val formattedTodayTotal: String,
+    val weeklyActiveDays: Int,
+    val weeklyTargetDays: Int,
+    val weeklyConsistencyPercent: Int,
+    /** e.g. `"5/6 · 83%"` */
+    val weeklyConsistencyLabel: String,
+    val forgivingStreakDays: Int,
+    /** e.g. `"12d"` */
+    val forgivingStreakLabel: String,
+    val graceDaysPerWeek: Int,
+    val graceDaysUsedThisWeek: Int,
+    /** 4 chronological rows × 7 columns = 28 days ending on [todayKey]. */
+    val weeks: List<List<WidgetHeatmapCell>>,
+    /** Most recent 7 days (the final row of [weeks], ending on [todayKey]) for 4x1 compact mode. */
+    val recentSevenDays: List<WidgetHeatmapCell>,
+    val hasAnyActivity: Boolean,
+)

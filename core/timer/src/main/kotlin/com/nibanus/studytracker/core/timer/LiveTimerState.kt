@@ -1,6 +1,7 @@
 package com.nibanus.studytracker.core.timer
 
 import com.nibanus.studytracker.core.model.StudyDayKey
+import com.nibanus.studytracker.core.model.TimerDefaults
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.TimerStatus
 
@@ -152,7 +153,28 @@ data class LiveTimerState(
         accumulatedPausedMs + computeCurrentPauseMs(nowElapsedMs)
 
     /**
-     * Pure target completion fraction in `[0f, 1f]` for Chronometer Ring / Pomodoro / Countdown / Break.
+     * Pure computation of the Flowtime (Flowmodoro) earned break duration in milliseconds from
+     * active focus time (`activeElapsedMs / divisor.coerceIn(3, 6)`), enforcing a minimum `60s`
+     * break whenever at least `60s` (`60_000L`) has been studied.
+     */
+    fun computeEarnedBreakMs(nowElapsedMs: Long, divisor: Int): Long {
+        if (status == TimerStatus.IDLE || isBreak) return 0L
+        val activeMs = computeContinuousSessionElapsedMs(nowElapsedMs)
+        if (activeMs <= 0L) return 0L
+        val clampedDivisor = divisor.coerceIn(
+            TimerDefaults.MIN_FLOWTIME_BREAK_DIVISOR,
+            TimerDefaults.MAX_FLOWTIME_BREAK_DIVISOR,
+        )
+        val rawEarnedMs = activeMs / clampedDivisor.toLong()
+        return if (activeMs >= TimerDefaults.MIN_FLOWTIME_EARNED_BREAK_MS) {
+            rawEarnedMs.coerceAtLeast(TimerDefaults.MIN_FLOWTIME_EARNED_BREAK_MS)
+        } else {
+            rawEarnedMs
+        }
+    }
+
+    /**
+     * Pure target completion fraction in `[0f, 1f]` for Chronometer Ring / Flowtime Break / Countdown.
      */
     fun computeProgressFraction(nowElapsedMs: Long): Float {
         val target = targetDurationMs ?: return 0f

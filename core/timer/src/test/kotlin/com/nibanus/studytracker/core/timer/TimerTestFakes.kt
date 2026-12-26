@@ -98,6 +98,10 @@ class InMemoryTimerPersistencePort(
 
     override suspend fun getUserPreferences(): UserPreferences = preferences
 
+    override suspend fun setLastStudiedSubjectId(subjectId: String?) {
+        preferences = preferences.copy(lastStudiedSubjectId = subjectId)
+    }
+
     override suspend fun getSubject(subjectId: String): Subject? = subjects[subjectId]
 
     override suspend fun loadActiveTimer(): ActiveTimerSnapshot? = activeSnapshot

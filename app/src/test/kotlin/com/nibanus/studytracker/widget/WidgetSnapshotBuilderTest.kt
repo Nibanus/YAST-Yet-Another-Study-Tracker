@@ -505,4 +505,168 @@ class WidgetSnapshotBuilderTest {
         assertThat(archivedSeg.fraction).isWithin(0.0001f).of(0.25f)
         assertThat(archivedSeg.darkColorArgb).isEqualTo(subjectColorForSlot(6, isDark = true).accent.toArgb())
     }
+
+    @Test
+    fun heatmapStrip_builds28Day4x7GridWithIntensityLevelsRestDaysAndTodayMarker() {
+        // Daily goal = 4h (240m):
+        // level 0 = 0m, level 1 < 35% (<84m), level 2 = 35..69% (84..167m),
+        // level 3 = 70..99% (168..239m), level 4 >= 100% (>=240m)
+        val dayLevel1 = todayKey.minusDays(4)
+        val dayLevel2 = todayKey.minusDays(3)
+        val dayRest = todayKey.minusDays(2)
+        val dayLevel3 = todayKey.minusDays(1)
+        val dayLevel4 = todayKey
+
+        val rollups = listOf(
+            rollup("s1", 30 * 60_000L, dayKey = dayLevel1),   // 12.5% -> level 1
+            rollup("s1", 100 * 60_000L, dayKey = dayLevel2),  // 41.7% -> level 2
+            rollup("s1", 180 * 60_000L, dayKey = dayLevel3),  // 75.0% -> level 3
+            rollup("s1", 250 * 60_000L, dayKey = dayLevel4),  // 104.2% -> level 4
+        )
+
+        val state = WidgetSnapshotBuilder.buildHeatmapStripState(
+            liveTimerState = LiveTimerState.IDLE,
+            rollups = rollups,
+            restDayKeys = setOf(dayRest),
+            preferences = defaultPrefs,
+            todayKey = todayKey,
+            nowElapsedMs = 0L,
+        )
+
+        assertThat(state.weeks).hasSize(4)
+        state.weeks.forEach { row ->
+            assertThat(row).hasSize(7)
+        }
+        assertThat(state.recentSevenDays).isEqualTo(state.weeks.last())
+
+        val allCells = state.weeks.flatten()
+        assertThat(allCells).hasSize(28)
+        assertThat(allCells.first().dayKey).isEqualTo(todayKey.minusDays(27))
+        assertThat(allCells.last().dayKey).isEqualTo(todayKey)
+
+        // Only the final cell (todayKey) carries isToday = true
+        assertThat(allCells.count { it.isToday }).isEqualTo(1)
+        assertThat(allCells.last().isToday).isTrue()
+
+        val byDay = allCells.associateBy { it.dayKey }
+        assertThat(byDay.getValue(todayKey.minusDays(10)).intensityLevel).isEqualTo(0)
+        assertThat(byDay.getValue(dayLevel1).intensityLevel).isEqualTo(1)
+        assertThat(byDay.getValue(dayLevel2).intensityLevel).isEqualTo(2)
+        assertThat(byDay.getValue(dayLevel3).intensityLevel).isEqualTo(3)
+        assertThat(byDay.getValue(dayLevel4).intensityLevel).isEqualTo(4)
+
+        assertThat(byDay.getValue(dayRest).isRestDay).isTrue()
+        assertThat(byDay.getValue(dayRest).intensityLevel).isEqualTo(0)
+        assertThat(byDay.getValue(dayLevel1).isRestDay).isFalse()
+        assertThat(state.hasAnyActivity).isTrue()
+    }
+
+    @Test
+    fun heatmapStrip_formatsWeeklyConsistencyForgivingStreakAndTodayTotalIncludingLiveSession() {
+        // 2026-12-26 is Saturday (current ISO week: Mon Dec 21 .. Sat Dec 26).
+        // Study 5 days this week (Mon, Tue, Thu, Fri, Sat; Wed missed -> 1 grace day used)
+        // + 6 days prior week (Mon Dec 14..Fri Dec 18, Sun Dec 20; Sat Dec 19 logged Rest Day)
+        // + 1 day Sun Dec 13 -> 12-day forgiving streak!
+        val activeHistoryDays = listOf(
+            todayKey.minusDays(13), // Sun Dec 13
+            todayKey.minusDays(12), // Mon Dec 14
+            todayKey.minusDays(11), // Tue Dec 15
+            todayKey.minusDays(10), // Wed Dec 16
+            todayKey.minusDays(9),  // Thu Dec 17
+            todayKey.minusDays(8),  // Fri Dec 18
+            todayKey.minusDays(6),  // Sun Dec 20 (Sat Dec 19 is Rest Day)
+            todayKey.minusDays(5),  // Mon Dec 21
+            todayKey.minusDays(4),  // Tue Dec 22 (Wed Dec 23 missed -> bridged by 1 grace day)
+            todayKey.minusDays(2),  // Thu Dec 24
+            todayKey.minusDays(1),  // Fri Dec 25
+        )
+        val rollups = activeHistoryDays.map { day ->
+            rollup("s1", 60 * 60_000L, dayKey = day)
+        } + rollup("s1", 60 * 60_000L, dayKey = todayKey) // 1h committed today
+
+        // +45m live running session today -> 1h 45m total today!
+        val liveRunning = LiveTimerState(
+            status = TimerStatus.RUNNING,
+            mode = TimerMode.FLOWMODORO,
+            sessionId = "live-today",
+            subjectId = "s1",
+            subjectName = "Calculus",
+            subjectColorSlot = 0,
+            anchorElapsedMs = 10_000L,
+            accumulatedActiveMs = 0L,
+            studyDayKey = todayKey,
+        )
+
+        val prefs = defaultPrefs.copy(
+            forgivingGraceDaysPerWeek = 1,
+            weeklyTargetDays = 6,
+        )
+
+        val state = WidgetSnapshotBuilder.buildHeatmapStripState(
+            liveTimerState = liveRunning,
+            rollups = rollups,
+            restDayKeys = setOf(todayKey.minusDays(7)), // Sat Dec 19 Rest Day
+            preferences = prefs,
+            todayKey = todayKey,
+            nowElapsedMs = 10_000L + 45 * 60_000L,
+        )
+
+        assertThat(state.weeklyActiveDays).isEqualTo(5)
+        assertThat(state.weeklyTargetDays).isEqualTo(6)
+        assertThat(state.weeklyConsistencyPercent).isEqualTo(83)
+        assertThat(state.weeklyConsistencyLabel).isEqualTo("5/6 · 83%")
+        assertThat(state.forgivingStreakDays).isEqualTo(12)
+        assertThat(state.forgivingStreakLabel).isEqualTo("12d")
+        assertThat(state.graceDaysUsedThisWeek).isEqualTo(1)
+        assertThat(state.todayTotalMs).isEqualTo(105 * 60_000L)
+        assertThat(state.formattedTodayTotal).isEqualTo("1h 45m")
+    }
+
+    @Test
+    fun heatmapStrip_emptyHistoryDegradesGracefully() {
+        val state = WidgetSnapshotBuilder.buildHeatmapStripState(
+            liveTimerState = LiveTimerState.IDLE,
+            rollups = emptyList(),
+            restDayKeys = emptySet(),
+            preferences = defaultPrefs,
+            todayKey = todayKey,
+            nowElapsedMs = 0L,
+        )
+
+        assertThat(state.weeks).hasSize(4)
+        assertThat(state.recentSevenDays).hasSize(7)
+        assertThat(state.weeks.flatten().all { it.intensityLevel == 0 && !it.isRestDay }).isTrue()
+        assertThat(state.weeks.flatten().last().isToday).isTrue()
+        assertThat(state.weeklyConsistencyLabel).isEqualTo("0/6 · 0%")
+        assertThat(state.forgivingStreakLabel).isEqualTo("0d")
+        assertThat(state.formattedTodayTotal).isEqualTo("0m")
+        assertThat(state.todayTotalMs).isEqualTo(0L)
+        assertThat(state.hasAnyActivity).isFalse()
+    }
+
+    @Test
+    fun heatmapStrip_noDailyGoalUsesAdaptiveQuartileIntensities() {
+        val noGoalPrefs = defaultPrefs.copy(dailyTotalGoalSec = 0)
+        val rollups = listOf(
+            rollup("s1", 15 * 60_000L, dayKey = todayKey.minusDays(3)),
+            rollup("s1", 45 * 60_000L, dayKey = todayKey.minusDays(2)),
+            rollup("s1", 90 * 60_000L, dayKey = todayKey.minusDays(1)),
+            rollup("s1", 180 * 60_000L, dayKey = todayKey),
+        )
+
+        val state = WidgetSnapshotBuilder.buildHeatmapStripState(
+            liveTimerState = LiveTimerState.IDLE,
+            rollups = rollups,
+            restDayKeys = emptySet(),
+            preferences = noGoalPrefs,
+            todayKey = todayKey,
+            nowElapsedMs = 0L,
+        )
+
+        val byDay = state.weeks.flatten().associateBy { it.dayKey }
+        assertThat(byDay.getValue(todayKey.minusDays(3)).intensityLevel).isEqualTo(1)
+        assertThat(byDay.getValue(todayKey.minusDays(2)).intensityLevel).isEqualTo(2)
+        assertThat(byDay.getValue(todayKey.minusDays(1)).intensityLevel).isEqualTo(3)
+        assertThat(byDay.getValue(todayKey).intensityLevel).isEqualTo(4)
+    }
 }

@@ -51,6 +51,25 @@ interface StudySessionDao {
     @Query(
         """
         SELECT * FROM study_sessions
+        WHERE study_day_key BETWEEN :startDayKey AND :endDayKey AND deleted_at_ms IS NULL
+        ORDER BY study_day_key ASC, start_utc_ms ASC
+        """,
+    )
+    suspend fun getSessionsInRange(startDayKey: Int, endDayKey: Int): List<StudySessionEntity>
+
+    @Query(
+        """
+        SELECT * FROM study_sessions
+        WHERE deleted_at_ms IS NULL
+        ORDER BY start_utc_ms DESC, id DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentSessions(limit: Int): Flow<List<StudySessionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM study_sessions
         WHERE study_day_key IN (:studyDayKeys) AND deleted_at_ms IS NULL
         ORDER BY start_utc_ms ASC
         """,
@@ -105,6 +124,9 @@ interface StudySessionDao {
 
     @Query("UPDATE study_sessions SET deleted_at_ms = NULL, updated_at_ms = :updatedAtMs WHERE id = :id")
     suspend fun restoreDeletedSession(id: String, updatedAtMs: Long)
+
+    @Query("UPDATE study_sessions SET focus_feel = :focusFeel, updated_at_ms = :updatedAtMs WHERE id = :id AND deleted_at_ms IS NULL")
+    suspend fun updateFocusFeel(id: String, focusFeel: Int?, updatedAtMs: Long): Int
 
     // Session pauses
 

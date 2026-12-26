@@ -6,10 +6,13 @@ import com.nibanus.studytracker.core.database.export.ExportStats
 import com.nibanus.studytracker.core.database.export.RestoreErrorCode
 import com.nibanus.studytracker.core.database.export.RestoreResult
 import com.nibanus.studytracker.core.model.ActiveSegment
+import com.nibanus.studytracker.core.model.CustomSound
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailyDurationBucket
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.DynamicColorMode
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.PauseReason
 import com.nibanus.studytracker.core.model.RestDay
@@ -26,6 +29,7 @@ import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.UuidV7
+import com.nibanus.studytracker.core.model.analytics.PlannedChapterItem
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import java.io.InputStream
 import java.io.OutputStream
@@ -1030,4 +1034,35 @@ private class FakeTimelineRepository(
     override suspend fun setReduceTransparency(enabled: Boolean) = Unit
     override suspend fun setDynamicColorMode(mode: DynamicColorMode) = Unit
     override suspend fun setAppearanceMode(mode: ThemeAppearanceMode) = Unit
+    override fun observeDailyCheckIn(dayKey: StudyDayKey): Flow<DailyCheckIn?> = MutableStateFlow(null)
+    override fun observeDailyCheckInsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<DailyCheckIn>> = MutableStateFlow(emptyList())
+    override suspend fun getDailyCheckInsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<DailyCheckIn> = emptyList()
+    override suspend fun upsertDailyCheckIn(checkIn: DailyCheckIn) = Unit
+    override suspend fun deleteDailyCheckIn(dayKey: StudyDayKey) = Unit
+    override fun observeCustomSounds(): Flow<List<CustomSound>> = MutableStateFlow(emptyList())
+    override suspend fun getCustomSound(soundId: String): CustomSound? = null
+    override suspend fun upsertCustomSound(sound: CustomSound) = Unit
+    override suspend fun deleteCustomSound(soundId: String) = Unit
+    override suspend fun scheduleChapterTodos(subjectId: String, plannedItems: List<PlannedChapterItem>): List<Todo> = emptyList()
+    override fun observeSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<StudySession>> =
+        _sessions.map { list -> list.filter { it.session.deletedAtMs == null && it.session.studyDayKey in startKey..endKey }.map { it.session } }
+    override suspend fun getSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<StudySession> =
+        _sessions.value.filter { it.session.deletedAtMs == null && it.session.studyDayKey in startKey..endKey }.map { it.session }
+    override fun observeRecentSessions(limit: Int): Flow<List<StudySession>> =
+        _sessions.map { list -> list.filter { it.session.deletedAtMs == null }.map { it.session }.sortedByDescending { it.startUtcMs }.take(limit) }
+    override suspend fun updateSessionFocusFeel(sessionId: String, focusFeel: FocusFeel?): Boolean = false
+    override suspend fun exportDailyCheckInsCsv(outputStream: OutputStream): ExportStats = ExportStats(0, 0L)
+    override suspend fun setFlowtimeBreakDivisor(divisor: Int) = Unit
+    override suspend fun setForgivingGraceDaysPerWeek(days: Int) = Unit
+    override suspend fun setWeeklyTargetDays(days: Int) = Unit
+    override suspend fun setAudioCuesEnabled(enabled: Boolean) = Unit
+    override suspend fun setWarningCueBeforeEndSec(seconds: Int) = Unit
+    override suspend fun setSelectedAmbientSoundId(soundId: String?) = Unit
+    override suspend fun setAmbientVolume(volume: Float) = Unit
+    override suspend fun setWallpaperPath(path: String?) = Unit
+    override suspend fun setWallpaperScrimAlpha(alpha: Float) = Unit
+    override suspend fun setAutoBackupTreeUri(treeUri: String?) = Unit
+    override suspend fun setAutoBackupFrequencyDays(days: Int) = Unit
+    override suspend fun setLastAutoBackupUtcMs(utcMs: Long) = Unit
+    override suspend fun setLastStudiedSubjectId(subjectId: String?) = Unit
 }

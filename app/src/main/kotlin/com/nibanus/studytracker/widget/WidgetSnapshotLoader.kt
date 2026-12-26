@@ -41,6 +41,53 @@ internal object WidgetSnapshotLoader {
             )
         }
 
+    suspend fun loadHeatmapStripState(context: Context): HeatmapStripWidgetState =
+        withContext(Dispatchers.IO) {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                WidgetEntryPoint::class.java,
+            )
+            val timerEngine = entryPoint.timerEngine()
+            val repository = entryPoint.repository()
+            val clock = entryPoint.clock()
+
+            runCatching { timerEngine.recoverOnStartupOrBoot() }
+
+            val preferences = runCatching { repository.preferences.first() }
+                .getOrDefault(UserPreferences())
+            val liveState = timerEngine.liveState.value
+            val nowWallUtcMs = clock.currentWallUtcMs()
+            val zoneId = clock.systemZoneId()
+            val todayKey = liveState.studyDayKey ?: StudyDayKey.fromInstant(
+                instantUtcMs = nowWallUtcMs,
+                zoneId = zoneId,
+                dayResetMinutes = preferences.dayResetMinutes,
+            )
+
+            val minWindowStart = todayKey.minusDays((WidgetSnapshotBuilder.HEATMAP_TOTAL_DAYS - 1).toLong())
+            val earliestStudyDay = runCatching { repository.getEarliestStudyDayKey() }.getOrNull()
+            val historyStart = if (earliestStudyDay != null && earliestStudyDay < minWindowStart) {
+                earliestStudyDay
+            } else {
+                minWindowStart
+            }
+
+            val rollups = runCatching { repository.getDailyRollupsInRange(historyStart, todayKey) }
+                .getOrDefault(emptyList())
+            val restDays = runCatching { repository.observeRestDaysInRange(historyStart, todayKey).first() }
+                .getOrDefault(emptyList())
+            val restDayKeys = restDays.mapTo(HashSet(restDays.size)) { it.studyDayKey }
+
+            WidgetSnapshotBuilder.buildHeatmapStripState(
+                liveTimerState = liveState,
+                rollups = rollups,
+                restDayKeys = restDayKeys,
+                preferences = preferences,
+                todayKey = todayKey,
+                nowElapsedMs = clock.elapsedRealtimeMs(),
+            )
+        }
+
     private suspend fun loadRawSnapshot(context: Context): RawWidgetSnapshot {
         val entryPoint = EntryPointAccessors.fromApplication(
             context.applicationContext,

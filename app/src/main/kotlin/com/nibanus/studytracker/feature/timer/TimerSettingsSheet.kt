@@ -71,11 +71,31 @@ private val OLED_DIM_TIMEOUT_OPTIONS: List<Pair<Int?, String>> = listOf(
     120 to "2m",
 )
 
+private val FLOWTIME_DIVISOR_OPTIONS: List<Pair<Int, String>> = listOf(
+    3 to "÷3 (33%)",
+    4 to "÷4 (25%)",
+    5 to "÷5 (20%)",
+    6 to "÷6 (17%)",
+)
+
+private val WARNING_CUE_BEFORE_END_OPTIONS: List<Pair<Int, String>> = listOf(
+    0 to "Off",
+    30 to "30s",
+    60 to "60s",
+    120 to "2m",
+)
+
+private val WEEKLY_TARGET_DAYS_OPTIONS: List<Int> = (1..7).toList()
+
+private val GRACE_DAYS_OPTIONS: List<Pair<Int, String>> = listOf(
+    0 to "0 days",
+    1 to "1 day",
+    2 to "2 days",
+)
+
 private enum class ExpandedRulerSetting {
     DAY_RESET,
     DAILY_GOAL,
-    POMODORO_FOCUS,
-    POMODORO_BREAK,
     COUNTDOWN_DEFAULT,
 }
 
@@ -87,20 +107,6 @@ private val DAILY_GOAL_QUICK_PRESETS_MIN: List<Pair<Int, String>> = listOf(
     480 to "8h",
 )
 
-private val POMODORO_FOCUS_PRESETS_MIN: List<Pair<Int, String>> = listOf(
-    25 to "25m",
-    45 to "45m",
-    50 to "50m",
-    60 to "60m",
-    90 to "90m",
-)
-
-private val POMODORO_BREAK_PRESETS_MIN: List<Pair<Int, String>> = listOf(
-    5 to "5m",
-    10 to "10m",
-    15 to "15m",
-)
-
 private val COUNTDOWN_PRESETS_MIN: List<Pair<Int, String>> = listOf(
     15 to "15m",
     30 to "30m",
@@ -110,14 +116,9 @@ private val COUNTDOWN_PRESETS_MIN: List<Pair<Int, String>> = listOf(
 )
 
 /**
- * Non-blurred modal bottom sheet for configuring study day boundary, daily study goal,
- * Pomodoro cadence, Countdown default, Calm OLED Dim behavior, ad-hoc Rest Day toggle,
- * and OEM Battery Reliability.
- *
- * Consumer craft controls (05-ui-ux-craft-upgrade.md §3 Hit #6):
- * - Expandable inline [TactileRulerPicker] vernier dials with 1-tap preset chips replacing
- *   repetitive `+/-` steppers.
- * - [TactilePillSlider] with embedded live `#000000` OLED clock preview for Dim Luminance.
+ * Non-blurred modal bottom sheet for configuring study day boundary, daily goal,
+ * Flowtime earned break ratio, Countdown default, Interval Audio Cues, Forgiving Consistency,
+ * Calm OLED Dim behavior, Rest Day toggle, and OEM Battery Reliability.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -125,10 +126,12 @@ fun TimerSettingsSheet(
     preferences: UserPreferences,
     onDismiss: () -> Unit,
     onDayResetMinutesChange: (Int) -> Unit,
-    onPomodoroFocusMinChange: (Int) -> Unit,
-    onPomodoroBreakMinChange: (Int) -> Unit,
-    onPomodoroAutoOvertimeChange: (Boolean) -> Unit,
+    onFlowtimeBreakDivisorChange: (Int) -> Unit,
     onCountdownDefaultMinChange: (Int) -> Unit,
+    onAudioCuesEnabledChange: (Boolean) -> Unit,
+    onWarningCueBeforeEndSecChange: (Int) -> Unit,
+    onWeeklyTargetDaysChange: (Int) -> Unit,
+    onForgivingGraceDaysChange: (Int) -> Unit,
     onOledDimTimeoutOptionChange: (Int?) -> Unit,
     onOledDimLuminanceChange: (Float) -> Unit,
     onOledDimNightAmberChange: (Boolean) -> Unit,
@@ -142,7 +145,6 @@ fun TimerSettingsSheet(
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
-    val reducedMotion = LocalPrefersReducedMotion.current
     val haptic = LocalHapticEngine.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isBatteryUnrestricted = rememberIsBatteryUnrestricted()
@@ -158,6 +160,27 @@ fun TimerSettingsSheet(
             else -> 3
         }
     }
+
+    val clampedDivisor = preferences.flowtimeBreakDivisor.coerceIn(
+        TimerDefaults.MIN_FLOWTIME_BREAK_DIVISOR,
+        TimerDefaults.MAX_FLOWTIME_BREAK_DIVISOR,
+    )
+
+    val selectedWarningIndex = when {
+        preferences.warningCueBeforeEndSec <= 0 -> 0
+        preferences.warningCueBeforeEndSec <= 45 -> 1
+        preferences.warningCueBeforeEndSec <= 90 -> 2
+        else -> 3
+    }
+
+    val clampedWeeklyTarget = preferences.weeklyTargetDays.coerceIn(
+        TimerDefaults.MIN_WEEKLY_TARGET_DAYS,
+        TimerDefaults.MAX_WEEKLY_TARGET_DAYS,
+    )
+    val clampedGraceDays = preferences.forgivingGraceDaysPerWeek.coerceIn(
+        TimerDefaults.MIN_FORGIVING_GRACE_DAYS_PER_WEEK,
+        TimerDefaults.MAX_FORGIVING_GRACE_DAYS_PER_WEEK,
+    )
 
     val dailyGoalMinutes = ((preferences.dailyTotalGoalSec / 60) / 15 * 15).coerceIn(0, 720)
 
@@ -180,7 +203,7 @@ fun TimerSettingsSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Text(
                 text = "Timer Settings",
@@ -188,7 +211,205 @@ fun TimerSettingsSheet(
                 color = palette.inkPrimary,
             )
 
-            // 1. Study Day Boundary & Daily Study Goal
+            // 1. Flowtime & Countdown
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Flowtime & Countdown",
+                    style = typography.title,
+                    color = palette.inkPrimary,
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Flowtime Earned Break Ratio",
+                        style = typography.sectionLabel,
+                        color = palette.inkPrimary,
+                    )
+                    Text(
+                        text = "Earn 1/$clampedDivisor of your uninterrupted focus time as a guilt-free break",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
+                    )
+                    QuickPresetChipRow(
+                        presets = FLOWTIME_DIVISOR_OPTIONS,
+                        selectedValue = clampedDivisor,
+                        onSelect = { divisor ->
+                            haptic.modeDetent()
+                            onFlowtimeBreakDivisorChange(divisor)
+                        },
+                    )
+                }
+
+                ExpandableRulerRow(
+                    title = "Countdown Duration",
+                    subtitle = "Target duration when starting Countdown mode",
+                    valueText = DurationFormatter.formatCompact(preferences.countdownDefaultMin * 60_000L),
+                    isExpanded = expandedRuler == ExpandedRulerSetting.COUNTDOWN_DEFAULT,
+                    onToggleExpand = { toggleRuler(ExpandedRulerSetting.COUNTDOWN_DEFAULT) },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickPresetChipRow(
+                            presets = COUNTDOWN_PRESETS_MIN,
+                            selectedValue = preferences.countdownDefaultMin,
+                            onSelect = { minutes ->
+                                haptic.modeDetent()
+                                onCountdownDefaultMinChange(minutes)
+                            },
+                        )
+                        TactileRulerPicker(
+                            value = preferences.countdownDefaultMin,
+                            onValueChange = onCountdownDefaultMinChange,
+                            minValue = 5,
+                            maxValue = 240,
+                            step = 5,
+                            majorTickInterval = 6,
+                            tickSpacing = 12.dp,
+                            showHeaderReadout = false,
+                            labelFormatter = { "${it}m" },
+                            majorTickLabelFormatter = { m ->
+                                if (m % 60 == 0) "${m / 60}h" else "${m}m"
+                            },
+                        )
+                    }
+                }
+            }
+
+            HairlineDivider()
+
+            // 2. Interval Audio Cues
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Audio Cues",
+                    style = typography.title,
+                    color = palette.inkPrimary,
+                )
+
+                SettingsSwitchRow(
+                    title = "Interval Audio Cues",
+                    subtitle = "Play subtle real singing bowl and bell chimes on countdown & break milestones",
+                    checked = preferences.audioCuesEnabled,
+                    onCheckedChange = {
+                        haptic.subtleTap()
+                        onAudioCuesEnabledChange(it)
+                    },
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Warning Before End",
+                        style = typography.sectionLabel,
+                        color = if (preferences.audioCuesEnabled) palette.inkPrimary else palette.inkSecondary,
+                    )
+                    Text(
+                        text = "Play a gentle warning chime shortly before a countdown or break ends",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
+                    )
+                    SegmentedPillBar(
+                        options = WARNING_CUE_BEFORE_END_OPTIONS.map { it.second },
+                        selectedIndex = selectedWarningIndex,
+                        enabled = preferences.audioCuesEnabled,
+                        onOptionSelected = { index ->
+                            onWarningCueBeforeEndSecChange(WARNING_CUE_BEFORE_END_OPTIONS[index].first)
+                        },
+                    )
+                }
+            }
+
+            HairlineDivider()
+
+            // 3. Forgiving Consistency (Weekly Target Days 1-7 & Grace Days / Week 0-2)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Forgiving Consistency",
+                    style = typography.title,
+                    color = palette.inkPrimary,
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Weekly Target Days",
+                            style = typography.sectionLabel,
+                            color = palette.inkPrimary,
+                        )
+                        Text(
+                            text = "$clampedWeeklyTarget / 7 days",
+                            style = typography.capsuleTimer,
+                            color = palette.accent,
+                        )
+                    }
+                    Text(
+                        text = "Study days per week that represent 100% weekly consistency",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        WEEKLY_TARGET_DAYS_OPTIONS.forEach { dayCount ->
+                            val isSelected = clampedWeeklyTarget == dayCount
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(shapes.chip)
+                                    .background(
+                                        if (isSelected) palette.accentContainer else palette.interactive.copy(alpha = 0.55f),
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.dp else 0.5.dp,
+                                        color = if (isSelected) palette.accent else palette.hairline,
+                                        shape = shapes.chip,
+                                    )
+                                    .tactilePressScale(pressedScale = 0.94f)
+                                    .semantics { selected = isSelected }
+                                    .clickable(role = Role.RadioButton) {
+                                        haptic.modeDetent()
+                                        onWeeklyTargetDaysChange(dayCount)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "$dayCount",
+                                    style = typography.label,
+                                    color = if (isSelected) palette.accent else palette.inkSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Grace Days / Week",
+                        style = typography.sectionLabel,
+                        color = palette.inkPrimary,
+                    )
+                    Text(
+                        text = "Guilt-free off days allowed each week without breaking your streak",
+                        style = typography.bodyCompact,
+                        color = palette.inkSecondary,
+                    )
+                    SegmentedPillBar(
+                        options = GRACE_DAYS_OPTIONS.map { it.second },
+                        selectedIndex = clampedGraceDays,
+                        onOptionSelected = { index ->
+                            onForgivingGraceDaysChange(GRACE_DAYS_OPTIONS[index].first)
+                        },
+                    )
+                }
+            }
+
+            HairlineDivider()
+
+            // 4. Study Day Boundary & Daily Study Goal
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Study Day & Goal",
@@ -263,123 +484,7 @@ fun TimerSettingsSheet(
 
             HairlineDivider()
 
-            // 2. Pomodoro & Countdown (TactileRulerPicker vernier dials)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Pomodoro & Countdown",
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                )
-
-                ExpandableRulerRow(
-                    title = "Pomodoro Focus",
-                    subtitle = "Focus block target duration",
-                    valueText = "${preferences.pomodoroFocusMin}m",
-                    isExpanded = expandedRuler == ExpandedRulerSetting.POMODORO_FOCUS,
-                    onToggleExpand = { toggleRuler(ExpandedRulerSetting.POMODORO_FOCUS) },
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickPresetChipRow(
-                            presets = POMODORO_FOCUS_PRESETS_MIN,
-                            selectedValue = preferences.pomodoroFocusMin,
-                            onSelect = { minutes ->
-                                haptic.modeDetent()
-                                onPomodoroFocusMinChange(minutes)
-                            },
-                        )
-                        TactileRulerPicker(
-                            value = preferences.pomodoroFocusMin,
-                            onValueChange = onPomodoroFocusMinChange,
-                            minValue = 5,
-                            maxValue = 120,
-                            step = 5,
-                            majorTickInterval = 3,
-                            tickSpacing = 14.dp,
-                            showHeaderReadout = false,
-                            labelFormatter = { "${it}m" },
-                            majorTickLabelFormatter = { "${it}m" },
-                        )
-                    }
-                }
-
-                ExpandableRulerRow(
-                    title = "Pomodoro Break",
-                    subtitle = "Rest countdown between focus blocks",
-                    valueText = "${preferences.pomodoroBreakMin}m",
-                    isExpanded = expandedRuler == ExpandedRulerSetting.POMODORO_BREAK,
-                    onToggleExpand = { toggleRuler(ExpandedRulerSetting.POMODORO_BREAK) },
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickPresetChipRow(
-                            presets = POMODORO_BREAK_PRESETS_MIN,
-                            selectedValue = preferences.pomodoroBreakMin,
-                            onSelect = { minutes ->
-                                haptic.modeDetent()
-                                onPomodoroBreakMinChange(minutes)
-                            },
-                        )
-                        TactileRulerPicker(
-                            value = preferences.pomodoroBreakMin,
-                            onValueChange = onPomodoroBreakMinChange,
-                            minValue = 1,
-                            maxValue = 30,
-                            step = 1,
-                            majorTickInterval = 5,
-                            tickSpacing = 14.dp,
-                            showHeaderReadout = false,
-                            labelFormatter = { "${it}m" },
-                            majorTickLabelFormatter = { "${it}m" },
-                        )
-                    }
-                }
-
-                SettingsSwitchRow(
-                    title = "Pomodoro Auto-Overtime",
-                    subtitle = "Keep counting study flow past target until you start a break",
-                    checked = preferences.pomodoroAutoOvertime,
-                    onCheckedChange = {
-                        haptic.subtleTap()
-                        onPomodoroAutoOvertimeChange(it)
-                    },
-                )
-
-                ExpandableRulerRow(
-                    title = "Countdown Default",
-                    subtitle = "Target duration when starting Countdown mode",
-                    valueText = DurationFormatter.formatCompact(preferences.countdownDefaultMin * 60_000L),
-                    isExpanded = expandedRuler == ExpandedRulerSetting.COUNTDOWN_DEFAULT,
-                    onToggleExpand = { toggleRuler(ExpandedRulerSetting.COUNTDOWN_DEFAULT) },
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickPresetChipRow(
-                            presets = COUNTDOWN_PRESETS_MIN,
-                            selectedValue = preferences.countdownDefaultMin,
-                            onSelect = { minutes ->
-                                haptic.modeDetent()
-                                onCountdownDefaultMinChange(minutes)
-                            },
-                        )
-                        TactileRulerPicker(
-                            value = preferences.countdownDefaultMin,
-                            onValueChange = onCountdownDefaultMinChange,
-                            minValue = 5,
-                            maxValue = 240,
-                            step = 5,
-                            majorTickInterval = 6,
-                            tickSpacing = 12.dp,
-                            showHeaderReadout = false,
-                            labelFormatter = { "${it}m" },
-                            majorTickLabelFormatter = { m ->
-                                if (m % 60 == 0) "${m / 60}h" else "${m}m"
-                            },
-                        )
-                    }
-                }
-            }
-
-            HairlineDivider()
-
-            // 3. Calm OLED Dim & Focus Display (TactilePillSlider w/ live dark preview!)
+            // 5. Calm OLED Dim & Focus Display
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = "Focus Mode & Calm OLED Dim",
@@ -473,7 +578,7 @@ fun TimerSettingsSheet(
 
             HairlineDivider()
 
-            // 4. Humane Rest Day & Background Reliability (OEM Battery Check)
+            // 6. Humane Rest Day & Background Reliability
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = "Rest Day & Reliability",
@@ -661,7 +766,6 @@ private fun QuickPresetChipRow(
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
-    val reducedMotion = LocalPrefersReducedMotion.current
 
     FlowRow(
         modifier = Modifier.fillMaxWidth(),

@@ -43,7 +43,7 @@ class TimerNotificationBuilder @Inject constructor(
             "YAST · Active Timer",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Ongoing chronometer and Pomodoro timer status"
+            description = "Ongoing study timer and break status"
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)
@@ -179,14 +179,16 @@ class TimerNotificationBuilder @Inject constructor(
             val rem = state.computeDisplayRemainingMs(nowElapsedMs) ?: 0L
             "Break paused · ${DurationFormatter.formatMmSs(rem)} remaining"
         }
-        state.isBreak -> "Pomodoro break in progress"
+        state.isBreak && state.mode == TimerMode.FLOWMODORO -> "Flowtime break in progress"
+        state.isBreak -> "Break in progress"
         state.isPaused -> {
             val frozenMs = state.computeContinuousSessionElapsedMs(nowElapsedMs)
             "Paused at ${DurationFormatter.formatHhMmSs(frozenMs)}"
         }
         state.isOvertime -> "Target reached · counting overtime"
-        state.mode == TimerMode.POMODORO -> "Pomodoro focus in progress"
+        state.mode == TimerMode.FLOWMODORO -> "Flowtime focus in progress"
         state.mode == TimerMode.COUNTDOWN -> "Countdown focus in progress"
+        state.mode == TimerMode.POMODORO -> "Focus session in progress"
         else -> "Focus chronometer running"
     }
 
@@ -222,7 +224,7 @@ class TimerNotificationBuilder @Inject constructor(
                 "Pause",
                 createServiceActionPendingIntent(TimerForegroundService.ACTION_PAUSE, REQ_PAUSE),
             )
-            if (state.mode == TimerMode.POMODORO && state.isOvertime) {
+            if (state.mode == TimerMode.FLOWMODORO || (state.mode == TimerMode.POMODORO && state.isOvertime)) {
                 builder.addAction(
                     0,
                     "Break",

@@ -31,18 +31,21 @@ import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +79,7 @@ import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerDensity
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.model.DurationFormatter
+import com.nibanus.studytracker.core.model.FocusFeel
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.SubjectTodayProgress
 import com.nibanus.studytracker.core.model.TimerMode
@@ -99,25 +103,22 @@ import com.nibanus.studytracker.feature.planner.TodoEditorSheet
 import com.nibanus.studytracker.feature.planner.YesterdayUnfinishedTray
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 private val TODAY_HEADER_DATE_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
 
-private val PHASE1_MODES: List<TimerMode> = listOf(
-    TimerMode.STOPWATCH,
-    TimerMode.POMODORO,
-    TimerMode.COUNTDOWN,
-)
+private const val FOCUS_FEEL_AUTO_DISMISS_MS: Long = 30_000L
 
 /**
- * Primary Today / Timer Home screen (03-design-system-ux.md §4.1 & 05-ui-ux-craft-upgrade.md §3).
+ * Primary Today / Timer Home screen (YAST v1.5).
  *
- * Craft & performance invariants:
+ * Craft & Adreno-610 performance invariants:
  * - Zero-recomposition 1Hz ticking: observes only discrete [TodayUiState] & [LiveTimerState];
  *   all 1Hz chronometer loops, live goal ring progress, and live multi-segment progress bar stay
  *   strictly isolated inside leaf composables.
- * - Inset G2 continuous squircle grouping (`shapes.card`, `0.5.dp` hairline border, zero blur)
- *   for Subjects and Today's Tasks + editorial [GeometricEmptyState] motifs.
+ * - Zero root `.background(palette.ground)` (painted once by `MainShell` / `RootBackgroundLayer`).
+ * - Analytic rounded shapes (`shapes.card`, `0.5.dp` hairline border, zero blur, zero FBO expanders).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -131,9 +132,9 @@ fun TodayScreen(
     onBeforeFirstTimerStart: () -> Unit,
     onAddSubject: (name: String, colorSlotIndex: Int, dailyGoalMinutes: Int) -> Unit,
     onDayResetMinutesChange: (Int) -> Unit,
-    onPomodoroFocusMinChange: (Int) -> Unit,
-    onPomodoroBreakMinChange: (Int) -> Unit,
-    onPomodoroAutoOvertimeChange: (Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onPomodoroFocusMinChange: (Int) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onPomodoroBreakMinChange: (Int) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onPomodoroAutoOvertimeChange: (Boolean) -> Unit,
     onCountdownDefaultMinChange: (Int) -> Unit,
     onOledDimTimeoutOptionChange: (Int?) -> Unit,
     onOledDimLuminanceChange: (Float) -> Unit,
@@ -142,6 +143,15 @@ fun TodayScreen(
     onKeepScreenOnChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onDailyTotalGoalSecChange: (Int) -> Unit = {},
+    onFlowtimeBreakDivisorChange: ((Int) -> Unit)? = null,
+    onAudioCuesEnabledChange: ((Boolean) -> Unit)? = null,
+    onWarningCueBeforeEndSecChange: ((Int) -> Unit)? = null,
+    onWeeklyTargetDaysChange: ((Int) -> Unit)? = null,
+    onForgivingGraceDaysChange: ((Int) -> Unit)? = null,
+    onSaveDailyCheckIn: ((energyLevel: Int?, sleepHoursTenths: Int?, note: String?) -> Unit)? = null,
+    onDeleteDailyCheckIn: (() -> Unit)? = null,
+    onSetSessionFocusFeel: ((sessionId: String, feel: FocusFeel) -> Unit)? = null,
+    onDismissFocusFeelPrompt: (() -> Unit)? = null,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
@@ -149,11 +159,31 @@ fun TodayScreen(
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
 
-    val plannerActions: TodayPlannerActions = if (LocalInspectionMode.current) {
-        NoOpTodayPlannerActions
+    val todayViewModel: TodayViewModel? = if (LocalInspectionMode.current) {
+        null
     } else {
         hiltViewModel<TodayViewModel>()
     }
+    val plannerActions: TodayPlannerActions = todayViewModel ?: NoOpTodayPlannerActions
+
+    val effectiveFlowtimeDivisorChange: (Int) -> Unit = onFlowtimeBreakDivisorChange
+        ?: { todayViewModel?.setFlowtimeBreakDivisor(it) }
+    val effectiveAudioCuesChange: (Boolean) -> Unit = onAudioCuesEnabledChange
+        ?: { todayViewModel?.setAudioCuesEnabled(it) }
+    val effectiveWarningCueChange: (Int) -> Unit = onWarningCueBeforeEndSecChange
+        ?: { todayViewModel?.setWarningCueBeforeEndSec(it) }
+    val effectiveWeeklyTargetChange: (Int) -> Unit = onWeeklyTargetDaysChange
+        ?: { todayViewModel?.setWeeklyTargetDays(it) }
+    val effectiveGraceDaysChange: (Int) -> Unit = onForgivingGraceDaysChange
+        ?: { todayViewModel?.setForgivingGraceDaysPerWeek(it) }
+    val effectiveSaveCheckIn: (Int?, Int?, String?) -> Unit = onSaveDailyCheckIn
+        ?: { energy, sleep, note -> todayViewModel?.saveDailyCheckIn(energy, sleep, note) }
+    val effectiveDeleteCheckIn: () -> Unit = onDeleteDailyCheckIn
+        ?: { todayViewModel?.deleteDailyCheckIn() }
+    val effectiveSetFocusFeel: (String, FocusFeel) -> Unit = onSetSessionFocusFeel
+        ?: { sessionId, feel -> todayViewModel?.setSessionFocusFeel(sessionId, feel) }
+    val effectiveDismissFocusFeel: () -> Unit = onDismissFocusFeelPrompt
+        ?: { todayViewModel?.dismissFocusFeelPrompt() }
 
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCreateSubjectSheet by rememberSaveable { mutableStateOf(false) }
@@ -167,12 +197,24 @@ fun TodayScreen(
     var openDDayDirectlyToNew by rememberSaveable { mutableStateOf(false) }
     var showTimerSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showBatteryReliabilitySheet by rememberSaveable { mutableStateOf(false) }
+    var showDailyCheckInSheet by rememberSaveable { mutableStateOf(false) }
 
     var isTodosExpanded by rememberSaveable { mutableStateOf(true) }
+
+    // Auto-dismiss post-session Focus Feel bar gracefully if user ignores it.
+    val pendingFeelPrompt = uiState.pendingFocusFeelPrompt
+    LaunchedEffect(pendingFeelPrompt?.sessionId) {
+        if (pendingFeelPrompt != null) {
+            delay(FOCUS_FEEL_AUTO_DISMISS_MS)
+            effectiveDismissFocusFeel()
+        }
+    }
 
     val formattedDate = remember(uiState.todayKey) {
         uiState.todayKey.toLocalDate().format(TODAY_HEADER_DATE_FORMAT)
     }
+
+    val activeMode = uiState.selectedMode.toActiveUiMode()
 
     val activeSubjects = remember(uiState.subjectProgressList) {
         uiState.subjectProgressList.map { it.subject }
@@ -190,10 +232,6 @@ fun TodayScreen(
     val completedTodoCount = remember(uiState.todayTodos) {
         uiState.todayTodos.count { it.isCompleted }
     }
-
-    val hasActiveStatusStrip = uiState.pinnedDDayGoal != null ||
-        uiState.isRestDay ||
-        uiState.preferences.dayResetMinutes > 0
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -394,64 +432,111 @@ fun TodayScreen(
                     }
                 }
 
-                // Contextual status strip blooms ONLY when a pinned D-Day, Rest Day, or custom Day-Reset is active.
-                if (hasActiveStatusStrip) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val pinnedGoal = uiState.pinnedDDayGoal
-                        if (pinnedGoal != null) {
-                            PinnedDDayPill(
-                                goal = pinnedGoal,
-                                todayKey = uiState.todayKey,
-                                onClick = {
-                                    haptic.subtleTap()
-                                    openDDayDirectlyToNew = false
-                                    showDDayGoalsSheet = true
-                                },
+                // Contextual status & zero-friction optional Daily Check-In pill strip
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val checkInLabel = formatDailyCheckInPillText(uiState.todayCheckIn)
+                    val hasLoggedCheckIn = uiState.todayCheckIn != null
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 34.dp)
+                            .clip(shapes.pill)
+                            .background(
+                                if (hasLoggedCheckIn) palette.accentContainer.copy(alpha = 0.72f) else palette.raised,
                             )
-                        }
-
-                        if (uiState.isRestDay) {
-                            RestDayStatusPill(
-                                onClick = {
-                                    haptic.subtleTap()
-                                    plannerActions.toggleTodayRestDay()
-                                },
+                            .border(
+                                width = 0.5.dp,
+                                color = if (hasLoggedCheckIn) palette.accent.copy(alpha = 0.45f) else palette.hairline,
+                                shape = shapes.pill,
                             )
-                        }
-
-                        if (uiState.preferences.dayResetMinutes > 0) {
-                            val resetClockText = formatDayResetTime(uiState.preferences.dayResetMinutes)
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .heightIn(min = 34.dp)
-                                    .clip(shapes.pill)
-                                    .background(palette.elevated)
-                                    .border(0.5.dp, palette.hairline, shapes.pill)
-                                    .semantics {
-                                        contentDescription = "Study day resets at $resetClockText. Tap to configure."
-                                    }
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClickLabel = "Configure day reset hour",
-                                    ) {
-                                        haptic.subtleTap()
-                                        showTimerSettingsSheet = true
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "Resets $resetClockText",
-                                    style = typography.caption,
-                                    color = palette.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            .tactilePressScale(pressedScale = 0.96f)
+                            .semantics {
+                                contentDescription = if (hasLoggedCheckIn) {
+                                    "Daily check-in logged: $checkInLabel. Tap to update."
+                                } else {
+                                    "Optional daily energy and sleep check-in"
+                                }
                             }
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Open daily check-in",
+                            ) {
+                                haptic.subtleTap()
+                                showDailyCheckInSheet = true
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WbSunny,
+                            contentDescription = null,
+                            tint = if (hasLoggedCheckIn) palette.accent else palette.inkTertiary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = checkInLabel,
+                            style = typography.caption,
+                            color = if (hasLoggedCheckIn) palette.accent else palette.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    val pinnedGoal = uiState.pinnedDDayGoal
+                    if (pinnedGoal != null) {
+                        PinnedDDayPill(
+                            goal = pinnedGoal,
+                            todayKey = uiState.todayKey,
+                            onClick = {
+                                haptic.subtleTap()
+                                openDDayDirectlyToNew = false
+                                showDDayGoalsSheet = true
+                            },
+                        )
+                    }
+
+                    if (uiState.isRestDay) {
+                        RestDayStatusPill(
+                            onClick = {
+                                haptic.subtleTap()
+                                plannerActions.toggleTodayRestDay()
+                            },
+                        )
+                    }
+
+                    if (uiState.preferences.dayResetMinutes > 0) {
+                        val resetClockText = formatDayResetTime(uiState.preferences.dayResetMinutes)
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 34.dp)
+                                .clip(shapes.pill)
+                                .background(palette.elevated)
+                                .border(0.5.dp, palette.hairline, shapes.pill)
+                                .semantics {
+                                    contentDescription = "Study day resets at $resetClockText. Tap to configure."
+                                }
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Configure day reset hour",
+                                ) {
+                                    haptic.subtleTap()
+                                    showTimerSettingsSheet = true
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Resets $resetClockText",
+                                style = typography.caption,
+                                color = palette.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -471,26 +556,26 @@ fun TodayScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // 3. Mode Selector (Stopwatch | Pomodoro | Countdown) + compact inline parameter strip
+        // 3. Mode Selector (Stopwatch | Flowtime | Countdown) + compact inline parameter strip
         item(key = "today_mode_selector") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SegmentedPillBar(
-                    options = PHASE1_MODES,
-                    selectedOption = uiState.selectedMode,
-                    onOptionSelected = onSelectMode,
+                    options = TimerMode.ACTIVE_MODES,
+                    selectedOption = activeMode,
+                    onOptionSelected = { onSelectMode(it.toActiveUiMode()) },
                     labelProvider = { mode ->
-                        when (mode) {
+                        when (mode.toActiveUiMode()) {
                             TimerMode.STOPWATCH -> "Stopwatch"
-                            TimerMode.POMODORO -> "Pomodoro"
+                            TimerMode.FLOWMODORO -> "Flowtime"
                             TimerMode.COUNTDOWN -> "Countdown"
-                            TimerMode.FLOWMODORO -> "Flowmodoro"
+                            TimerMode.POMODORO -> "Flowtime"
                         }
                     },
                 )
 
-                if (uiState.selectedMode != TimerMode.STOPWATCH) {
+                if (activeMode != TimerMode.STOPWATCH) {
                     ModeParameterStrip(
-                        mode = uiState.selectedMode,
+                        mode = activeMode,
                         preferences = uiState.preferences,
                         onOpenSettings = {
                             haptic.subtleTap()
@@ -499,7 +584,25 @@ fun TodayScreen(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(22.dp))
+        }
+
+        // 3b. Optional, non-blocking post-session Focus Feel 1-tap inline chip bar (>= 1 min saved)
+        if (pendingFeelPrompt != null) {
+            item(key = "focus_feel_prompt") {
+                PostSessionFocusFeelBar(
+                    prompt = pendingFeelPrompt,
+                    onSelectFeel = { feel ->
+                        haptic.modeDetent()
+                        effectiveSetFocusFeel(pendingFeelPrompt.sessionId, feel)
+                    },
+                    onDismiss = {
+                        haptic.subtleTap()
+                        effectiveDismissFocusFeel()
+                    },
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+            }
         }
 
         // 4. Subjects Section Header (no eyebrow above!) + Manage shortcut
@@ -947,10 +1050,12 @@ fun TodayScreen(
             preferences = uiState.preferences,
             onDismiss = { showTimerSettingsSheet = false },
             onDayResetMinutesChange = onDayResetMinutesChange,
-            onPomodoroFocusMinChange = onPomodoroFocusMinChange,
-            onPomodoroBreakMinChange = onPomodoroBreakMinChange,
-            onPomodoroAutoOvertimeChange = onPomodoroAutoOvertimeChange,
+            onFlowtimeBreakDivisorChange = effectiveFlowtimeDivisorChange,
             onCountdownDefaultMinChange = onCountdownDefaultMinChange,
+            onAudioCuesEnabledChange = effectiveAudioCuesChange,
+            onWarningCueBeforeEndSecChange = effectiveWarningCueChange,
+            onWeeklyTargetDaysChange = effectiveWeeklyTargetChange,
+            onForgivingGraceDaysChange = effectiveGraceDaysChange,
             onOledDimTimeoutOptionChange = onOledDimTimeoutOptionChange,
             onOledDimLuminanceChange = onOledDimLuminanceChange,
             onOledDimNightAmberChange = onOledDimNightAmberChange,
@@ -963,6 +1068,16 @@ fun TodayScreen(
                 showTimerSettingsSheet = false
                 showBatteryReliabilitySheet = true
             },
+        )
+    }
+
+    if (showDailyCheckInSheet) {
+        DailyCheckInSheet(
+            todayKey = uiState.todayKey,
+            existingCheckIn = uiState.todayCheckIn,
+            onDismiss = { showDailyCheckInSheet = false },
+            onSave = effectiveSaveCheckIn,
+            onClear = effectiveDeleteCheckIn,
         )
     }
 
@@ -1046,11 +1161,8 @@ private fun ModeParameterStrip(
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
 
-    val summary = when (mode) {
-        TimerMode.POMODORO -> buildString {
-            append("${preferences.pomodoroFocusMin}m focus · ${preferences.pomodoroBreakMin}m break")
-            if (preferences.pomodoroAutoOvertime) append(" · Overtime")
-        }
+    val summary = when (mode.toActiveUiMode()) {
+        TimerMode.FLOWMODORO -> "Earned break: 1/${preferences.flowtimeBreakDivisor} of focus"
         TimerMode.COUNTDOWN -> "${preferences.countdownDefaultMin}m countdown target"
         else -> ""
     }
@@ -1083,6 +1195,109 @@ private fun ModeParameterStrip(
             color = palette.accent,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun PostSessionFocusFeelBar(
+    prompt: PendingFocusFeelPrompt,
+    onSelectFeel: (FocusFeel) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shapes.card)
+            .background(palette.raised)
+            .border(0.5.dp, palette.hairline, shapes.card)
+            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "How did that feel?",
+                    style = typography.sectionLabel,
+                    color = palette.inkPrimary,
+                )
+                Text(
+                    text = "${prompt.subjectName} · ${DurationFormatter.formatCompact(prompt.totalActiveMs)}",
+                    style = typography.caption,
+                    color = palette.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .semantics { contentDescription = "Dismiss focus feel prompt" }
+                    .clickable(role = Role.Button, onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = null,
+                    tint = palette.inkTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FocusFeel.entries.forEach { feel ->
+                val chipTint = when (feel) {
+                    FocusFeel.DEEP -> palette.accent
+                    FocusFeel.STEADY -> palette.positive
+                    FocusFeel.SCATTERED -> palette.warning
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(shapes.pill)
+                        .background(palette.elevated)
+                        .border(0.5.dp, palette.hairline, shapes.pill)
+                        .tactilePressScale(pressedScale = 0.95f)
+                        .clickable(role = Role.Button) { onSelectFeel(feel) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(chipTint),
+                    )
+                    Text(
+                        text = feel.label,
+                        style = typography.label,
+                        color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 

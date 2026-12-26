@@ -1,6 +1,7 @@
 package com.nibanus.studytracker.core.model.export
 
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.SessionPause
 import com.nibanus.studytracker.core.model.StudySession
@@ -32,9 +33,10 @@ data class StudyTrackerExportV1(
     val dDayGoals: List<DDayGoal>,
     val restDays: List<RestDay>,
     val customThemes: List<ThemeSpecV1>,
+    val dailyCheckIns: List<DailyCheckIn> = emptyList(),
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION: Int = 1
+        const val CURRENT_SCHEMA_VERSION: Int = 2
         const val APP_NAME: String = "Yet Another Study Tracker (YAST)"
     }
 }
@@ -67,7 +69,7 @@ data class BackupManifestV1(
 ) {
     companion object {
         const val CURRENT_FORMAT_VERSION: Int = 1
-        const val CURRENT_DB_SCHEMA_VERSION: Int = 1
+        const val CURRENT_DB_SCHEMA_VERSION: Int = 2
         const val APP_ID: String = "com.nibanus.studytracker"
         const val DATABASE_ENTRY_NAME: String = "studytracker.sqlite"
         const val LEGACY_DATABASE_ENTRY_NAME: String = "database.sqlite"

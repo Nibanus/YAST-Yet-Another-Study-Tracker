@@ -814,6 +814,8 @@ object AnalyticsCalculator {
         consistencyThresholdMs: Long = DEFAULT_CONSISTENCY_THRESHOLD_MS,
         streakActiveThresholdMs: Long = 1L,
         subjectFilterId: String? = null,
+        graceDaysPerWeek: Int = TimerDefaults.DEFAULT_FORGIVING_GRACE_DAYS_PER_WEEK,
+        weeklyTargetDays: Int = TimerDefaults.DEFAULT_WEEKLY_TARGET_DAYS,
     ): MomentumMetrics {
         val anchorDate = anchorDayKey.toLocalDate()
         val anchorEpoch = anchorDate.toEpochDay()
@@ -1022,6 +1024,39 @@ object AnalyticsCalculator {
             0
         }
 
+        // Humane forgiving streak (allows up to graceDaysPerWeek missed non-rest days per ISO week;
+        // Rest Days remain neutral bridges that neither break, inflate, nor consume grace).
+        val clampedGraceDays = graceDaysPerWeek.coerceIn(
+            TimerDefaults.MIN_FORGIVING_GRACE_DAYS_PER_WEEK,
+            TimerDefaults.MAX_FORGIVING_GRACE_DAYS_PER_WEEK,
+        )
+        val forgivingResult = computeForgivingStreak(
+            minEpoch = minEpoch,
+            anchorEpoch = anchorEpoch,
+            dailyMs = dailyMs,
+            isRestArray = isRestArray,
+            thresholdMs = effectiveStreakThreshold,
+            graceDaysPerWeek = clampedGraceDays,
+        )
+
+        // Guilt-free weekly consistency for current ISO week (Mon..anchorDayKey).
+        val clampedWeeklyTarget = weeklyTargetDays.coerceIn(
+            TimerDefaults.MIN_WEEKLY_TARGET_DAYS,
+            TimerDefaults.MAX_WEEKLY_TARGET_DAYS,
+        )
+        val anchorMondayEpoch = isoWeekMondayEpoch(anchorEpoch)
+        var weeklyActiveDays = 0
+        var ep = anchorMondayEpoch
+        while (ep <= anchorEpoch) {
+            val idx = (ep - minEpoch).toInt()
+            if (idx in 0 until totalDays && dailyMs[idx] >= effectiveStreakThreshold) {
+                weeklyActiveDays += 1
+            }
+            ep += 1L
+        }
+        val weeklyConsistencyRatio =
+            (weeklyActiveDays.toFloat() / clampedWeeklyTarget.toFloat()).coerceIn(0f, 1f)
+
         return MomentumMetrics(
             anchorDayKey = anchorDayKey,
             sma7Ms = anchorSma7,
@@ -1035,6 +1070,73 @@ object AnalyticsCalculator {
             longestStreakDays = longestStreak,
             currentGoalStreakDays = currentGoalStreak,
             trendPoints = trendPoints,
+            forgivingStreakDays = forgivingResult.forgivingStreakDays,
+            weeklyActiveDays = weeklyActiveDays,
+            weeklyTargetDays = clampedWeeklyTarget,
+            weeklyConsistencyRatio = weeklyConsistencyRatio,
+            graceDaysUsedThisWeek = forgivingResult.graceDaysUsedThisWeek,
+        )
+    }
+
+    private data class ForgivingStreakResult(
+        val forgivingStreakDays: Int,
+        val graceDaysUsedThisWeek: Int,
+    )
+
+    private fun isoWeekMondayEpoch(epochDay: Long): Long {
+        val isoWeekday = LocalDate.ofEpochDay(epochDay).dayOfWeek.value // 1 = Mon .. 7 = Sun
+        return epochDay - (isoWeekday - 1).toLong()
+    }
+
+    private fun computeForgivingStreak(
+        minEpoch: Long,
+        anchorEpoch: Long,
+        dailyMs: LongArray,
+        isRestArray: BooleanArray,
+        thresholdMs: Long,
+        graceDaysPerWeek: Int,
+    ): ForgivingStreakResult {
+        if (dailyMs.isEmpty()) return ForgivingStreakResult(0, 0)
+        var cursor = dailyMs.size - 1
+
+        // Allow today to remain in progress without consuming grace or breaking the streak.
+        if (dailyMs[cursor] < thresholdMs && !isRestArray[cursor]) {
+            cursor -= 1
+        }
+
+        val currentWeekMondayEpoch = isoWeekMondayEpoch(anchorEpoch)
+        val graceUsedByWeek = HashMap<Long, Int>()
+        var streak = 0
+        var committedGraceThisWeek = 0
+
+        while (cursor >= 0) {
+            when {
+                dailyMs[cursor] >= thresholdMs -> {
+                    streak += 1
+                    // Any grace days traversed in the current ISO week closer to today are now
+                    // confirmed bridges to an earlier study day.
+                    committedGraceThisWeek = graceUsedByWeek[currentWeekMondayEpoch] ?: 0
+                }
+
+                isRestArray[cursor] -> {
+                    // Neutral bridge: neither breaks, inflates, nor consumes a grace day.
+                }
+
+                else -> {
+                    val weekMonday = isoWeekMondayEpoch(minEpoch + cursor.toLong())
+                    val usedInWeek = (graceUsedByWeek[weekMonday] ?: 0) + 1
+                    if (usedInWeek > graceDaysPerWeek) {
+                        break
+                    }
+                    graceUsedByWeek[weekMonday] = usedInWeek
+                }
+            }
+            cursor -= 1
+        }
+
+        return ForgivingStreakResult(
+            forgivingStreakDays = streak,
+            graceDaysUsedThisWeek = committedGraceThisWeek,
         )
     }
 

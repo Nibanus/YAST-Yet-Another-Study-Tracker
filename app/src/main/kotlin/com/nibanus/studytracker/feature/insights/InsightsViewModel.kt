@@ -5,22 +5,28 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nibanus.studytracker.core.model.ActiveSegment
 import com.nibanus.studytracker.core.model.DDayGoal
+import com.nibanus.studytracker.core.model.DailyCheckIn
 import com.nibanus.studytracker.core.model.DailySubjectRollup
 import com.nibanus.studytracker.core.model.HourlyActivityRollup
 import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.StudyDayKey
+import com.nibanus.studytracker.core.model.StudySession
 import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.TimerDefaults
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.analytics.AnalyticsCalculator
 import com.nibanus.studytracker.core.model.analytics.AnalyticsDateRange
 import com.nibanus.studytracker.core.model.analytics.AnalyticsPeriod
+import com.nibanus.studytracker.core.model.analytics.ContextCorrelationCalculator
+import com.nibanus.studytracker.core.model.analytics.ContextCorrelationSummary
 import com.nibanus.studytracker.core.model.analytics.ContributionHeatmap
 import com.nibanus.studytracker.core.model.analytics.DDayPaceReadout
 import com.nibanus.studytracker.core.model.analytics.FocusQualityMetrics
 import com.nibanus.studytracker.core.model.analytics.HeatmapMode
 import com.nibanus.studytracker.core.model.analytics.MomentumMetrics
 import com.nibanus.studytracker.core.model.analytics.PeriodBreakdown
+import com.nibanus.studytracker.core.model.analytics.SessionMosaicCalculator
+import com.nibanus.studytracker.core.model.analytics.SessionMosaicTile
 import com.nibanus.studytracker.core.timer.MonotonicClock
 import com.nibanus.studytracker.data.StudyTrackerRepository
 import com.nibanus.studytracker.data.observeCurrentStudyDayKey
@@ -92,7 +98,11 @@ data class InsightsUiState(
     val heatmap: ContributionHeatmap? = null,
     val focusQuality: FocusQualityMetrics? = null,
     val momentum: MomentumMetrics? = null,
+    val forgivingGraceDaysPerWeek: Int = TimerDefaults.DEFAULT_FORGIVING_GRACE_DAYS_PER_WEEK,
+    val contextCorrelation: ContextCorrelationSummary? = null,
+    val mosaicTiles: List<SessionMosaicTile> = emptyList(),
     val dDayPaceReadouts: List<DDayPaceReadout> = emptyList(),
+    val subjectNameById: Map<String, String> = emptyMap(),
     val subjectColorSlotById: Map<String, Int> = emptyMap(),
     val isLoaded: Boolean = false,
 ) {
@@ -126,6 +136,20 @@ private data class InsightsQueryWindow(
     val activeGoals: List<DDayGoal>,
 )
 
+private data class InsightsCoreData(
+    val rollups: List<DailySubjectRollup>,
+    val activeSegments: List<ActiveSegment>,
+    val hourlyRollupsForDay: List<HourlyActivityRollup>,
+    val restDays: List<RestDay>,
+    val subjects: List<Subject>,
+)
+
+private data class InsightsContextData(
+    val dailyCheckIns: List<DailyCheckIn>,
+    val sessionsInRange: List<StudySession>,
+    val recentSessions: List<StudySession>,
+)
+
 private data class InsightsObservedData(
     val window: InsightsQueryWindow,
     val rollups: List<DailySubjectRollup>,
@@ -133,6 +157,9 @@ private data class InsightsObservedData(
     val hourlyRollupsForDay: List<HourlyActivityRollup>,
     val restDays: List<RestDay>,
     val subjects: List<Subject>,
+    val dailyCheckIns: List<DailyCheckIn>,
+    val sessionsInRange: List<StudySession>,
+    val recentSessions: List<StudySession>,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -243,21 +270,57 @@ class InsightsViewModel(
             endKey = window.todayKey,
         )
         val subjectsFlow = repository.observeAllSubjects()
+        val dailyCheckInsFlow = repository.observeDailyCheckInsInRange(
+            startKey = window.historyStartKey,
+            endKey = window.todayKey,
+        )
+        val sessionsInRangeFlow = repository.observeSessionsInRange(
+            startKey = window.historyStartKey,
+            endKey = window.todayKey,
+        )
+        val recentSessionsFlow = repository.observeRecentSessions(
+            limit = SessionMosaicCalculator.DEFAULT_MAX_TILES,
+        )
 
-        combine(
+        val coreFlow = combine(
             rollupsFlow,
             segmentsFlow,
             hourlyFlow,
             restDaysFlow,
             subjectsFlow,
         ) { rollups, segments, hourly, restDays, subjects ->
-            InsightsObservedData(
-                window = window,
+            InsightsCoreData(
                 rollups = rollups,
                 activeSegments = segments,
                 hourlyRollupsForDay = hourly,
                 restDays = restDays,
                 subjects = subjects,
+            )
+        }
+
+        val contextFlow = combine(
+            dailyCheckInsFlow,
+            sessionsInRangeFlow,
+            recentSessionsFlow,
+        ) { checkIns, sessionsInRange, recentSessions ->
+            InsightsContextData(
+                dailyCheckIns = checkIns,
+                sessionsInRange = sessionsInRange,
+                recentSessions = recentSessions,
+            )
+        }
+
+        combine(coreFlow, contextFlow) { core, ctx ->
+            InsightsObservedData(
+                window = window,
+                rollups = core.rollups,
+                activeSegments = core.activeSegments,
+                hourlyRollupsForDay = core.hourlyRollupsForDay,
+                restDays = core.restDays,
+                subjects = core.subjects,
+                dailyCheckIns = ctx.dailyCheckIns,
+                sessionsInRange = ctx.sessionsInRange,
+                recentSessions = ctx.recentSessions,
             )
         }
     }
@@ -345,6 +408,7 @@ class InsightsViewModel(
         val prefs = window.preferences
 
         val subjectsById = data.subjects.associateBy { it.id }
+        val subjectNameById = data.subjects.associate { it.id to it.name }
         val subjectColorSlotById = data.subjects.associate { it.id to it.colorSlotIndex }
         val activeSubjectFilterId = controls.selectedSubjectId?.takeIf { it in subjectsById }
         val filteredSubject = activeSubjectFilterId?.let { subjectsById[it] }
@@ -444,7 +508,7 @@ class InsightsViewModel(
             restDayKeys = restDayKeys,
         )
 
-        // Rolling 7d/30d Momentum & Rest-Day-bridged streaks anchored at today
+        // Rolling 7d/30d Momentum, Forgiving Streak & Weekly Consistency anchored at today
         val momentum = AnalyticsCalculator.computeMomentum(
             anchorDayKey = todayKey,
             rollups = data.rollups,
@@ -452,6 +516,24 @@ class InsightsViewModel(
             dailyGoalMs = effectiveDailyGoalMs,
             trendWindowDays = 30,
             subjectFilterId = activeSubjectFilterId,
+            graceDaysPerWeek = prefs.forgivingGraceDaysPerWeek,
+            weeklyTargetDays = prefs.weeklyTargetDays,
+        )
+
+        // Zero-AI deterministic Sleep / Energy & Focus Feel correlations
+        val contextCorrelation = ContextCorrelationCalculator.compute(
+            rollups = data.rollups,
+            checkIns = data.dailyCheckIns,
+            sessions = data.sessionsInRange,
+            subjectFilterId = activeSubjectFilterId,
+        )
+
+        // FocusPomo-inspired Living Session Mosaic (up to 60 recent sessions)
+        val mosaicTiles = SessionMosaicCalculator.buildTiles(
+            sessions = data.recentSessions,
+            maxTiles = SessionMosaicCalculator.DEFAULT_MAX_TILES,
+            subjectFilterId = activeSubjectFilterId,
+            newestFirst = true,
         )
 
         // Per-bucket SMA_7 overlay aligned 1:1 with Week/Month chart buckets
@@ -521,7 +603,11 @@ class InsightsViewModel(
             heatmap = heatmap,
             focusQuality = focusQuality,
             momentum = momentum,
+            forgivingGraceDaysPerWeek = prefs.forgivingGraceDaysPerWeek,
+            contextCorrelation = contextCorrelation,
+            mosaicTiles = mosaicTiles,
             dDayPaceReadouts = dDayPaceReadouts,
+            subjectNameById = subjectNameById,
             subjectColorSlotById = subjectColorSlotById,
             isLoaded = true,
         )
