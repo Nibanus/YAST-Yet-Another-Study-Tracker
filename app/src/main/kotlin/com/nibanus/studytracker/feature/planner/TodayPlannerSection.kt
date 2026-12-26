@@ -140,8 +140,8 @@ fun YesterdayUnfinishedTray(
             .clip(shapes.card)
             .background(palette.raised)
             .border(0.5.dp, palette.hairline, shapes.card)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             modifier = Modifier
@@ -354,6 +354,56 @@ fun YesterdayUnfinishedTray(
 }
 
 /**
+ * Whisper-quiet single-row task entry shown on Today when both today's tasks and yesterday's
+ * unfinished tasks are empty, keeping the home screen calm and uncrowded.
+ */
+@Composable
+fun QuietAddTaskRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = StudyTrackerThemeTokens.palette
+    val typography = StudyTrackerThemeTokens.typography
+    val shapes = StudyTrackerThemeTokens.shapes
+    val haptic = LocalHapticEngine.current
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shapes.control)
+            .background(palette.raised.copy(alpha = if (palette.isDark) 0.55f else 0.72f))
+            .border(0.5.dp, palette.hairline, shapes.control)
+            .tactilePressScale(pressedScale = 0.985f)
+            .semantics { contentDescription = "Add a task for today" }
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Add a task for today",
+            ) {
+                haptic.subtleTap()
+                onClick()
+            }
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = null,
+            tint = palette.inkSecondary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = "Add a task for today",
+            style = typography.bodyCompact,
+            color = palette.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
  * Collapsible section header for Today's subject-linked tasks (zero eyebrow above heading).
  */
 @Composable
@@ -473,8 +523,8 @@ fun TodoChecklistRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 6.dp, vertical = 3.dp)
             .clip(shapes.control)
             .background(
                 if (isActiveTodoSession && subjectSlot != null) {
@@ -483,9 +533,9 @@ fun TodoChecklistRow(
                     Color.Transparent
                 },
             )
-            .padding(vertical = 2.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         // 48dp Checkbox hit target
         Box(

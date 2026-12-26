@@ -1,8 +1,6 @@
 package com.nibanus.studytracker.core.designsystem.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -11,21 +9,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -42,8 +40,9 @@ import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
  * Apple-caliber segmented pill selector with a zero-layout-thrash sliding spring indicator
  * ([StudyTrackerMotion.SpringDetent]) and frame-synchronized [HapticEngine.modeDetent] feedback.
  *
- * - Draws both the pill track and sliding active indicator inside `drawBehind` using an
- *   [Animatable] float index so sliding frames execute strictly in the Draw phase at 120Hz.
+ * - Isolates the sliding pill in its own `RenderNode` (`Modifier.graphicsLayer {}`) and caches
+ *   all geometry, strokes, and specular rim [Brush]es in `drawWithCache` so sliding frames
+ *   dirty only this `48.dp` control with zero per-frame allocations and zero label recompositions.
  * - Guarantees a full `>= 48.dp` accessible vertical touch target on every segment while
  *   visually framing a sleek `40.dp` pill track with crisp `0.5.dp` hairline & top-specular rim.
  * - Respects [LocalPrefersReducedMotion] by clamping spring overshoot to a critically damped settle.
@@ -109,58 +108,41 @@ fun SegmentedPillBar(
     val indicatorColor = if (palette.isDark) palette.interactive else palette.raised
     val indicatorBorderTop = palette.specularTopEdge
     val indicatorBorderBottom = palette.hairline
-    val pillClip = RoundedCornerShape(999.dp)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .selectableGroup()
-            .drawBehind {
+            .graphicsLayer {}
+            .drawWithCache {
                 val count = options.size
-                if (count <= 0) return@drawBehind
-
                 val verticalTrackInset = 4.dp.toPx()
                 val trackHeight = (size.height - verticalTrackInset * 2f).coerceAtLeast(24.dp.toPx())
                 val trackTop = (size.height - trackHeight) / 2f
+                val trackSize = Size(size.width, trackHeight)
                 val trackCorner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
                 val strokePx = 0.5.dp.toPx()
-
-                // 1. Sleek 40dp visual pill track centered inside the 48dp accessible hit target.
-                drawRoundRect(
-                    color = trackFill,
-                    topLeft = Offset(0f, trackTop),
-                    size = Size(size.width, trackHeight),
-                    cornerRadius = trackCorner,
-                )
-                drawRoundRect(
-                    color = trackBorder,
-                    topLeft = Offset(strokePx / 2f, trackTop + strokePx / 2f),
-                    size = Size(
-                        width = (size.width - strokePx).coerceAtLeast(0f),
-                        height = (trackHeight - strokePx).coerceAtLeast(0f),
-                    ),
-                    cornerRadius = trackCorner,
-                    style = Stroke(width = strokePx),
+                val halfStroke = strokePx * 0.5f
+                val hairlineStroke = Stroke(width = strokePx)
+                val trackBorderTopLeft = Offset(halfStroke, trackTop + halfStroke)
+                val trackBorderSize = Size(
+                    width = (size.width - strokePx).coerceAtLeast(0f),
+                    height = (trackHeight - strokePx).coerceAtLeast(0f),
                 )
 
-                // 2. Sliding spring pill indicator drawn in the draw phase (zero layout thrash).
                 val innerPadding = 3.dp.toPx()
                 val usableWidth = (size.width - innerPadding * 2f).coerceAtLeast(0f)
                 val pillHeight = (trackHeight - innerPadding * 2f).coerceAtLeast(0f)
-                val segmentWidth = usableWidth / count
-                val pillLeft = innerPadding + (animatedIndex.value * segmentWidth)
-                    .coerceIn(0f, (usableWidth - segmentWidth).coerceAtLeast(0f))
+                val segmentWidth = if (count > 0) usableWidth / count else 0f
+                val maxPillOffset = (usableWidth - segmentWidth).coerceAtLeast(0f)
                 val pillTop = trackTop + innerPadding
                 val pillCorner = CornerRadius(pillHeight / 2f, pillHeight / 2f)
-
-                drawRoundRect(
-                    color = indicatorColor,
-                    topLeft = Offset(pillLeft, pillTop),
-                    size = Size(segmentWidth, pillHeight),
-                    cornerRadius = pillCorner,
+                val pillSize = Size(segmentWidth, pillHeight)
+                val pillStrokeSize = Size(
+                    width = (segmentWidth - strokePx).coerceAtLeast(0f),
+                    height = (pillHeight - strokePx).coerceAtLeast(0f),
                 )
-
                 val rimBrush = Brush.verticalGradient(
                     0.0f to indicatorBorderTop,
                     0.45f to indicatorBorderBottom,
@@ -168,41 +150,61 @@ fun SegmentedPillBar(
                     startY = pillTop,
                     endY = pillTop + pillHeight,
                 )
-                drawRoundRect(
-                    brush = rimBrush,
-                    topLeft = Offset(pillLeft + strokePx / 2f, pillTop + strokePx / 2f),
-                    size = Size(
-                        width = (segmentWidth - strokePx).coerceAtLeast(0f),
-                        height = (pillHeight - strokePx).coerceAtLeast(0f),
-                    ),
-                    cornerRadius = pillCorner,
-                    style = Stroke(width = strokePx),
-                )
+
+                onDrawBehind {
+                    if (count <= 0) return@onDrawBehind
+
+                    // 1. Sleek 40dp visual pill track centered inside the 48dp accessible hit target.
+                    drawRoundRect(
+                        color = trackFill,
+                        topLeft = Offset(0f, trackTop),
+                        size = trackSize,
+                        cornerRadius = trackCorner,
+                    )
+                    drawRoundRect(
+                        color = trackBorder,
+                        topLeft = trackBorderTopLeft,
+                        size = trackBorderSize,
+                        cornerRadius = trackCorner,
+                        style = hairlineStroke,
+                    )
+
+                    // 2. Sliding spring pill indicator drawn strictly in draw phase (zero allocations).
+                    val pillLeft = innerPadding + (animatedIndex.value * segmentWidth)
+                        .coerceIn(0f, maxPillOffset)
+
+                    drawRoundRect(
+                        color = indicatorColor,
+                        topLeft = Offset(pillLeft, pillTop),
+                        size = pillSize,
+                        cornerRadius = pillCorner,
+                    )
+                    drawRoundRect(
+                        brush = rimBrush,
+                        topLeft = Offset(pillLeft + halfStroke, pillTop + halfStroke),
+                        size = pillStrokeSize,
+                        cornerRadius = pillCorner,
+                        style = hairlineStroke,
+                    )
+                }
             }
             .padding(horizontal = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEachIndexed { index, label ->
             val isSelected = index == clampedSelected
-            val textColor by animateColorAsState(
-                targetValue = when {
-                    !enabled -> palette.inkTertiary
-                    isSelected -> palette.inkPrimary
-                    else -> palette.inkSecondary
-                },
-                animationSpec = tween(
-                    durationMillis = 160,
-                    easing = StudyTrackerMotion.DecelerateEasing,
-                ),
-                label = "segmentedPillTextColor",
-            )
+            val textColor = when {
+                !enabled -> palette.inkTertiary
+                isSelected -> palette.inkPrimary
+                else -> palette.inkSecondary
+            }
             val interactionSource = remember { MutableInteractionSource() }
 
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
-                    .clip(pillClip)
+                    .clip(CircleShape)
                     .semantics {
                         selected = isSelected
                         role = Role.Tab

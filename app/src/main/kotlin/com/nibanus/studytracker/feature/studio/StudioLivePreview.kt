@@ -1,8 +1,6 @@
 package com.nibanus.studytracker.feature.studio
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -54,10 +53,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -67,13 +68,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.nibanus.studytracker.core.designsystem.components.ConicalActivityRing
 import com.nibanus.studytracker.core.designsystem.components.FrostedSurface
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.RollingTabularText
-import com.nibanus.studytracker.core.designsystem.components.rememberStudyTrackerHazeState
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
@@ -87,7 +89,6 @@ import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.theme.ThemeContrastAudit
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
-import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -134,9 +135,9 @@ fun StudioTopToolbar(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = spacing.screenHorizontal, vertical = 4.dp),
+            .padding(start = spacing.screenHorizontal, end = spacing.screenHorizontal, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
             text = "Studio",
@@ -234,13 +235,15 @@ fun StudioTopToolbar(
 }
 
 /**
- * 42% Live Interactive Split-Viewport Preview Stage (`docs/plan/05-ui-ux-craft-upgrade.md` §4.2).
+ * Live Interactive Preview Stage (`docs/plan/05-ui-ux-craft-upgrade.md` §4.2).
  *
  * Hosts a swipeable 3-card [HorizontalPager] (`Today` | `Focus` | `Insights`) rendered inside a
  * live scoped [StudyTrackerTheme] driven directly from [draftSpec] (or [committedSpec] while the
- * user holds "Compare"), plus page dots and a live WCAG 2.1 AA contrast guard badge.
+ * user holds "Compare"), plus a slim single-row strip with page dots, Compare, and WCAG AA badge.
+ *
+ * When [pagerHeight] is specified (portrait phones `< 680.dp`), pins to a sleek ~170dp–176dp
+ * footprint (`140.dp` pager + slim controls row) so ~70%+ of the viewport stays open for editing.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudioLivePreviewStage(
     draftSpec: ThemeSpecV1,
@@ -249,16 +252,14 @@ fun StudioLivePreviewStage(
     preferences: UserPreferences,
     onAutoFixContrast: () -> Unit,
     modifier: Modifier = Modifier,
+    pagerHeight: Dp = Dp.Unspecified,
 ) {
     val outerPalette = StudyTrackerThemeTokens.palette
     val outerTypography = StudyTrackerThemeTokens.typography
     val outerShapes = StudyTrackerThemeTokens.shapes
     val spacing = StudyTrackerThemeTokens.spacing
     val reduceTransparency = StudyTrackerThemeTokens.reduceTransparency
-    val reducedMotion = LocalPrefersReducedMotion.current
     val density = LocalDensity.current
-    val haptic = LocalHapticEngine.current
-    val scope = rememberCoroutineScope()
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { PREVIEW_PAGE_LABELS.size })
     var isComparingOriginal by remember { mutableStateOf(false) }
@@ -270,19 +271,28 @@ fun StudioLivePreviewStage(
     val previewCardDensity = remember(density) {
         Density(density = density.density, fontScale = density.fontScale.coerceAtMost(1.15f))
     }
+    val isCompactCard = pagerHeight.isSpecified && pagerHeight < 176.dp
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer()
             .padding(horizontal = spacing.screenHorizontal),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Scoped live theme pager (fills available height of the viewport stage)
-        Box(
-            modifier = Modifier
+        // Scoped live theme pager — NEVER reads pagerState.currentPage here so swiping
+        // preview cards never recomposes StudyTrackerTheme or MaterialTheme mid-fling!
+        val pagerContainerModifier = if (pagerHeight.isSpecified) {
+            Modifier
                 .fillMaxWidth()
-                .weight(1f),
-        ) {
+                .height(pagerHeight)
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        }
+
+        Box(modifier = pagerContainerModifier) {
             CompositionLocalProvider(LocalDensity provides previewCardDensity) {
                 StudyTrackerTheme(
                     darkTheme = activeSpec.isDark,
@@ -299,6 +309,7 @@ fun StudioLivePreviewStage(
                 ) {
                     HorizontalPager(
                         state = pagerState,
+                        beyondViewportPageCount = 2,
                         contentPadding = PaddingValues(horizontal = 2.dp),
                         pageSpacing = 12.dp,
                         modifier = Modifier.fillMaxSize(),
@@ -307,13 +318,15 @@ fun StudioLivePreviewStage(
                             0 -> MiniTodayPreviewCard(
                                 spec = activeSpec,
                                 reduceTransparency = preferences.reduceTransparency,
+                                isCompactCard = isCompactCard,
                             )
                             1 -> MiniFocusPreviewCard(
                                 spec = activeSpec,
                                 preferences = preferences,
+                                isCompactCard = isCompactCard,
                             )
                             else -> MiniInsightsPreviewCard(
-                                spec = activeSpec,
+                                isCompactCard = isCompactCard,
                             )
                         }
                     }
@@ -357,73 +370,50 @@ fun StudioLivePreviewStage(
             }
         }
 
-        // Bottom Preview Overlay Strip (FlowRow prevents 1.3x–1.5x clipping while preserving 1-row fit at 1x)
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 1. Page indicator dots + active page label (>= 48dp accessible touch expansion per dot)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                PREVIEW_PAGE_LABELS.forEachIndexed { index, label ->
-                    val isSelected = pagerState.currentPage == index
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (isSelected) 18.dp else 6.dp,
-                        animationSpec = tween(if (reducedMotion) 0 else 180),
-                        label = "previewDotWidth",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .semantics {
-                                selected = isSelected
-                                contentDescription = "Preview $label card"
-                            }
-                            .clickable(
-                                role = Role.Tab,
-                                onClickLabel = "Show $label preview",
-                            ) {
-                                haptic.subtleTap()
-                                scope.launch {
-                                    if (reducedMotion) {
-                                        pagerState.scrollToPage(index)
-                                    } else {
-                                        pagerState.animateScrollToPage(index)
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 4.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(6.dp)
-                                .width(dotWidth)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isSelected) outerPalette.accent else outerPalette.inkTertiary.copy(alpha = 0.4f),
-                                ),
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(2.dp))
-                Text(
-                    text = PREVIEW_PAGE_LABELS[pagerState.currentPage],
-                    style = outerTypography.caption,
-                    color = outerPalette.inkSecondary,
-                    maxLines = 1,
-                )
-            }
+        // Isolated footer strip: ONLY PreviewPageDotsIndicator reads pagerState.currentPage.
+        StudioPreviewFooterStrip(
+            pagerState = pagerState,
+            isComparingOriginal = isComparingOriginal,
+            onComparingChanged = { isComparingOriginal = it },
+            contrastAudit = contrastAudit,
+            onAutoFixContrast = onAutoFixContrast,
+        )
+    }
+}
 
-            // 2. Press-and-hold "Hold to Compare" tactile pill
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StudioPreviewFooterStrip(
+    pagerState: PagerState,
+    isComparingOriginal: Boolean,
+    onComparingChanged: (Boolean) -> Unit,
+    contrastAudit: ThemeContrastAudit,
+    onAutoFixContrast: () -> Unit,
+) {
+    val outerPalette = StudyTrackerThemeTokens.palette
+    val outerTypography = StudyTrackerThemeTokens.typography
+    val outerShapes = StudyTrackerThemeTokens.shapes
+    val haptic = LocalHapticEngine.current
+
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 1. Isolated page dots + active page label leaf
+        PreviewPageDotsIndicator(pagerState = pagerState)
+
+        // 2. Press-and-hold "Compare" tactile pill + WCAG AA badge grouped cleanly
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Box(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 28.dp)
                     .clip(outerShapes.pill)
                     .background(
                         if (isComparingOriginal) outerPalette.accentContainer else outerPalette.raised,
@@ -439,17 +429,17 @@ fun StudioLivePreviewStage(
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                isComparingOriginal = true
+                                onComparingChanged(true)
                                 haptic.subtleTap()
                                 try {
                                     tryAwaitRelease()
                                 } finally {
-                                    isComparingOriginal = false
+                                    onComparingChanged(false)
                                 }
                             },
                         )
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
@@ -484,6 +474,69 @@ fun StudioLivePreviewStage(
 }
 
 @Composable
+private fun PreviewPageDotsIndicator(
+    pagerState: PagerState,
+) {
+    val outerPalette = StudyTrackerThemeTokens.palette
+    val outerTypography = StudyTrackerThemeTokens.typography
+    val reducedMotion = LocalPrefersReducedMotion.current
+    val haptic = LocalHapticEngine.current
+    val scope = rememberCoroutineScope()
+    val currentPage = pagerState.currentPage
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        PREVIEW_PAGE_LABELS.forEachIndexed { index, label ->
+            val isSelected = currentPage == index
+            val dotWidth = if (isSelected) 16.dp else 6.dp
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 28.dp)
+                    .clip(CircleShape)
+                    .semantics {
+                        selected = isSelected
+                        contentDescription = "Preview $label card"
+                    }
+                    .clickable(
+                        role = Role.Tab,
+                        onClickLabel = "Show $label preview",
+                    ) {
+                        haptic.subtleTap()
+                        scope.launch {
+                            if (reducedMotion) {
+                                pagerState.scrollToPage(index)
+                            } else {
+                                pagerState.animateScrollToPage(index)
+                            }
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(5.dp)
+                        .width(dotWidth)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) outerPalette.accent else outerPalette.inkTertiary.copy(alpha = 0.4f),
+                        ),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = PREVIEW_PAGE_LABELS[currentPage],
+            style = outerTypography.caption,
+            color = outerPalette.inkSecondary,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun ContrastBadgePill(
     contrastAudit: ThemeContrastAudit,
     onAutoFixContrast: () -> Unit,
@@ -496,10 +549,11 @@ private fun ContrastBadgePill(
         val ratioLabel = String.format(Locale.US, "AA %.1f:1", contrastAudit.primaryTextRatio)
         Row(
             modifier = Modifier
+                .heightIn(min = 28.dp)
                 .clip(shapes.pill)
                 .background(palette.positive.copy(alpha = 0.14f))
                 .border(0.5.dp, palette.positive.copy(alpha = 0.35f), shapes.pill)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -523,7 +577,7 @@ private fun ContrastBadgePill(
         ) {
             Row(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 28.dp)
                     .clip(shapes.pill)
                     .background(palette.warning.copy(alpha = 0.16f))
                     .border(0.5.dp, palette.warning.copy(alpha = 0.45f), shapes.pill)
@@ -533,7 +587,7 @@ private fun ContrastBadgePill(
                         onClickLabel = "Auto-fix contrast warnings",
                         onClick = onAutoFixContrast,
                     )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -562,34 +616,34 @@ private fun ContrastBadgePill(
 
 /**
  * Preview Card 1 (`Today`): Mini hero total (`tnum`), mini [ConicalActivityRing],
- * 2 OKLCH subject rows, and a live miniature floating [FrostedSurface] capsule (`<= 20.dp` blur).
+ * OKLCH subject preview row(s), and a zero-offscreen Satin Glass miniature capsule.
  */
 @Composable
 private fun MiniTodayPreviewCard(
     spec: ThemeSpecV1,
     reduceTransparency: Boolean,
+    isCompactCard: Boolean,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
     val slot0 = StudyTrackerThemeTokens.subjectColorFor(0)
     val slot1 = StudyTrackerThemeTokens.subjectColorFor(1)
-    val previewHazeState = rememberStudyTrackerHazeState(reduceTransparency = reduceTransparency)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer()
             .clip(shapes.card)
             .background(palette.ground)
             .border(0.75.dp, palette.specularTopEdge, shapes.card),
     ) {
-        // Underlying miniature Today content feeding local Haze backdrop for the mini capsule ONLY
+        // Underlying miniature Today content (zero nested hazeSource & zero BoxWithConstraints overhead)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = previewHazeState)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 14.dp, vertical = if (isCompactCard) 10.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactCard) 6.dp else 8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -607,8 +661,8 @@ private fun MiniTodayPreviewCard(
                     RollingTabularText(
                         textProvider = { "04:32:18" },
                         style = typography.todayHeroTimer.copy(
-                            fontSize = 26.sp,
-                            lineHeight = 30.sp,
+                            fontSize = if (isCompactCard) 22.sp else 26.sp,
+                            lineHeight = if (isCompactCard) 26.sp else 30.sp,
                         ),
                         color = palette.inkPrimary,
                         dimTrailingSeconds = true,
@@ -617,8 +671,8 @@ private fun MiniTodayPreviewCard(
 
                 ConicalActivityRing(
                     progress = 0.78f,
-                    size = 38.dp,
-                    strokeWidth = 4.dp,
+                    size = if (isCompactCard) 34.dp else 38.dp,
+                    strokeWidth = 3.5.dp,
                     startColor = palette.accent,
                     animateOnEntry = false,
                 ) {
@@ -630,14 +684,14 @@ private fun MiniTodayPreviewCard(
                 }
             }
 
-            // Miniature inset squircle grouped subject card
+            // Miniature inset grouped subject card
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(shapes.control)
                     .background(palette.raised)
                     .border(0.5.dp, palette.hairline, shapes.control)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = if (isCompactCard) 5.dp else 6.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 MiniSubjectRow(
@@ -645,27 +699,30 @@ private fun MiniTodayPreviewCard(
                     duration = "02:18:10",
                     dotColor = slot0.accent,
                 )
-                HairlineDivider()
-                MiniSubjectRow(
-                    name = "Organic Chem",
-                    duration = "01:44:08",
-                    dotColor = slot1.accent,
-                )
+                if (!isCompactCard) {
+                    HairlineDivider()
+                    MiniSubjectRow(
+                        name = "Organic Chem",
+                        duration = "01:44:08",
+                        dotColor = slot1.accent,
+                    )
+                }
             }
         }
 
-        // Miniature Floating Chronometer Capsule (ONLY live frosted preview surface, <= 20dp blur)
+        // Miniature Floating Chronometer Capsule (Satin Translucent Glass, zero offscreen haze/shadow)
         FrostedSurface(
-            hazeState = previewHazeState,
+            hazeState = null,
             shape = shapes.capsule,
             blurRadius = spec.effectiveBlurRadiusDp.dp,
             reduceTransparency = reduceTransparency,
             ambientGlowColor = slot0.glow,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .height(38.dp),
+                .padding(horizontal = 12.dp, vertical = if (isCompactCard) 8.dp else 10.dp)
+                .height(if (isCompactCard) 32.dp else 38.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -680,13 +737,13 @@ private fun MiniTodayPreviewCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
                             .background(slot0.accent),
                     )
                     Text(
                         text = "Algorithms",
-                        style = typography.label.copy(fontSize = 12.sp),
+                        style = typography.label.copy(fontSize = 11.sp),
                         color = palette.inkPrimary,
                         maxLines = 1,
                     )
@@ -698,12 +755,12 @@ private fun MiniTodayPreviewCard(
                 ) {
                     Text(
                         text = "00:42:18",
-                        style = typography.capsuleTimer.copy(fontSize = 13.sp),
+                        style = typography.capsuleTimer.copy(fontSize = 12.sp),
                         color = palette.inkPrimary,
                     )
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(20.dp)
                             .clip(CircleShape)
                             .background(palette.accent),
                         contentAlignment = Alignment.Center,
@@ -712,7 +769,7 @@ private fun MiniTodayPreviewCard(
                             imageVector = Icons.Rounded.Pause,
                             contentDescription = null,
                             tint = palette.onAccent,
-                            modifier = Modifier.size(13.dp),
+                            modifier = Modifier.size(12.dp),
                         )
                     }
                 }
@@ -768,6 +825,7 @@ private fun MiniSubjectRow(
 private fun MiniFocusPreviewCard(
     spec: ThemeSpecV1,
     preferences: UserPreferences,
+    isCompactCard: Boolean,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
@@ -777,21 +835,24 @@ private fun MiniFocusPreviewCard(
 
     val isCalmOled = activeFace == TimerFaceId.CALM_OLED_DIM
     val stageBackground = if (isCalmOled) palette.pureOledBlack else palette.ground
+    val heroClockSize = if (isCompactCard) 32.sp else 40.sp
+    val heroClockLine = if (isCompactCard) 36.sp else 44.sp
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer()
             .clip(shapes.card)
             .background(stageBackground)
             .border(0.75.dp, palette.specularTopEdge, shapes.card)
-            .padding(14.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         when (activeFace) {
             TimerFaceId.SWISS_MINIMALIST -> {
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactCard) 4.dp else 6.dp),
                 ) {
                     Row(
                         modifier = Modifier
@@ -817,8 +878,8 @@ private fun MiniFocusPreviewCard(
                     RollingTabularText(
                         textProvider = { "01:14:28" },
                         style = typography.focusHeroTimer.copy(
-                            fontSize = 40.sp,
-                            lineHeight = 44.sp,
+                            fontSize = heroClockSize,
+                            lineHeight = heroClockLine,
                         ),
                         color = palette.inkPrimary,
                         dimTrailingSeconds = true,
@@ -851,45 +912,66 @@ private fun MiniFocusPreviewCard(
             }
 
             TimerFaceId.CHRONOMETER_RING -> {
+                val bezelSize = if (isCompactCard) 104.dp else 124.dp
+                val ringSize = if (isCompactCard) 86.dp else 104.dp
                 Box(
                     modifier = Modifier.align(Alignment.Center),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Subtle 60-tick horology bezel
-                    Canvas(modifier = Modifier.size(124.dp)) {
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
-                        val outerR = size.minDimension / 2f
-                        for (i in 0 until 60) {
-                            val angleRad = ((i * 6f) - 90f) * (PI / 180.0)
-                            val isMajor = i % 5 == 0
-                            val tickLen = if (isMajor) 6.dp.toPx() else 3.dp.toPx()
-                            val innerR = outerR - tickLen
-                            val active = i <= 40
-                            drawLine(
-                                color = if (active) {
-                                    palette.accent.copy(alpha = if (isMajor) 0.9f else 0.45f)
-                                } else {
-                                    palette.inkTertiary.copy(alpha = 0.28f)
-                                },
-                                start = Offset(
-                                    cx + (innerR * cos(angleRad)).toFloat(),
-                                    cy + (innerR * sin(angleRad)).toFloat(),
-                                ),
-                                end = Offset(
-                                    cx + (outerR * cos(angleRad)).toFloat(),
-                                    cy + (outerR * sin(angleRad)).toFloat(),
-                                ),
-                                strokeWidth = if (isMajor) 1.5.dp.toPx() else 0.8.dp.toPx(),
-                                cap = StrokeCap.Round,
-                            )
-                        }
-                    }
+                    // Subtle 60-tick horology bezel cached with drawWithCache
+                    Box(
+                        modifier = Modifier
+                            .size(bezelSize)
+                            .drawWithCache {
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                val outerR = size.minDimension / 2f
+                                val majorLen = 5.dp.toPx()
+                                val minorLen = 2.5.dp.toPx()
+                                val majorStroke = 1.5.dp.toPx()
+                                val minorStroke = 0.8.dp.toPx()
+                                val activeMajor = palette.accent.copy(alpha = 0.9f)
+                                val activeMinor = palette.accent.copy(alpha = 0.45f)
+                                val idleColor = palette.inkTertiary.copy(alpha = 0.28f)
+                                val starts = Array(60) { i ->
+                                    val angleRad = ((i * 6f) - 90f) * (PI / 180.0)
+                                    val innerR = outerR - if (i % 5 == 0) majorLen else minorLen
+                                    Offset(
+                                        cx + (innerR * cos(angleRad)).toFloat(),
+                                        cy + (innerR * sin(angleRad)).toFloat(),
+                                    )
+                                }
+                                val ends = Array(60) { i ->
+                                    val angleRad = ((i * 6f) - 90f) * (PI / 180.0)
+                                    Offset(
+                                        cx + (outerR * cos(angleRad)).toFloat(),
+                                        cy + (outerR * sin(angleRad)).toFloat(),
+                                    )
+                                }
+                                onDrawBehind {
+                                    for (i in 0 until 60) {
+                                        val isMajor = i % 5 == 0
+                                        val active = i <= 40
+                                        drawLine(
+                                            color = if (active) {
+                                                if (isMajor) activeMajor else activeMinor
+                                            } else {
+                                                idleColor
+                                            },
+                                            start = starts[i],
+                                            end = ends[i],
+                                            strokeWidth = if (isMajor) majorStroke else minorStroke,
+                                            cap = StrokeCap.Round,
+                                        )
+                                    }
+                                }
+                            },
+                    )
 
                     ConicalActivityRing(
                         progress = 0.68f,
-                        size = 104.dp,
-                        strokeWidth = 6.dp,
+                        size = ringSize,
+                        strokeWidth = 5.5.dp,
                         startColor = palette.accent,
                         animateOnEntry = false,
                     ) {
@@ -897,14 +979,14 @@ private fun MiniFocusPreviewCard(
                             Text(
                                 text = "42:18",
                                 style = typography.focusSecondaryTimer.copy(
-                                    fontSize = 22.sp,
+                                    fontSize = if (isCompactCard) 18.sp else 22.sp,
                                     fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
                                 ),
                                 color = palette.inkPrimary,
                             )
                             Text(
                                 text = "CHRONO",
-                                style = typography.caption.copy(fontSize = 9.sp),
+                                style = typography.caption.copy(fontSize = 8.sp),
                                 color = palette.inkTertiary,
                             )
                         }
@@ -921,7 +1003,7 @@ private fun MiniFocusPreviewCard(
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactCard) 5.dp else 8.dp),
                 ) {
                     Box(
                         modifier = Modifier
@@ -932,8 +1014,8 @@ private fun MiniFocusPreviewCard(
                     Text(
                         text = clockText,
                         style = typography.focusHeroTimer.copy(
-                            fontSize = 40.sp,
-                            lineHeight = 44.sp,
+                            fontSize = heroClockSize,
+                            lineHeight = heroClockLine,
                             fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
                         ),
                         color = dimInk,
@@ -979,7 +1061,7 @@ private fun MiniFocusPreviewCard(
  */
 @Composable
 private fun MiniInsightsPreviewCard(
-    spec: ThemeSpecV1,
+    isCompactCard: Boolean,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
@@ -998,10 +1080,11 @@ private fun MiniInsightsPreviewCard(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer()
             .clip(shapes.card)
             .background(palette.ground)
             .border(0.75.dp, palette.specularTopEdge, shapes.card)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = if (isCompactCard) 10.dp else 12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         // Header metrics
@@ -1018,7 +1101,10 @@ private fun MiniInsightsPreviewCard(
                 )
                 Text(
                     text = "34h 18m",
-                    style = typography.metric.copy(fontSize = 20.sp, lineHeight = 24.sp),
+                    style = typography.metric.copy(
+                        fontSize = if (isCompactCard) 18.sp else 20.sp,
+                        lineHeight = if (isCompactCard) 22.sp else 24.sp,
+                    ),
                     color = palette.inkPrimary,
                 )
             }
@@ -1036,11 +1122,11 @@ private fun MiniInsightsPreviewCard(
             }
         }
 
-        // Stacked squircle bar chart tinted with draft's OKLCH slots
+        // Stacked bar chart tinted with draft's OKLCH slots
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp),
+                .height(if (isCompactCard) 40.dp else 54.dp),
         ) {
             val count = barHeights.size
             val gapPx = 7.dp.toPx()
@@ -1090,7 +1176,7 @@ private fun MiniInsightsPreviewCard(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp),
+                .height(if (isCompactCard) 22.dp else 30.dp),
         ) {
             val rows = heatTiers.size
             val cols = heatTiers[0].size

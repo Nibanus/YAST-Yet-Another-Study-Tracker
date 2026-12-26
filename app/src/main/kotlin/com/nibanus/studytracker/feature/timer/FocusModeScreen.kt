@@ -618,7 +618,7 @@ private fun PortraitFocusLayout(
     val clampedClockDensity = LocalDensity.current.let { d ->
         Density(density = d.density, fontScale = d.fontScale.coerceAtMost(1.15f))
     }
-    val ringBoxSize = minOf(268.dp, availableHeight * 0.38f).coerceAtLeast(184.dp)
+    val ringBoxSize = minOf(276.dp, availableHeight * 0.36f).coerceAtLeast(184.dp)
     val ringDiameter = (ringBoxSize - 28.dp).coerceAtLeast(156.dp)
     val subjectLabel = liveTimerState.subjectName.ifBlank { "Focus" }
 
@@ -626,7 +626,7 @@ private fun PortraitFocusLayout(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -634,7 +634,7 @@ private fun PortraitFocusLayout(
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -676,9 +676,9 @@ private fun PortraitFocusLayout(
                             .clip(shapes.pill)
                             .background(palette.raised)
                             .border(0.5.dp, palette.hairline, shapes.pill)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         PulsingSubjectDot(
                             color = if (liveTimerState.isPaused) palette.warning else subjectAccent,
@@ -724,9 +724,10 @@ private fun PortraitFocusLayout(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -876,9 +877,9 @@ private fun PortraitFocusLayout(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 14.dp),
+                    .padding(top = 12.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Box(
                     modifier = Modifier.height(18.dp),
@@ -898,7 +899,7 @@ private fun PortraitFocusLayout(
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(

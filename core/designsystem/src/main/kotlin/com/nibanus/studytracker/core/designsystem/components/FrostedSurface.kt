@@ -22,6 +22,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
@@ -50,10 +51,10 @@ val DefaultFrostedBlurRadius: Dp = 18.dp
  */
 @Immutable
 enum class FrostedRenderTier {
-    /** Tier A: Native Android 12+ GPU RenderEffect blur (`<= 20.dp`). */
+    /** Tier A: Native Android 12+ GPU RenderEffect blur (`<= 20.dp`, opt-in). */
     GPU_FROSTED,
 
-    /** Tier B: Zero-blur translucent scrim (Power Save Mode, Low-RAM device, or `0.dp` blur). */
+    /** Tier B: Zero-jank Satin Translucent Glass (default on Android Skia OpenGL, Power Save, Low-RAM, or `0.dp` blur). */
     TRANSLUCENT_FALLBACK,
 
     /** Tier C: `100%` opaque surface with high-contrast outline (`reduceTransparency = true`). */
@@ -88,6 +89,28 @@ fun resolveFrostedRenderTier(
 }
 
 /**
+ * Resolves the active render tier for [FrostedSurface], taking the default-off
+ * [enableLiveBackdropBlur] gate and [hasHazeState] availability into account.
+ */
+fun resolveEffectiveFrostedTier(
+    requestedBlurDp: Float,
+    isPowerSaveMode: Boolean,
+    isLowRamDevice: Boolean,
+    reduceTransparency: Boolean,
+    enableLiveBackdropBlur: Boolean = false,
+    hasHazeState: Boolean = true,
+): FrostedRenderTier = when {
+    reduceTransparency -> FrostedRenderTier.OPAQUE_REDUCED_TRANSPARENCY
+    !enableLiveBackdropBlur || !hasHazeState -> FrostedRenderTier.TRANSLUCENT_FALLBACK
+    else -> resolveFrostedRenderTier(
+        requestedBlurDp = requestedBlurDp,
+        isPowerSaveMode = isPowerSaveMode,
+        isLowRamDevice = isLowRamDevice,
+        reduceTransparency = false,
+    )
+}
+
+/**
  * Returns the exact effective blur radius in `dp` (`0f` whenever fallback or reduce-transparency
  * is active, otherwise strictly `<= 20f`).
  */
@@ -111,6 +134,21 @@ fun resolveEffectiveBlurDp(
 }
 
 /**
+ * Resolves the shadow elevation for [FrostedSurface].
+ *
+ * Defaults to `0.dp` so Skia OpenGL skips expensive RenderNode shadow geometry/blur passes on
+ * floating chrome; callers may still opt into an explicit elevation if needed.
+ */
+fun resolveFrostedShadowElevation(
+    effectiveTier: FrostedRenderTier,
+    shadowElevation: Dp = Dp.Unspecified,
+): Dp = when {
+    effectiveTier == FrostedRenderTier.OPAQUE_REDUCED_TRANSPARENCY -> 0.dp
+    shadowElevation.isSpecified -> shadowElevation.coerceAtLeast(0.dp)
+    else -> 0.dp
+}
+
+/**
  * Snapshot of hardware/power signals governing whether live GPU backdrop blur is permitted.
  */
 @Immutable
@@ -126,14 +164,22 @@ data class DeviceBlurCapability(
 val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 /**
- * Remembers a [HazeState] synced to live device blur capability (Power Save & Low-RAM).
+ * Remembers a [HazeState] synced to [enableLiveBackdropBlur] and live device blur capability.
+ *
+ * Defaults [enableLiveBackdropBlur] to `false` so Skia OpenGL avoids expensive per-frame
+ * offscreen RenderTarget captures and 50px Gaussian `RenderEffect` passes by default.
  */
 @Composable
 fun rememberStudyTrackerHazeState(
     reduceTransparency: Boolean = StudyTrackerThemeTokens.reduceTransparency,
+    enableLiveBackdropBlur: Boolean = false,
 ): HazeState {
-    val capability = rememberDeviceBlurCapability()
-    val blurAllowed = !reduceTransparency && !capability.isPowerSaveMode && !capability.isLowRamDevice
+    val blurAllowed = if (!enableLiveBackdropBlur || reduceTransparency) {
+        false
+    } else {
+        val capability = rememberDeviceBlurCapability()
+        !capability.isPowerSaveMode && !capability.isLowRamDevice
+    }
     return rememberHazeState(blurEnabled = blurAllowed)
 }
 
@@ -193,9 +239,17 @@ fun rememberDeviceBlurCapability(): DeviceBlurCapability {
 }
 
 /**
- * Bounded frosted-glass container wrapping Haze `1.7.2` with a hard **`20.dp` blur ceiling**,
- * crisp `0.5.dp` hairline border + top specular highlight, and automatic zero-blur fallback
- * under Android Power Save Mode, Low-RAM devices, or Reduce Transparency.
+ * Bounded floating chrome surface delivering zero-jank **Apple-grade Satin Translucent Glass**
+ * by default (`enableLiveBackdropBlur = false`), with optional Haze `1.7.2` live GPU backdrop
+ * blur strictly capped at `<= 20.dp` when explicitly opted in.
+ *
+ * ## Zero-Jank Satin Glass Default (Skia OpenGL Hardware Fast Path)
+ * When [enableLiveBackdropBlur] is `false` (default):
+ * - Renders `surfaceColor` at crisp translucent density (`90%` dark / `95%` light),
+ * - Layers a subtle vertical satin sheen (`Brush.verticalGradient`),
+ * - Traces a crisp `0.5.dp` top-left specular hairline (`opticalSpecularRim`),
+ * - Casts a native hardware `RoundedCornerShape` shadow — **ZERO `hazeEffect` and ZERO
+ *   offscreen RenderTarget capture**.
  *
  * ## Strict Placement Contract (03-design-system-ux.md §2.4 & 04-analytics-themes.md §2.2.1)
  * **RESERVED EXCLUSIVELY FOR THE 3 BOUNDED FLOATING CHROME SURFACES:**
@@ -203,15 +257,11 @@ fun rememberDeviceBlurCapability(): DeviceBlurCapability {
  * 2. **Bottom Navigation Bar / Floating Navigation Rail Dock**
  * 3. **Floating Chart Inspection Tooltip**
  *
- * **NEVER** use [FrostedSurface] on scrolling cards inside `LazyColumn`, subject rows, or
- * modal bottom sheets — those must render on crisp opaque/tonal surfaces (`palette.raised` /
- * `palette.elevated`) with `0.5.dp` hairlines to preserve locked 120Hz frame budgets and
- * avoid stacked translucency artifacts.
- *
- * @param hazeState Backdrop [HazeState] wired via `Modifier.hazeSource(hazeState)` on the
- *   underlying content layer. If `null`, degrades cleanly to Tier B / Tier C fallback.
- * @param blurRadius Desired GPU blur radius; strictly clamped to `<= 20.dp` (`[0.dp, 20.dp]`).
+ * @param hazeState Optional backdrop [HazeState]; only attached when [enableLiveBackdropBlur] is `true`.
+ * @param blurRadius Desired GPU blur radius when live blur is enabled; strictly clamped to `[0.dp, 20.dp]`.
  * @param reduceTransparency Overrides [StudyTrackerThemeTokens.reduceTransparency] when needed.
+ * @param enableSurfaceGrain Opt-in static AGSL film grain (`false` by default to eliminate per-pixel `sin()` cost).
+ * @param enableLiveBackdropBlur Opt-in live Haze `RenderEffect` blur (`false` by default for 120Hz zero-jank performance).
  */
 @Composable
 fun FrostedSurface(
@@ -224,31 +274,38 @@ fun FrostedSurface(
     specularTopColor: Color = StudyTrackerThemeTokens.palette.specularTopEdge,
     reduceTransparency: Boolean = StudyTrackerThemeTokens.reduceTransparency,
     ambientGlowColor: Color = Color.Transparent,
-    enableSurfaceGrain: Boolean = true,
+    enableSurfaceGrain: Boolean = false,
     shadowElevation: Dp = Dp.Unspecified,
+    enableLiveBackdropBlur: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
-    val capability = rememberDeviceBlurCapability()
     val clampedBlur = clampFrostedBlurRadius(blurRadius)
-    val requestedTier = resolveFrostedRenderTier(
-        requestedBlurDp = clampedBlur.value,
-        isPowerSaveMode = capability.isPowerSaveMode,
-        isLowRamDevice = capability.isLowRamDevice,
-        reduceTransparency = reduceTransparency,
-    )
-    val effectiveTier = if (hazeState == null && requestedTier == FrostedRenderTier.GPU_FROSTED) {
-        FrostedRenderTier.TRANSLUCENT_FALLBACK
+    val effectiveTier = if (!enableLiveBackdropBlur || reduceTransparency || hazeState == null) {
+        resolveEffectiveFrostedTier(
+            requestedBlurDp = clampedBlur.value,
+            isPowerSaveMode = false,
+            isLowRamDevice = false,
+            reduceTransparency = reduceTransparency,
+            enableLiveBackdropBlur = enableLiveBackdropBlur,
+            hasHazeState = hazeState != null,
+        )
     } else {
-        requestedTier
+        val capability = rememberDeviceBlurCapability()
+        resolveEffectiveFrostedTier(
+            requestedBlurDp = clampedBlur.value,
+            isPowerSaveMode = capability.isPowerSaveMode,
+            isLowRamDevice = capability.isLowRamDevice,
+            reduceTransparency = false,
+            enableLiveBackdropBlur = true,
+            hasHazeState = true,
+        )
     }
 
-    val resolvedShadowElevation = when {
-        effectiveTier == FrostedRenderTier.OPAQUE_REDUCED_TRANSPARENCY -> 0.dp
-        shadowElevation.isSpecified -> shadowElevation.coerceAtLeast(0.dp)
-        palette.isDark -> 4.dp
-        else -> 10.dp
-    }
+    val resolvedShadowElevation = resolveFrostedShadowElevation(
+        effectiveTier = effectiveTier,
+        shadowElevation = shadowElevation,
+    )
     val shadowModifier = if (resolvedShadowElevation > 0.dp) {
         Modifier.shadow(
             elevation = resolvedShadowElevation,
@@ -260,19 +317,34 @@ fun FrostedSurface(
     } else {
         Modifier
     }
+    val resolvedBorderColor = if (!palette.isDark && resolvedShadowElevation == 0.dp) {
+        borderColor.copy(alpha = (borderColor.alpha * 1.45f).coerceAtMost(0.22f))
+    } else {
+        borderColor
+    }
 
     val surfaceModifier = when (effectiveTier) {
         FrostedRenderTier.GPU_FROSTED -> {
             val activeTintAlpha = if (palette.isDark) 0.68f else 0.76f
-            val fallbackTintAlpha = if (palette.isDark) 0.90f else 0.93f
-            val style = remember(surfaceColor, clampedBlur, activeTintAlpha, fallbackTintAlpha) {
+            val fallbackTintAlpha = if (palette.isDark) 0.90f else 0.95f
+            val noiseFactor = if (enableSurfaceGrain) 0.02f else 0f
+            val style = remember(surfaceColor, clampedBlur, activeTintAlpha, fallbackTintAlpha, noiseFactor) {
                 HazeStyle(
                     backgroundColor = surfaceColor,
                     tint = HazeTint(color = surfaceColor.copy(alpha = activeTintAlpha)),
                     blurRadius = clampedBlur,
-                    noiseFactor = 0.02f,
+                    noiseFactor = noiseFactor,
                     fallbackTint = HazeTint(color = surfaceColor.copy(alpha = fallbackTintAlpha)),
                 )
+            }
+            val grainModifier = if (enableSurfaceGrain) {
+                Modifier.subtleSurfaceGrain(
+                    opacity = if (palette.isDark) 0.020f else 0.014f,
+                    enabled = true,
+                    reduceTransparency = false,
+                )
+            } else {
+                Modifier
             }
             Modifier
                 .then(shadowModifier)
@@ -281,31 +353,43 @@ fun FrostedSurface(
                     blurEnabled = true
                     this.blurRadius = clampedBlur
                 }
-                .subtleSurfaceGrain(
-                    opacity = if (palette.isDark) 0.020f else 0.014f,
-                    enabled = enableSurfaceGrain,
-                    reduceTransparency = false,
-                )
+                .then(grainModifier)
                 .opticalSpecularRim(
                     shape = shape,
                     borderWidth = 0.5.dp,
                     highlightColor = specularTopColor,
-                    borderColor = borderColor,
+                    borderColor = resolvedBorderColor,
                     ambientGlowColor = ambientGlowColor,
                 )
         }
 
         FrostedRenderTier.TRANSLUCENT_FALLBACK -> {
-            val fallbackAlpha = if (palette.isDark) 0.90f else 0.93f
+            val satinAlpha = if (palette.isDark) 0.90f else 0.95f
+            val satinSheenBrush = remember(palette.isDark) {
+                if (palette.isDark) {
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.06f),
+                        0.45f to Color.White.copy(alpha = 0.015f),
+                        1.0f to Color.Black.copy(alpha = 0.06f),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.52f),
+                        0.48f to Color.White.copy(alpha = 0.10f),
+                        1.0f to Color.Transparent,
+                    )
+                }
+            }
             Modifier
                 .then(shadowModifier)
                 .clip(shape)
-                .background(color = surfaceColor.copy(alpha = fallbackAlpha), shape = shape)
+                .background(color = surfaceColor.copy(alpha = satinAlpha), shape = shape)
+                .background(brush = satinSheenBrush, shape = shape)
                 .opticalSpecularRim(
                     shape = shape,
                     borderWidth = 0.5.dp,
                     highlightColor = specularTopColor,
-                    borderColor = borderColor,
+                    borderColor = resolvedBorderColor,
                     ambientGlowColor = ambientGlowColor,
                 )
         }

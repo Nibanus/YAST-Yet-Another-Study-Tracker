@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -111,7 +113,7 @@ fun StudioEditorTabBar(
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = spacing.screenHorizontal, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StudioEditorTab.entries.forEach { tab ->
@@ -171,8 +173,7 @@ fun StudioEditorTabBar(
 // TAB 1: PRESETS (6 Curated Starter Themes + Custom Themes + Share/Import Hub)
 // =============================================================================
 
-@Composable
-fun PresetsEditorTab(
+fun LazyListScope.presetsEditorItems(
     starterThemes: List<ThemeSpecV1>,
     customThemes: List<ThemeSpecV1>,
     draftSpec: ThemeSpecV1,
@@ -187,214 +188,223 @@ fun PresetsEditorTab(
     onImportThemeJson: () -> Unit,
     onDismissImportFeedback: () -> Unit,
 ) {
-    val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
-    val shapes = StudyTrackerThemeTokens.shapes
-    val haptic = LocalHapticEngine.current
+    // 1. Curated 6 Starter Themes (virtualized 2-column visual swatch rows)
+    item(key = "presets_starter_header") {
+        Text(
+            text = "CURATED STARTER THEMES",
+            style = StudyTrackerThemeTokens.typography.caption,
+            color = StudyTrackerThemeTokens.palette.inkTertiary,
+        )
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        // 1. Curated 6 Starter Themes (2-column visual G2 squircle swatch grid)
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "CURATED STARTER THEMES",
-                style = typography.caption,
-                color = palette.inkTertiary,
-            )
-
-            val rows = remember(starterThemes) { starterThemes.chunked(2) }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                rows.forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        pair.forEach { starter ->
-                            val isSelected = draftSpec.id == starter.id
-                            StarterThemeSwatchCard(
-                                spec = starter,
-                                isSelected = isSelected,
-                                onClick = {
-                                    haptic.modeDetent()
-                                    onSelectStarterTheme(starter)
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Saved Custom Themes (with delete action)
-        if (customThemes.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "SAVED CUSTOM THEMES",
-                    style = typography.caption,
-                    color = palette.inkTertiary,
+    val starterRows = starterThemes.chunked(2)
+    items(
+        items = starterRows,
+        key = { pair -> "presets_starter_row_${pair.first().id}" },
+    ) { pair ->
+        val haptic = LocalHapticEngine.current
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            pair.forEach { starter ->
+                val isSelected = draftSpec.id == starter.id
+                StarterThemeSwatchCard(
+                    spec = starter,
+                    isSelected = isSelected,
+                    onClick = {
+                        haptic.modeDetent()
+                        onSelectStarterTheme(starter)
+                    },
+                    modifier = Modifier.weight(1f),
                 )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(shapes.card)
-                        .background(palette.raised)
-                        .border(0.5.dp, palette.hairline, shapes.card),
-                ) {
-                    customThemes.forEachIndexed { idx, custom ->
-                        if (idx > 0) HairlineDivider(startIndent = 56.dp)
-                        val isSelected = draftSpec.id == custom.id
-                        CustomThemeSavedRow(
-                            spec = custom,
-                            isSelected = isSelected,
-                            onSelect = {
-                                haptic.modeDetent()
-                                onSelectCustomTheme(custom)
-                            },
-                            onDelete = {
-                                haptic.subtleTap()
-                                onRequestDeleteCustomTheme(custom)
-                            },
-                        )
-                    }
-                }
+            }
+            if (pair.size == 1) {
+                Spacer(modifier = Modifier.weight(1f))
             }
         }
+    }
 
-        // 3. Share & Import Card (MOT1: + .mottheme.json via SAF)
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // 2. Saved Custom Themes (with delete action)
+    if (customThemes.isNotEmpty()) {
+        item(key = "presets_custom_header") {
             Text(
-                text = "SHARE & IMPORT THEME",
-                style = typography.caption,
-                color = palette.inkTertiary,
+                text = "SAVED CUSTOM THEMES",
+                style = StudyTrackerThemeTokens.typography.caption,
+                color = StudyTrackerThemeTokens.palette.inkTertiary,
+                modifier = Modifier.padding(top = 8.dp),
             )
+        }
 
+        item(key = "presets_custom_card") {
+            val palette = StudyTrackerThemeTokens.palette
+            val shapes = StudyTrackerThemeTokens.shapes
+            val haptic = LocalHapticEngine.current
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(shapes.card)
                     .background(palette.raised)
-                    .border(0.5.dp, palette.hairline, shapes.card)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .border(0.5.dp, palette.hairline, shapes.card),
             ) {
-                Text(
-                    text = "Themes are pure declarative JSON or compact MOT1: text codes — zero remote assets or scripts.",
-                    style = typography.bodyCompact,
-                    color = palette.inkSecondary,
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ShareActionPill(
-                        icon = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        label = if (copiedFeedback) "Copied MOT1:" else "Copy MOT1:",
-                        highlighted = copiedFeedback,
-                        onClick = {
+                customThemes.forEachIndexed { idx, custom ->
+                    if (idx > 0) HairlineDivider(startIndent = 56.dp)
+                    val isSelected = draftSpec.id == custom.id
+                    CustomThemeSavedRow(
+                        spec = custom,
+                        isSelected = isSelected,
+                        onSelect = {
                             haptic.modeDetent()
-                            onCopyShareCode()
+                            onSelectCustomTheme(custom)
                         },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ShareActionPill(
-                        icon = Icons.Rounded.ContentPaste,
-                        label = "Paste Code",
-                        highlighted = false,
-                        onClick = {
+                        onDelete = {
                             haptic.subtleTap()
-                            onOpenPasteDialog()
+                            onRequestDeleteCustomTheme(custom)
                         },
-                        modifier = Modifier.weight(1f),
                     )
                 }
+            }
+        }
+    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ShareActionPill(
-                        icon = Icons.Rounded.FileUpload,
-                        label = "Export JSON",
-                        highlighted = false,
-                        onClick = {
-                            haptic.subtleTap()
-                            onExportThemeJson()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ShareActionPill(
-                        icon = Icons.Rounded.FileDownload,
-                        label = "Import JSON",
-                        highlighted = false,
-                        onClick = {
-                            haptic.subtleTap()
-                            onImportThemeJson()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+    // 3. Share & Import Card (MOT1: + .mottheme.json via SAF)
+    item(key = "presets_share_header") {
+        Text(
+            text = "SHARE & IMPORT THEME",
+            style = StudyTrackerThemeTokens.typography.caption,
+            color = StudyTrackerThemeTokens.palette.inkTertiary,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
 
-                AnimatedVisibility(visible = lastImportResult != null) {
-                    when (val feedback = lastImportResult) {
-                        is ThemeImportResult.Success -> {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(shapes.control)
-                                    .background(palette.positive.copy(alpha = 0.14f))
-                                    .border(0.5.dp, palette.positive.copy(alpha = 0.35f), shapes.control)
-                                    .clickable(onClick = onDismissImportFeedback)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = palette.positive,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "Loaded \"${feedback.theme.name}\" into preview. Tap Apply to save.",
-                                    style = typography.bodyCompact,
-                                    color = palette.inkPrimary,
-                                )
-                            }
+    item(key = "presets_share_card") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val shapes = StudyTrackerThemeTokens.shapes
+        val haptic = LocalHapticEngine.current
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shapes.card)
+                .background(palette.raised)
+                .border(0.5.dp, palette.hairline, shapes.card)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Themes are pure declarative JSON or compact MOT1: text codes — zero remote assets or scripts.",
+                style = typography.bodyCompact,
+                color = palette.inkSecondary,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ShareActionPill(
+                    icon = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    label = if (copiedFeedback) "Copied MOT1:" else "Copy MOT1:",
+                    highlighted = copiedFeedback,
+                    onClick = {
+                        haptic.modeDetent()
+                        onCopyShareCode()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                ShareActionPill(
+                    icon = Icons.Rounded.ContentPaste,
+                    label = "Paste Code",
+                    highlighted = false,
+                    onClick = {
+                        haptic.subtleTap()
+                        onOpenPasteDialog()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ShareActionPill(
+                    icon = Icons.Rounded.FileUpload,
+                    label = "Export JSON",
+                    highlighted = false,
+                    onClick = {
+                        haptic.subtleTap()
+                        onExportThemeJson()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                ShareActionPill(
+                    icon = Icons.Rounded.FileDownload,
+                    label = "Import JSON",
+                    highlighted = false,
+                    onClick = {
+                        haptic.subtleTap()
+                        onImportThemeJson()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            AnimatedVisibility(visible = lastImportResult != null) {
+                when (val feedback = lastImportResult) {
+                    is ThemeImportResult.Success -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shapes.control)
+                                .background(palette.positive.copy(alpha = 0.14f))
+                                .border(0.5.dp, palette.positive.copy(alpha = 0.35f), shapes.control)
+                                .clickable(onClick = onDismissImportFeedback)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = palette.positive,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Loaded \"${feedback.theme.name}\" into preview. Tap Apply to save.",
+                                style = typography.bodyCompact,
+                                color = palette.inkPrimary,
+                            )
                         }
-
-                        is ThemeImportResult.Error -> {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(shapes.control)
-                                    .background(palette.danger.copy(alpha = 0.14f))
-                                    .border(0.5.dp, palette.danger.copy(alpha = 0.38f), shapes.control)
-                                    .clickable(onClick = onDismissImportFeedback)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
-                                    contentDescription = null,
-                                    tint = palette.danger,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = feedback.message,
-                                    style = typography.bodyCompact,
-                                    color = palette.inkPrimary,
-                                )
-                            }
-                        }
-
-                        null -> Unit
                     }
+
+                    is ThemeImportResult.Error -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shapes.control)
+                                .background(palette.danger.copy(alpha = 0.14f))
+                                .border(0.5.dp, palette.danger.copy(alpha = 0.38f), shapes.control)
+                                .clickable(onClick = onDismissImportFeedback)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = palette.danger,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = feedback.message,
+                                style = typography.bodyCompact,
+                                color = palette.inkPrimary,
+                            )
+                        }
+                    }
+
+                    null -> Unit
                 }
             }
         }
@@ -425,8 +435,8 @@ private fun StarterThemeSwatchCard(
             )
             .tactilePressScale(pressedScale = 0.97f)
             .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Miniature visual swatch frame
         Box(
@@ -638,8 +648,7 @@ private fun ShareActionPill(
 // TAB 2: SURFACES (Appearance, Pure OLED, Frosted Blur Slider, Corners, Density)
 // =============================================================================
 
-@Composable
-fun SurfacesEditorTab(
+fun LazyListScope.surfacesEditorItems(
     preferences: UserPreferences,
     draftSpec: ThemeSpecV1,
     onAppearanceModeChange: (ThemeAppearanceMode) -> Unit,
@@ -649,16 +658,11 @@ fun SurfacesEditorTab(
     onCornerStyleChange: (ThemeCornerStyle) -> Unit,
     onDensityChange: (ThemeDensity) -> Unit,
 ) {
-    val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
-    val shapes = StudyTrackerThemeTokens.shapes
-    val haptic = LocalHapticEngine.current
-
-    var isBlurDragging by remember { mutableStateOf(false) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        // Appearance Mode
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Appearance Mode
+    item(key = "surfaces_appearance") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 text = "APPEARANCE MODE",
                 style = typography.caption,
@@ -681,16 +685,24 @@ fun SurfacesEditorTab(
                 },
             )
         }
+    }
 
-        // OLED True Black + Frosted Blur + Reduce Transparency
+    // OLED True Black + Frosted Blur + Reduce Transparency
+    item(key = "surfaces_toggles_blur") {
+        val palette = StudyTrackerThemeTokens.palette
+        val shapes = StudyTrackerThemeTokens.shapes
+        val haptic = LocalHapticEngine.current
+        var isBlurDragging by remember { mutableStateOf(false) }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = 8.dp)
                 .clip(shapes.card)
                 .background(palette.raised)
                 .border(0.5.dp, palette.hairline, shapes.card)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StudioToggleRow(
                 title = "Pure OLED True Black (#000000)",
@@ -736,9 +748,16 @@ fun SurfacesEditorTab(
                 },
             )
         }
+    }
 
-        // Corner Style
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Corner Style
+    item(key = "surfaces_corner_style") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        Column(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(
                 text = "CORNER STYLE",
                 style = typography.caption,
@@ -755,9 +774,16 @@ fun SurfacesEditorTab(
                 labelProvider = { it.displayName() },
             )
         }
+    }
 
-        // Density
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Density
+    item(key = "surfaces_density") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        Column(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(
                 text = "LAYOUT DENSITY",
                 style = typography.caption,
@@ -786,8 +812,7 @@ fun SurfacesEditorTab(
 // =============================================================================
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ColorsEditorTab(
+fun LazyListScope.colorsEditorItems(
     draftSpec: ThemeSpecV1,
     contrastAudit: ThemeContrastAudit,
     dynamicColorMode: DynamicColorMode,
@@ -796,24 +821,16 @@ fun ColorsEditorTab(
     onSelectSubjectSlotHex: (slotIndex: Int, hex: String) -> Boolean,
     onAutoFixContrast: () -> Unit,
 ) {
-    val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
-    val shapes = StudyTrackerThemeTokens.shapes
-    val haptic = LocalHapticEngine.current
-
-    var accentHexInput by remember(draftSpec.accentHex) { mutableStateOf(draftSpec.accentHex) }
-    var accentHexError by remember { mutableStateOf<String?>(null) }
-
-    var selectedSlotIndex by remember { mutableIntStateOf(0) }
-    val selectedSlotHex = draftSpec.subjectSlotsHex.getOrElse(selectedSlotIndex) { "#6BA3FF" }
-    var slotHexInput by remember(selectedSlotIndex, selectedSlotHex) { mutableStateOf(selectedSlotHex) }
-    var slotHexError by remember { mutableStateOf<String?>(null) }
-
     val curatedSwatches = if (draftSpec.isDark) CURATED_DARK_ACCENT_SWATCHES else CURATED_LIGHT_ACCENT_SWATCHES
 
-    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        // 1. Live WCAG AA Contrast Guard + 1-Tap Auto-Fix All Contrast
+    // 1. Live WCAG AA Contrast Guard + 1-Tap Auto-Fix All Contrast
+    item(key = "colors_contrast_audit") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val shapes = StudyTrackerThemeTokens.shapes
+        val haptic = LocalHapticEngine.current
         val stackContrastHeader = LocalDensity.current.fontScale >= 1.25f
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -824,8 +841,8 @@ fun ColorsEditorTab(
                     color = if (contrastAudit.passesAll) palette.positive.copy(alpha = 0.35f) else palette.warning.copy(alpha = 0.5f),
                     shape = shapes.card,
                 )
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val autoFixButton: @Composable () -> Unit = {
                 Row(
@@ -910,9 +927,20 @@ fun ColorsEditorTab(
                 }
             }
         }
+    }
 
-        // 2. Primary Accent Swatches + Custom Hex Input
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // 2. Primary Accent Swatches + Custom Hex Input
+    item(key = "colors_primary_accent") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val haptic = LocalHapticEngine.current
+        var accentHexInput by remember(draftSpec.accentHex) { mutableStateOf(draftSpec.accentHex) }
+        var accentHexError by remember { mutableStateOf<String?>(null) }
+
+        Column(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(
                 text = "PRIMARY ACCENT",
                 style = typography.caption,
@@ -958,9 +986,16 @@ fun ColorsEditorTab(
                 },
             )
         }
+    }
 
-        // 3. Material You Dynamic Color
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // 3. Material You Dynamic Color
+    item(key = "colors_dynamic_color") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        Column(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(
                 text = "MATERIAL YOU DYNAMIC COLOR",
                 style = typography.caption,
@@ -983,9 +1018,24 @@ fun ColorsEditorTab(
                 },
             )
         }
+    }
 
-        // 4. 12-Slot OKLCH Subject Palette Editor
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // 4. 12-Slot OKLCH Subject Palette Editor
+    item(key = "colors_subject_palette") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val shapes = StudyTrackerThemeTokens.shapes
+        val haptic = LocalHapticEngine.current
+
+        var selectedSlotIndex by remember { mutableIntStateOf(0) }
+        val selectedSlotHex = draftSpec.subjectSlotsHex.getOrElse(selectedSlotIndex) { "#6BA3FF" }
+        var slotHexInput by remember(selectedSlotIndex, selectedSlotHex) { mutableStateOf(selectedSlotHex) }
+        var slotHexError by remember { mutableStateOf<String?>(null) }
+
+        Column(
+            modifier = Modifier.padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(
                 text = "12-SLOT OKLCH SUBJECT PALETTE (TAP ANY SLOT)",
                 style = typography.caption,
@@ -998,8 +1048,8 @@ fun ColorsEditorTab(
                     .clip(shapes.card)
                     .background(palette.raised)
                     .border(0.5.dp, palette.hairline, shapes.card)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 val slotRows = remember(draftSpec.subjectSlotsHex) {
                     draftSpec.subjectSlotsHex.mapIndexed { idx, hex -> idx to hex }.chunked(6)
@@ -1263,113 +1313,113 @@ private fun HexInputRow(
 // TAB 4: TYPE (4 Typography Pairings + Haptics Toggle)
 // =============================================================================
 
-@Composable
-fun TypeEditorTab(
+private val TYPOGRAPHY_PAIRING_SPECS: List<Triple<ThemeTypographyPairing, String, String>> = listOf(
+    Triple(ThemeTypographyPairing.SWISS_SANS, "Swiss Sans", "Optical neo-grotesk precision & calm clarity"),
+    Triple(ThemeTypographyPairing.EDITORIAL_SERIF, "Editorial Serif", "Literary serif headers paired with tabular numerals"),
+    Triple(ThemeTypographyPairing.MONO_CHRONO, "Mono Chrono", "Instrument monospace chronometer & telemetry digits"),
+    Triple(ThemeTypographyPairing.ROUNDED_CLEAN, "Rounded Clean", "Open-tracked gentle sans for daylight focus"),
+)
+
+fun LazyListScope.typeEditorItems(
     draftSpec: ThemeSpecV1,
     hapticsEnabled: Boolean,
     onSelectTypographyPairing: (ThemeTypographyPairing) -> Unit,
     onHapticsChange: (Boolean) -> Unit,
 ) {
-    val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
-    val shapes = StudyTrackerThemeTokens.shapes
-    val haptic = LocalHapticEngine.current
-
-    val pairingSpecs = remember {
-        listOf(
-            Triple(ThemeTypographyPairing.SWISS_SANS, "Swiss Sans", "Optical neo-grotesk precision & calm clarity"),
-            Triple(ThemeTypographyPairing.EDITORIAL_SERIF, "Editorial Serif", "Literary serif headers paired with tabular numerals"),
-            Triple(ThemeTypographyPairing.MONO_CHRONO, "Mono Chrono", "Instrument monospace chronometer & telemetry digits"),
-            Triple(ThemeTypographyPairing.ROUNDED_CLEAN, "Rounded Clean", "Open-tracked gentle sans for daylight focus"),
+    item(key = "type_header") {
+        Text(
+            text = "TYPOGRAPHY PAIRING (TABULAR tnum LOCKED)",
+            style = StudyTrackerThemeTokens.typography.caption,
+            color = StudyTrackerThemeTokens.palette.inkTertiary,
         )
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "TYPOGRAPHY PAIRING (TABULAR tnum LOCKED)",
-                style = typography.caption,
-                color = palette.inkTertiary,
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                pairingSpecs.forEach { (pairing, title, description) ->
-                    val isSelected = draftSpec.typographyPairing == pairing
-                    val previewType = remember(pairing) {
-                        studyTrackerTypographyForPairing(pairing.toDesignSystem())
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shapes.card)
-                            .background(if (isSelected) palette.accentContainer else palette.raised)
-                            .border(
-                                width = if (isSelected) 1.5.dp else 0.5.dp,
-                                color = if (isSelected) palette.accent else palette.hairline,
-                                shape = shapes.card,
-                            )
-                            .tactilePressScale(pressedScale = 0.985f)
-                            .clickable(role = Role.RadioButton) {
-                                haptic.modeDetent()
-                                onSelectTypographyPairing(pairing)
-                            }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text(
-                                text = title,
-                                style = previewType.title,
-                                color = palette.inkPrimary,
-                            )
-                            Text(
-                                text = description,
-                                style = typography.bodyCompact,
-                                color = palette.inkSecondary,
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = "02:45:18",
-                                style = previewType.focusSecondaryTimer.copy(
-                                    fontSize = 18.sp,
-                                    fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
-                                ),
-                                color = if (isSelected) palette.accent else palette.inkPrimary,
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Selected typography",
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+    items(
+        items = TYPOGRAPHY_PAIRING_SPECS,
+        key = { "type_pairing_${it.first.name}" },
+    ) { (pairing, title, description) ->
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val shapes = StudyTrackerThemeTokens.shapes
+        val haptic = LocalHapticEngine.current
+        val isSelected = draftSpec.typographyPairing == pairing
+        val previewType = remember(pairing) {
+            studyTrackerTypographyForPairing(pairing.toDesignSystem())
         }
 
-        // Haptics Toggle
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shapes.card)
+                .background(if (isSelected) palette.accentContainer else palette.raised)
+                .border(
+                    width = if (isSelected) 1.5.dp else 0.5.dp,
+                    color = if (isSelected) palette.accent else palette.hairline,
+                    shape = shapes.card,
+                )
+                .tactilePressScale(pressedScale = 0.985f)
+                .clickable(role = Role.RadioButton) {
+                    haptic.modeDetent()
+                    onSelectTypographyPairing(pairing)
+                }
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = previewType.title,
+                    color = palette.inkPrimary,
+                )
+                Text(
+                    text = description,
+                    style = typography.bodyCompact,
+                    color = palette.inkSecondary,
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "02:45:18",
+                    style = previewType.focusSecondaryTimer.copy(
+                        fontSize = 18.sp,
+                        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+                    ),
+                    color = if (isSelected) palette.accent else palette.inkPrimary,
+                )
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected typography",
+                        tint = palette.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    // Haptics Toggle
+    item(key = "type_haptics") {
+        val palette = StudyTrackerThemeTokens.palette
+        val shapes = StudyTrackerThemeTokens.shapes
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .clip(shapes.card)
                 .background(palette.raised)
                 .border(0.5.dp, palette.hairline, shapes.card)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 18.dp, vertical = 12.dp),
         ) {
             StudioToggleRow(
                 title = "Tactile Haptics",
@@ -1385,8 +1435,7 @@ fun TypeEditorTab(
 // TAB 5: CLOCK (3 v1.0 Faces + 2 v1.5 Preview Cards + OLED Dim Controls)
 // =============================================================================
 
-@Composable
-fun ClockEditorTab(
+fun LazyListScope.clockEditorItems(
     preferences: UserPreferences,
     draftSpec: ThemeSpecV1,
     onSelectTimerFace: (TimerFaceId) -> Unit,
@@ -1394,121 +1443,139 @@ fun ClockEditorTab(
     onOledDimNightAmberChange: (Boolean) -> Unit,
     onOledDimHideSecondsChange: (Boolean) -> Unit,
 ) {
-    val palette = StudyTrackerThemeTokens.palette
-    val typography = StudyTrackerThemeTokens.typography
-    val shapes = StudyTrackerThemeTokens.shapes
-    val haptic = LocalHapticEngine.current
     val activeFace = draftSpec.defaultTimerFace
 
-    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        // v1.0 Active Timer Faces
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "TIMER FACES",
-                style = typography.caption,
-                color = palette.inkTertiary,
-            )
+    item(key = "clock_faces_header") {
+        Text(
+            text = "TIMER FACES",
+            style = StudyTrackerThemeTokens.typography.caption,
+            color = StudyTrackerThemeTokens.palette.inkTertiary,
+        )
+    }
 
-            TimerFaceCard(
-                title = "Swiss Minimalist",
-                subtitle = "Optical tabular numerals on calm negative space",
-                isSelected = activeFace == TimerFaceId.SWISS_MINIMALIST,
-                tag = null,
-                enabled = true,
-                onClick = {
-                    haptic.modeDetent()
-                    onSelectTimerFace(TimerFaceId.SWISS_MINIMALIST)
-                },
-                preview = {
+    item(key = "clock_face_swiss") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val haptic = LocalHapticEngine.current
+        TimerFaceCard(
+            title = "Swiss Minimalist",
+            subtitle = "Optical tabular numerals on calm negative space",
+            isSelected = activeFace == TimerFaceId.SWISS_MINIMALIST,
+            tag = null,
+            enabled = true,
+            onClick = {
+                haptic.modeDetent()
+                onSelectTimerFace(TimerFaceId.SWISS_MINIMALIST)
+            },
+            preview = {
+                Text(
+                    text = "01:14",
+                    style = typography.capsuleTimer.copy(
+                        fontSize = 14.sp,
+                        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+                    ),
+                    color = palette.inkPrimary,
+                )
+            },
+        )
+    }
+
+    item(key = "clock_face_ring") {
+        val palette = StudyTrackerThemeTokens.palette
+        val haptic = LocalHapticEngine.current
+        TimerFaceCard(
+            title = "Chronometer Ring",
+            subtitle = "60-tick precision horology bezel with conical sweep",
+            isSelected = activeFace == TimerFaceId.CHRONOMETER_RING,
+            tag = null,
+            enabled = true,
+            onClick = {
+                haptic.modeDetent()
+                onSelectTimerFace(TimerFaceId.CHRONOMETER_RING)
+            },
+            preview = {
+                ConicalActivityRing(
+                    progress = 0.68f,
+                    size = 34.dp,
+                    strokeWidth = 3.5.dp,
+                    startColor = palette.accent,
+                    animateOnEntry = false,
+                )
+            },
+        )
+    }
+
+    item(key = "clock_face_oled") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val shapes = StudyTrackerThemeTokens.shapes
+        val haptic = LocalHapticEngine.current
+        TimerFaceCard(
+            title = "Calm OLED Dim",
+            subtitle = "Pure #000000 low-luminance display with burn-in orbit",
+            isSelected = activeFace == TimerFaceId.CALM_OLED_DIM,
+            tag = null,
+            enabled = true,
+            onClick = {
+                haptic.modeDetent()
+                onSelectTimerFace(TimerFaceId.CALM_OLED_DIM)
+            },
+            preview = {
+                val previewColor = (if (preferences.oledDimNightAmber) Color(0xFFFFA54F) else Color.White)
+                    .copy(alpha = preferences.oledDimLuminance.coerceIn(0.15f, 0.45f) + 0.15f)
+                Box(
+                    modifier = Modifier
+                        .size(width = 48.dp, height = 34.dp)
+                        .clip(shapes.chip)
+                        .background(Color.Black)
+                        .border(0.5.dp, palette.hairline, shapes.chip),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
                         text = "01:14",
-                        style = typography.capsuleTimer.copy(
-                            fontSize = 14.sp,
-                            fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
-                        ),
-                        color = palette.inkPrimary,
+                        style = typography.caption.copy(fontFeatureSettings = TABULAR_NUMERALS_FEATURE),
+                        color = previewColor,
                     )
-                },
-            )
+                }
+            },
+        )
+    }
 
-            TimerFaceCard(
-                title = "Chronometer Ring",
-                subtitle = "60-tick precision horology bezel with conical sweep",
-                isSelected = activeFace == TimerFaceId.CHRONOMETER_RING,
-                tag = null,
-                enabled = true,
-                onClick = {
-                    haptic.modeDetent()
-                    onSelectTimerFace(TimerFaceId.CHRONOMETER_RING)
-                },
-                preview = {
-                    ConicalActivityRing(
-                        progress = 0.68f,
-                        size = 34.dp,
-                        strokeWidth = 3.5.dp,
-                        startColor = palette.accent,
-                        animateOnEntry = false,
-                    )
-                },
+    // Subtle v1.5 Preview Cards (Mechanical Split-Flap & Editorial Vertical)
+    item(key = "clock_faces_upcoming") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            UpcomingTimerFaceCard(
+                title = "Mechanical Split-Flap",
+                specimen = "01 | 14",
+                modifier = Modifier.weight(1f),
             )
-
-            TimerFaceCard(
-                title = "Calm OLED Dim",
-                subtitle = "Pure #000000 low-luminance display with burn-in orbit",
-                isSelected = activeFace == TimerFaceId.CALM_OLED_DIM,
-                tag = null,
-                enabled = true,
-                onClick = {
-                    haptic.modeDetent()
-                    onSelectTimerFace(TimerFaceId.CALM_OLED_DIM)
-                },
-                preview = {
-                    val previewColor = (if (preferences.oledDimNightAmber) Color(0xFFFFA54F) else Color.White)
-                        .copy(alpha = preferences.oledDimLuminance.coerceIn(0.15f, 0.45f) + 0.15f)
-                    Box(
-                        modifier = Modifier
-                            .size(width = 48.dp, height = 34.dp)
-                            .clip(shapes.chip)
-                            .background(Color.Black)
-                            .border(0.5.dp, palette.hairline, shapes.chip),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "01:14",
-                            style = typography.caption.copy(fontFeatureSettings = TABULAR_NUMERALS_FEATURE),
-                            color = previewColor,
-                        )
-                    }
-                },
+            UpcomingTimerFaceCard(
+                title = "Editorial Vertical",
+                specimen = "01\n14",
+                modifier = Modifier.weight(1f),
             )
-
-            // Subtle v1.5 Preview Cards (Mechanical Split-Flap & Editorial Vertical)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                UpcomingTimerFaceCard(
-                    title = "Mechanical Split-Flap",
-                    specimen = "01 | 14",
-                    modifier = Modifier.weight(1f),
-                )
-                UpcomingTimerFaceCard(
-                    title = "Editorial Vertical",
-                    specimen = "01\n14",
-                    modifier = Modifier.weight(1f),
-                )
-            }
         }
+    }
 
-        // OLED Dim Luminance & Night Controls
+    // OLED Dim Luminance & Night Controls
+    item(key = "clock_oled_controls") {
+        val palette = StudyTrackerThemeTokens.palette
+        val typography = StudyTrackerThemeTokens.typography
+        val shapes = StudyTrackerThemeTokens.shapes
+        val haptic = LocalHapticEngine.current
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = 8.dp)
                 .clip(shapes.card)
                 .background(palette.raised)
                 .border(0.5.dp, palette.hairline, shapes.card)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 text = "CALM OLED DIM CONTROLS",
@@ -1602,9 +1669,9 @@ private fun TimerFaceCard(
             )
             .tactilePressScale(pressedScale = 0.985f)
             .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(
             modifier = Modifier

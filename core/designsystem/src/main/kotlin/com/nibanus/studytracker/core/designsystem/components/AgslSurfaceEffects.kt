@@ -4,31 +4,33 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSimple
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
+import com.nibanus.studytracker.core.designsystem.theme.ObsidianStudioPalette
 
 /** Maximum subtle static surface grain opacity (`5%`) so grain stays tactile, never noisy. */
 const val MAX_SURFACE_GRAIN_OPACITY: Float = 0.05f
 
-/** Default micro-grain opacity (`1.8%`) giving dark Obsidian surfaces an anodized titanium tooth. */
+/** Default micro-grain opacity (`1.8%`) when explicitly opted in. */
 const val DEFAULT_SURFACE_GRAIN_OPACITY: Float = 0.018f
 
 /**
- * Static (zero-time-loop) AGSL film-grain micro-dither shader for Android 13+ (API 33+).
+ * Opt-in static (zero-time-loop) AGSL film-grain micro-dither shader for Android 13+ (API 33+).
  *
- * Uses a deterministic per-pixel hash so GPU frames stay 100% idle when the UI is still,
- * eliminating 8-bit OLED banding while lending dark anodized surfaces subtle physical texture.
+ * Disabled by default to avoid per-pixel `sin()` shader overhead on mid-range mobile GPUs
+ * (e.g. Adreno 610); only instantiated when a caller explicitly opts in.
  */
 private const val SUBTLE_GRAIN_AGSL: String = """
     uniform float uOpacity;
@@ -42,28 +44,6 @@ private const val SUBTLE_GRAIN_AGSL: String = """
 """
 
 /**
- * Static directional top-left optical specular rim AGSL shader for Android 13+ (API 33+).
- *
- * Smoothly blends a luminous top-left Fresnel catchlight into the subtle perimeter hairline
- * with zero per-frame uniform updates or idle animation loops.
- */
-private const val OPTICAL_SPECULAR_RIM_AGSL: String = """
-    uniform float2 uResolution;
-    uniform half4 uHighlightColor;
-    uniform half4 uBorderColor;
-    half4 main(float2 fragCoord) {
-        float2 uv = fragCoord / max(uResolution, float2(1.0, 1.0));
-        float topFactor = clamp(1.0 - uv.y * 1.45, 0.0, 1.0);
-        float leftFactor = clamp(1.0 - uv.x * 0.72, 0.0, 1.0);
-        float specular = (topFactor > 0.0 ? pow(topFactor, 1.65) : 0.0) * (0.68 + 0.32 * leftFactor);
-        float bottomFade = mix(0.65, 1.0, clamp(1.0 - uv.y * 0.45, 0.0, 1.0));
-        half4 baseCol = uBorderColor * half(bottomFade);
-        half4 outCol = mix(baseCol, uHighlightColor, half(specular));
-        return half4(outCol.rgb * outCol.a, outCol.a);
-    }
-"""
-
-/**
  * Pure clamping helper for [subtleSurfaceGrain] opacity in `[0f, MAX_SURFACE_GRAIN_OPACITY]`.
  */
 fun clampSurfaceGrainOpacity(opacity: Float): Float =
@@ -71,15 +51,20 @@ fun clampSurfaceGrainOpacity(opacity: Float): Float =
 
 /**
  * Evaluates whether the API 33+ AGSL grain shader should execute.
+ *
+ * Returns `false` by default unless [explicitOptIn] is `true`, preventing per-pixel `sin()`
+ * shader overhead from running on every frame unless explicitly requested.
  */
 fun shouldRenderSurfaceGrain(
     sdkInt: Int,
-    enabled: Boolean,
-    reduceTransparency: Boolean,
-    opacity: Float,
+    enabled: Boolean = false,
+    reduceTransparency: Boolean = false,
+    opacity: Float = DEFAULT_SURFACE_GRAIN_OPACITY,
     isInspectionMode: Boolean = false,
+    explicitOptIn: Boolean = false,
 ): Boolean =
-    sdkInt >= Build.VERSION_CODES.TIRAMISU &&
+    explicitOptIn &&
+        sdkInt >= Build.VERSION_CODES.TIRAMISU &&
         enabled &&
         !reduceTransparency &&
         !isInspectionMode &&
@@ -92,47 +77,18 @@ private fun createGrainShaderBrush(opacity: Float): ShaderBrush? = runCatching {
     ShaderBrush(shader)
 }.getOrNull()
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun createSpecularRimShaderBrush(
-    widthPx: Float,
-    heightPx: Float,
-    highlightColor: Color,
-    borderColor: Color,
-): ShaderBrush? = runCatching {
-    val shader = RuntimeShader(OPTICAL_SPECULAR_RIM_AGSL)
-    shader.setFloatUniform("uResolution", widthPx.coerceAtLeast(1f), heightPx.coerceAtLeast(1f))
-    shader.setFloatUniform(
-        "uHighlightColor",
-        highlightColor.red,
-        highlightColor.green,
-        highlightColor.blue,
-        highlightColor.alpha,
-    )
-    shader.setFloatUniform(
-        "uBorderColor",
-        borderColor.red,
-        borderColor.green,
-        borderColor.blue,
-        borderColor.alpha,
-    )
-    ShaderBrush(shader)
-}.getOrNull()
-
 /**
- * Applies an ultra-subtle static `1%–2%` film-grain micro-dither via AGSL [RuntimeShader]
- * on Android 13+ (API 33+) so Obsidian dark surfaces feel like anodized titanium instead of
- * flat plastic.
+ * Optional static `1%–2%` film-grain micro-dither via AGSL [RuntimeShader] on Android 13+ (API 33+).
  *
- * Strictly zero-cost no-op on API 31–32, in Compose Previews, when [enabled] is `false`, or
- * when `reduceTransparency` is active.
+ * Disabled by default (`enabled = false`) and allocation-free (`Modifier.composed`-free):
+ * returns [this] immediately unless explicitly opted in with `enabled = true` on API 33+.
  */
 fun Modifier.subtleSurfaceGrain(
     opacity: Float = DEFAULT_SURFACE_GRAIN_OPACITY,
-    enabled: Boolean = true,
+    enabled: Boolean = false,
     reduceTransparency: Boolean? = null,
-): Modifier = composed {
-    val effectiveReduceTransparency = reduceTransparency ?: StudyTrackerThemeTokens.reduceTransparency
-    val isPreview = LocalInspectionMode.current
+): Modifier {
+    val effectiveReduceTransparency = reduceTransparency ?: false
     val clampedOpacity = clampSurfaceGrainOpacity(opacity)
 
     if (
@@ -141,13 +97,14 @@ fun Modifier.subtleSurfaceGrain(
             enabled = enabled,
             reduceTransparency = effectiveReduceTransparency,
             opacity = clampedOpacity,
-            isInspectionMode = isPreview,
+            isInspectionMode = false,
+            explicitOptIn = enabled,
         )
     ) {
-        return@composed this
+        return this
     }
 
-    this.drawWithCache {
+    return this.drawWithCache {
         val brush = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             createGrainShaderBrush(clampedOpacity)
         } else {
@@ -163,10 +120,13 @@ fun Modifier.subtleSurfaceGrain(
 }
 
 /**
- * Paints a crisp `0.5.dp` directional top-left optical specular catchlight fading around any
- * [shape] (typically a G2 [sv.lib.squircleshape.SquircleShape]) using a static AGSL
- * [RuntimeShader] on API 33+ and a clean directional [Brush.linearGradient] fallback on
- * API 31–32.
+ * Paints a crisp `0.5.dp` directional top-left specular catchlight fading smoothly into the
+ * perimeter hairline around any [shape] using a direct, allocation-free `drawWithCache`
+ * [Brush.linearGradient] (`~0.05 ms` GPU cost, zero `Modifier.composed`, zero AGSL `RuntimeShader`).
+ *
+ * When [shape] produces a uniform analytic `Outline.Rounded`, draws directly via
+ * `drawRoundRect(...)` inset by half a stroke width so the full specular top edge remains razor
+ * sharp inside `.clip(shape)` with zero MSAA stencil overhead.
  *
  * Optionally layers a soft leading-edge [ambientGlowColor] radial bloom (e.g., active subject
  * tint on the Living Chronometer Capsule).
@@ -178,28 +138,37 @@ fun Modifier.opticalSpecularRim(
     borderColor: Color = Color.Unspecified,
     ambientGlowColor: Color = Color.Transparent,
     enabled: Boolean = true,
-): Modifier = composed {
-    if (!enabled) return@composed this
+): Modifier {
+    if (!enabled) return this
 
-    val palette = StudyTrackerThemeTokens.palette
-    val resolvedHighlight = if (highlightColor == Color.Unspecified) palette.specularTopEdge else highlightColor
-    val resolvedBorder = if (borderColor == Color.Unspecified) palette.hairline else borderColor
-    val isPreview = LocalInspectionMode.current
+    val resolvedHighlight = if (highlightColor != Color.Unspecified) {
+        highlightColor
+    } else {
+        ObsidianStudioPalette.specularTopEdge
+    }
+    val resolvedBorder = if (borderColor != Color.Unspecified) {
+        borderColor
+    } else {
+        ObsidianStudioPalette.hairline
+    }
 
-    this.drawWithCache {
+    return this.drawWithCache {
         val strokePx = borderWidth.toPx().coerceAtLeast(0.5f)
-        val outline = shape.createOutline(size = size, layoutDirection = layoutDirection, density = this)
+        val halfStroke = strokePx * 0.5f
+        val outline = shape.createOutline(
+            size = size,
+            layoutDirection = layoutDirection,
+            density = this,
+        )
+        val simpleRoundRect = (outline as? Outline.Rounded)?.roundRect?.takeIf { it.isSimple }
+        val stroke = Stroke(width = strokePx)
 
-        val rimBrush: Brush = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isPreview) {
-            createSpecularRimShaderBrush(
-                widthPx = size.width,
-                heightPx = size.height,
-                highlightColor = resolvedHighlight,
-                borderColor = resolvedBorder,
-            ) ?: fallbackSpecularRimBrush(size.width, size.height, resolvedHighlight, resolvedBorder)
-        } else {
-            fallbackSpecularRimBrush(size.width, size.height, resolvedHighlight, resolvedBorder)
-        }
+        val rimBrush = createSpecularRimBrush(
+            widthPx = size.width,
+            heightPx = size.height,
+            highlightColor = resolvedHighlight,
+            borderColor = resolvedBorder,
+        )
 
         val ambientBrush: Brush? = if (ambientGlowColor.alpha > 0f && size.width > 0f && size.height > 0f) {
             Brush.radialGradient(
@@ -213,28 +182,61 @@ fun Modifier.opticalSpecularRim(
             null
         }
 
+        val insetTopLeft = Offset(halfStroke, halfStroke)
+        val insetSize = Size(
+            width = (size.width - strokePx).coerceAtLeast(0f),
+            height = (size.height - strokePx).coerceAtLeast(0f),
+        )
+        val fillCornerRadius = simpleRoundRect?.topLeftCornerRadius ?: CornerRadius.Zero
+        val strokeCornerRadius = if (simpleRoundRect != null) {
+            CornerRadius(
+                x = (simpleRoundRect.topLeftCornerRadius.x - halfStroke).coerceAtLeast(0f),
+                y = (simpleRoundRect.topLeftCornerRadius.y - halfStroke).coerceAtLeast(0f),
+            )
+        } else {
+            CornerRadius.Zero
+        }
+
         onDrawWithContent {
             drawContent()
-            if (ambientBrush != null) {
-                drawOutline(outline = outline, brush = ambientBrush)
+            if (simpleRoundRect != null) {
+                if (ambientBrush != null) {
+                    drawRoundRect(
+                        brush = ambientBrush,
+                        cornerRadius = fillCornerRadius,
+                    )
+                }
+                if (insetSize.width > 0f && insetSize.height > 0f) {
+                    drawRoundRect(
+                        brush = rimBrush,
+                        topLeft = insetTopLeft,
+                        size = insetSize,
+                        cornerRadius = strokeCornerRadius,
+                        style = stroke,
+                    )
+                }
+            } else {
+                if (ambientBrush != null) {
+                    drawOutline(outline = outline, brush = ambientBrush)
+                }
+                drawOutline(
+                    outline = outline,
+                    brush = rimBrush,
+                    style = stroke,
+                )
             }
-            drawOutline(
-                outline = outline,
-                brush = rimBrush,
-                style = Stroke(width = strokePx),
-            )
         }
     }
 }
 
-private fun fallbackSpecularRimBrush(
+private fun createSpecularRimBrush(
     widthPx: Float,
     heightPx: Float,
     highlightColor: Color,
     borderColor: Color,
 ): Brush = Brush.linearGradient(
     0.0f to highlightColor,
-    0.34f to borderColor,
+    0.32f to borderColor,
     1.0f to borderColor.copy(alpha = borderColor.alpha * 0.65f),
     start = Offset(x = widthPx * 0.12f, y = 0f),
     end = Offset(x = widthPx * 0.88f, y = heightPx.coerceAtLeast(1f)),

@@ -1,12 +1,7 @@
 package com.nibanus.studytracker.feature.timer
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -60,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
@@ -75,9 +71,9 @@ import com.nibanus.studytracker.core.designsystem.components.GeometricEmptyState
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
-import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
+import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerDensity
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.StudyDayKey
@@ -91,6 +87,7 @@ import com.nibanus.studytracker.feature.planner.NoOpTodayPlannerActions
 import com.nibanus.studytracker.feature.planner.OemBatteryReliabilitySheet
 import com.nibanus.studytracker.feature.planner.PinnedDDayPill
 import com.nibanus.studytracker.feature.planner.QuickStartScopeSheet
+import com.nibanus.studytracker.feature.planner.QuietAddTaskRow
 import com.nibanus.studytracker.feature.planner.RestDayStatusPill
 import com.nibanus.studytracker.feature.planner.SubjectEditorSheet
 import com.nibanus.studytracker.feature.planner.SubjectManagerSheet
@@ -151,7 +148,6 @@ fun TodayScreen(
     val spacing = StudyTrackerThemeTokens.spacing
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
-    val reducedMotion = LocalPrefersReducedMotion.current
 
     val plannerActions: TodayPlannerActions = if (LocalInspectionMode.current) {
         NoOpTodayPlannerActions
@@ -200,24 +196,22 @@ fun TodayScreen(
         uiState.preferences.dayResetMinutes > 0
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.ground),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = spacing.screenHorizontal,
             end = spacing.screenHorizontal,
-            top = 12.dp,
+            top = 16.dp,
             bottom = bottomContentPadding,
         ),
     ) {
-        // 1. Header: Logical Date + tucked D-Day action (when none pinned) + Overflow + Settings
+        // 1. Calm Header: Logical Date on left + 2 quiet icons on right (More + Settings)
         item(key = "today_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -234,29 +228,6 @@ fun TodayScreen(
                     )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (uiState.pinnedDDayGoal == null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .tactilePressScale(pressedScale = 0.92f)
-                                    .semantics { contentDescription = "Add D-Day goal" }
-                                    .clickable(role = Role.Button) {
-                                        haptic.subtleTap()
-                                        openDDayDirectlyToNew = true
-                                        showDDayGoalsSheet = true
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Flag,
-                                    contentDescription = null,
-                                    tint = palette.inkSecondary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-
                         Box {
                             Box(
                                 modifier = Modifier
@@ -487,7 +458,7 @@ fun TodayScreen(
             }
         }
 
-        // 2. Hero Today Total (Rolling Odometer Digits w/ dimmed :SS + Compact 48dp ConicalActivityRing + Live Multi-Segment Bar)
+        // 2. Airy Hero Today Total (Digits w/ dimmed :SS + Crisp 52dp ConicalActivityRing + Subtle 4dp Hairline)
         item(key = "today_hero") {
             TodayHeroSection(
                 todayCommittedTotalMs = uiState.todayCommittedTotalMs,
@@ -497,12 +468,12 @@ fun TodayScreen(
                 liveTimerState = liveTimerState,
                 clock = clock,
             )
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(24.dp))
         }
 
         // 3. Mode Selector (Stopwatch | Pomodoro | Countdown) + compact inline parameter strip
         item(key = "today_mode_selector") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SegmentedPillBar(
                     options = PHASE1_MODES,
                     selectedOption = uiState.selectedMode,
@@ -517,11 +488,7 @@ fun TodayScreen(
                     },
                 )
 
-                AnimatedVisibility(
-                    visible = uiState.selectedMode != TimerMode.STOPWATCH,
-                    enter = if (reducedMotion) fadeIn(tween(140)) else expandVertically() + fadeIn(),
-                    exit = if (reducedMotion) fadeOut(tween(120)) else shrinkVertically() + fadeOut(),
-                ) {
+                if (uiState.selectedMode != TimerMode.STOPWATCH) {
                     ModeParameterStrip(
                         mode = uiState.selectedMode,
                         preferences = uiState.preferences,
@@ -532,7 +499,7 @@ fun TodayScreen(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(28.dp))
         }
 
         // 4. Subjects Section Header (no eyebrow above!) + Manage shortcut
@@ -540,7 +507,7 @@ fun TodayScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -615,7 +582,7 @@ fun TodayScreen(
                         .clip(shapes.card)
                         .background(palette.raised)
                         .border(0.5.dp, palette.hairline, shapes.card)
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 6.dp),
                 ) {
                     uiState.subjectProgressList.forEachIndexed { index, item ->
                         key(item.subject.id) {
@@ -662,7 +629,7 @@ fun TodayScreen(
                             )
 
                             if (index < uiState.subjectProgressList.lastIndex) {
-                                HairlineDivider(startIndent = 34.dp)
+                                HairlineDivider(startIndent = 42.dp)
                             }
                         }
                     }
@@ -671,7 +638,7 @@ fun TodayScreen(
 
             // 6. + Add Subject action button
             item(key = "add_subject_button") {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -684,7 +651,7 @@ fun TodayScreen(
                             haptic.subtleTap()
                             showCreateSubjectSheet = true
                         }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
@@ -704,113 +671,114 @@ fun TodayScreen(
             }
         }
 
-        // 7. Explicit "Yesterday's Unfinished" Rollover Tray (never silently duplicates!)
-        if (uiState.yesterdayUnfinishedTodos.isNotEmpty()) {
-            item(key = "yesterday_unfinished_tray") {
-                Spacer(modifier = Modifier.height(22.dp))
-                YesterdayUnfinishedTray(
-                    todos = uiState.yesterdayUnfinishedTodos,
-                    subjectsById = allSubjectsById,
-                    subTopicsById = subTopicsById,
-                    onMoveAllToToday = { plannerActions.moveYesterdayTodosToToday(null) },
-                    onDismissAll = { plannerActions.dismissYesterdayTodos(null) },
-                    onMoveSingleToToday = { id -> plannerActions.moveYesterdayTodosToToday(listOf(id)) },
-                    onDismissSingle = { id -> plannerActions.dismissYesterdayTodos(listOf(id)) },
+        // 7 & 8. Calm Tasks Section: whisper-quiet single row when completely empty,
+        // or full Yesterday's Unfinished tray + collapsible Today's Tasks checklist when populated.
+        if (uiState.todayTodos.isEmpty() && uiState.yesterdayUnfinishedTodos.isEmpty()) {
+            item(key = "today_todos_quiet_add") {
+                Spacer(modifier = Modifier.height(24.dp))
+                QuietAddTaskRow(
+                    onClick = {
+                        editingTodoId = null
+                        showTodoEditorSheet = true
+                    },
                 )
             }
-        }
+        } else {
+            // Explicit "Yesterday's Unfinished" Rollover Tray (never silently duplicates!)
+            if (uiState.yesterdayUnfinishedTodos.isNotEmpty()) {
+                item(key = "yesterday_unfinished_tray") {
+                    Spacer(modifier = Modifier.height(28.dp))
+                    YesterdayUnfinishedTray(
+                        todos = uiState.yesterdayUnfinishedTodos,
+                        subjectsById = allSubjectsById,
+                        subTopicsById = subTopicsById,
+                        onMoveAllToToday = { plannerActions.moveYesterdayTodosToToday(null) },
+                        onDismissAll = { plannerActions.dismissYesterdayTodos(null) },
+                        onMoveSingleToToday = { id -> plannerActions.moveYesterdayTodosToToday(listOf(id)) },
+                        onDismissSingle = { id -> plannerActions.dismissYesterdayTodos(listOf(id)) },
+                    )
+                }
+            }
 
-        // 8. Collapsible Subject-Linked Todos Checklist on Today
-        item(key = "today_todos_header") {
-            Spacer(modifier = Modifier.height(22.dp))
-            TodayTodosHeader(
-                totalCount = uiState.todayTodos.size,
-                completedCount = completedTodoCount,
-                isExpanded = isTodosExpanded,
-                onToggleExpanded = { isTodosExpanded = !isTodosExpanded },
-                onAddTodoClick = {
-                    editingTodoId = null
-                    showTodoEditorSheet = true
-                },
-            )
-        }
+            // Collapsible Subject-Linked Todos Checklist on Today
+            item(key = "today_todos_header") {
+                Spacer(modifier = Modifier.height(26.dp))
+                TodayTodosHeader(
+                    totalCount = uiState.todayTodos.size,
+                    completedCount = completedTodoCount,
+                    isExpanded = isTodosExpanded,
+                    onToggleExpanded = { isTodosExpanded = !isTodosExpanded },
+                    onAddTodoClick = {
+                        editingTodoId = null
+                        showTodoEditorSheet = true
+                    },
+                )
+            }
 
-        if (isTodosExpanded) {
-            if (uiState.todayTodos.isEmpty()) {
-                item(key = "today_todos_empty") {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shapes.card)
-                            .background(palette.raised)
-                            .border(0.5.dp, palette.hairline, shapes.card),
-                    ) {
-                        GeometricEmptyState(
-                            headline = "Clear desk for today",
-                            supportingText = "Add a subject-linked task to start a focused timer in one tap.",
-                            motif = EmptyStateMotif.TASK_LEDGER,
-                            actionLabel = "Add Task",
-                            onActionClick = {
+            if (isTodosExpanded) {
+                if (uiState.todayTodos.isEmpty()) {
+                    item(key = "today_todos_empty") {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        QuietAddTaskRow(
+                            onClick = {
                                 editingTodoId = null
                                 showTodoEditorSheet = true
                             },
-                            illustrationSize = 60.dp,
                         )
                     }
-                }
-            } else {
-                item(key = "today_todos_grouped_card") {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shapes.card)
-                            .background(palette.raised)
-                            .border(0.5.dp, palette.hairline, shapes.card)
-                            .padding(vertical = 4.dp),
-                    ) {
-                        uiState.todayTodos.forEachIndexed { index, todo ->
-                            key(todo.id) {
-                                val linkedSubject = todo.subjectId?.let { allSubjectsById[it] }
-                                val linkedSubTopic = todo.subTopicId?.let { subTopicsById[it] }
-                                val isRunningThisTodo = liveTimerState.isActive &&
-                                    !liveTimerState.isBreak &&
-                                    liveTimerState.todoId == todo.id &&
-                                    liveTimerState.isRunning
+                } else {
+                    item(key = "today_todos_grouped_card") {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shapes.card)
+                                .background(palette.raised)
+                                .border(0.5.dp, palette.hairline, shapes.card)
+                                .padding(vertical = 6.dp),
+                        ) {
+                            uiState.todayTodos.forEachIndexed { index, todo ->
+                                key(todo.id) {
+                                    val linkedSubject = todo.subjectId?.let { allSubjectsById[it] }
+                                    val linkedSubTopic = todo.subTopicId?.let { subTopicsById[it] }
+                                    val isRunningThisTodo = liveTimerState.isActive &&
+                                        !liveTimerState.isBreak &&
+                                        liveTimerState.todoId == todo.id &&
+                                        liveTimerState.isRunning
 
-                                TodoChecklistRow(
-                                    todo = todo,
-                                    subject = linkedSubject,
-                                    subTopic = linkedSubTopic,
-                                    liveTimerState = liveTimerState,
-                                    onToggleCompleted = { completed ->
-                                        plannerActions.toggleTodoCompleted(todo.id, completed)
-                                    },
-                                    onEditClick = {
-                                        editingTodoId = todo.id
-                                        showTodoEditorSheet = true
-                                    },
-                                    onStartTimerClick = {
-                                        when {
-                                            isRunningThisTodo -> haptic.timerPause()
-                                            liveTimerState.isActive &&
-                                                !liveTimerState.isBreak &&
-                                                liveTimerState.subjectId != todo.subjectId -> {
-                                                onBeforeFirstTimerStart()
-                                                haptic.subjectSwitch()
+                                    TodoChecklistRow(
+                                        todo = todo,
+                                        subject = linkedSubject,
+                                        subTopic = linkedSubTopic,
+                                        liveTimerState = liveTimerState,
+                                        onToggleCompleted = { completed ->
+                                            plannerActions.toggleTodoCompleted(todo.id, completed)
+                                        },
+                                        onEditClick = {
+                                            editingTodoId = todo.id
+                                            showTodoEditorSheet = true
+                                        },
+                                        onStartTimerClick = {
+                                            when {
+                                                isRunningThisTodo -> haptic.timerPause()
+                                                liveTimerState.isActive &&
+                                                    !liveTimerState.isBreak &&
+                                                    liveTimerState.subjectId != todo.subjectId -> {
+                                                    onBeforeFirstTimerStart()
+                                                    haptic.subjectSwitch()
+                                                }
+                                                else -> {
+                                                    onBeforeFirstTimerStart()
+                                                    haptic.timerStart()
+                                                }
                                             }
-                                            else -> {
-                                                onBeforeFirstTimerStart()
-                                                haptic.timerStart()
-                                            }
-                                        }
-                                        plannerActions.startTimerForTodo(todo)
-                                    },
-                                )
+                                            plannerActions.startTimerForTodo(todo)
+                                        },
+                                    )
 
-                                if (index < uiState.todayTodos.lastIndex) {
-                                    HairlineDivider(startIndent = 52.dp)
+                                    if (index < uiState.todayTodos.lastIndex) {
+                                        HairlineDivider(startIndent = 56.dp)
+                                    }
                                 }
                             }
                         }
@@ -1019,8 +987,11 @@ private fun TodayHeroSection(
     val goalMs = dailyGoalSec.toLong() * 1_000L
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer()
+            .padding(top = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1041,7 +1012,7 @@ private fun TodayHeroSection(
             )
 
             if (goalMs > 0L) {
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(16.dp))
                 LiveTodayGoalRing(
                     baseCommittedTodayMs = todayCommittedTotalMs,
                     todayKey = todayKey,
@@ -1052,7 +1023,7 @@ private fun TodayHeroSection(
             }
         }
 
-        // Leaf-isolated 6dp live-updating multi-segment G2 squircle progress bar
+        // Leaf-isolated subtle 4dp live-updating multi-segment progress hairline
         LiveMultiSegmentProgressBar(
             subjects = subjects,
             todayCommittedTotalMs = todayCommittedTotalMs,
@@ -1060,7 +1031,7 @@ private fun TodayHeroSection(
             goalMs = goalMs,
             liveTimerState = liveTimerState,
             clock = clock,
-            height = 6.dp,
+            height = 4.dp,
         )
     }
 }
@@ -1132,8 +1103,14 @@ private fun SubjectTimerRow(
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
     val spacing = StudyTrackerThemeTokens.spacing
+    val activeDensity = StudyTrackerThemeTokens.density
     val subjectSlot = StudyTrackerThemeTokens.subjectColorFor(item.subject.colorSlotIndex)
     val stackDurationBelow = LocalDensity.current.fontScale >= 1.35f
+    val minRowHeight = if (activeDensity == StudyTrackerDensity.COMPACT) {
+        spacing.rowHeight.coerceAtLeast(56.dp)
+    } else {
+        spacing.rowHeight.coerceAtLeast(68.dp)
+    }
 
     val rowBackground by animateColorAsState(
         targetValue = if (isActiveSubject) {
@@ -1148,13 +1125,13 @@ private fun SubjectTimerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = spacing.rowHeight.coerceAtLeast(60.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .heightIn(min = minRowHeight)
+            .padding(horizontal = 6.dp, vertical = 3.dp)
             .clip(shapes.control)
             .background(rowBackground)
-            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Leading subject dot + name/goal body (tap or long-press opens Quick Sub-Topic/Tag & Edit sheet)
         Row(
@@ -1169,7 +1146,7 @@ private fun SubjectTimerRow(
                 )
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             PulsingSubjectDot(
                 color = if (isActiveSubject && liveTimerState.isPaused) palette.warning else subjectSlot.accent,
@@ -1179,7 +1156,7 @@ private fun SubjectTimerRow(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = item.subject.name,

@@ -1,5 +1,11 @@
 package com.nibanus.studytracker.core.designsystem.theme
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.google.common.truth.Truth.assertThat
 import com.nibanus.studytracker.core.designsystem.components.MAX_SURFACE_GRAIN_OPACITY
@@ -21,12 +27,51 @@ class StudyTrackerShapesTest {
         assertThat(crisp.capsuleCornerDp.value).isLessThan(balanced.capsuleCornerDp.value)
         assertThat(balanced.capsuleCornerDp.value).isLessThan(soft.capsuleCornerDp.value)
 
-        assertThat(balanced.cardCornerDp).isEqualTo(20.dp)
+        assertThat(crisp.dockCornerDp.value).isLessThan(balanced.dockCornerDp.value)
+        assertThat(balanced.dockCornerDp.value).isLessThan(soft.dockCornerDp.value)
+
+        assertThat(balanced.cardCornerDp).isEqualTo(22.dp)
         assertThat(balanced.sheetCornerDp).isEqualTo(28.dp)
         assertThat(balanced.capsuleCornerDp).isEqualTo(28.dp)
-        assertThat(balanced.dockCornerDp).isEqualTo(32.dp)
-        assertThat(balanced.chipCornerDp).isEqualTo(10.dp)
-        assertThat(balanced.tileCornerDp).isEqualTo(8.dp)
+        assertThat(balanced.dockCornerDp).isEqualTo(28.dp)
+        assertThat(balanced.controlCornerDp).isEqualTo(14.dp)
+        assertThat(balanced.chipCornerDp).isEqualTo(12.dp)
+        assertThat(balanced.blockCornerDp).isEqualTo(10.dp)
+        assertThat(balanced.tileCornerDp).isEqualTo(6.dp)
+        assertThat(balanced.pill).isEqualTo(CircleShape)
+    }
+
+    @Test
+    fun studyTrackerShapes_allSlotsProduceHardwareAnalyticRoundedOutlines() {
+        val density = Density(density = 2.75f, fontScale = 1f)
+        val sampleSize = Size(width = 360f, height = 140f)
+
+        for (style in StudyTrackerCornerStyle.entries) {
+            val shapes = StudyTrackerShapes.forStyle(style)
+            val uniformSlots = listOf(
+                shapes.tile,
+                shapes.block,
+                shapes.chip,
+                shapes.control,
+                shapes.card,
+                shapes.pill,
+                shapes.capsule,
+                shapes.dock,
+            )
+            for (slot in uniformSlots) {
+                assertThat(slot).isInstanceOf(RoundedCornerShape::class.java)
+                val outline = slot.createOutline(sampleSize, LayoutDirection.Ltr, density)
+                assertThat(outline).isInstanceOf(Outline.Rounded::class.java)
+            }
+
+            // Sheet uses top-only RoundedCornerShape (0dp bottom corners).
+            assertThat(shapes.sheet).isInstanceOf(RoundedCornerShape::class.java)
+            val expectedTopPx = with(density) { shapes.sheetCornerDp.toPx() }
+            assertThat(shapes.sheet.topStart.toPx(sampleSize, density)).isWithin(0.01f).of(expectedTopPx)
+            assertThat(shapes.sheet.topEnd.toPx(sampleSize, density)).isWithin(0.01f).of(expectedTopPx)
+            assertThat(shapes.sheet.bottomStart.toPx(sampleSize, density)).isEqualTo(0f)
+            assertThat(shapes.sheet.bottomEnd.toPx(sampleSize, density)).isEqualTo(0f)
+        }
     }
 
     @Test
@@ -65,9 +110,14 @@ class StudyTrackerShapesTest {
         val comfortable = StudyTrackerSpacing.forDensity(StudyTrackerDensity.COMFORTABLE)
         val spacious = StudyTrackerSpacing.forDensity(StudyTrackerDensity.SPACIOUS)
 
-        assertThat(compact.rowHeight).isEqualTo(52.dp)
-        assertThat(comfortable.rowHeight).isEqualTo(60.dp)
-        assertThat(spacious.rowHeight).isEqualTo(68.dp)
+        assertThat(compact.rowHeight).isEqualTo(56.dp)
+        assertThat(comfortable.rowHeight).isEqualTo(68.dp)
+        assertThat(spacious.rowHeight).isEqualTo(76.dp)
+
+        // Generous default breathing rhythm on COMFORTABLE.
+        assertThat(comfortable.screenHorizontal).isEqualTo(20.dp)
+        assertThat(comfortable.sectionGap).isEqualTo(24.dp)
+        assertThat(comfortable.cardPadding).isEqualTo(18.dp)
 
         // Minimum accessible tap target is invariant across all density profiles.
         assertThat(compact.touchTargetMin).isEqualTo(48.dp)
@@ -91,28 +141,57 @@ class StudyTrackerShapesTest {
     }
 
     @Test
-    fun agslSurfaceGrain_gatesApi33ReduceTransparencyAndOpacityCeiling() {
+    fun agslSurfaceGrain_disabledByDefaultAndGatesApi33ReduceTransparencyAndOpacityCeiling() {
         assertThat(clampSurfaceGrainOpacity(-0.2f)).isEqualTo(0f)
         assertThat(clampSurfaceGrainOpacity(Float.NaN)).isEqualTo(0f)
         assertThat(clampSurfaceGrainOpacity(0.5f)).isEqualTo(MAX_SURFACE_GRAIN_OPACITY)
         assertThat(clampSurfaceGrainOpacity(0.02f)).isEqualTo(0.02f)
 
-        // API 31–32: no-op
-        assertThat(
-            shouldRenderSurfaceGrain(sdkInt = 31, enabled = true, reduceTransparency = false, opacity = 0.02f),
-        ).isFalse()
-        assertThat(
-            shouldRenderSurfaceGrain(sdkInt = 32, enabled = true, reduceTransparency = false, opacity = 0.02f),
-        ).isFalse()
-
-        // API 33+ with reduceTransparency == true: no-op
-        assertThat(
-            shouldRenderSurfaceGrain(sdkInt = 33, enabled = true, reduceTransparency = true, opacity = 0.02f),
-        ).isFalse()
-
-        // API 33+ normal: enabled
+        // Disabled by default even on API 33+ unless explicitly opted in.
         assertThat(
             shouldRenderSurfaceGrain(sdkInt = 33, enabled = true, reduceTransparency = false, opacity = 0.02f),
+        ).isFalse()
+
+        // Explicit opt-in still gates API 31–32.
+        assertThat(
+            shouldRenderSurfaceGrain(
+                sdkInt = 31,
+                enabled = true,
+                reduceTransparency = false,
+                opacity = 0.02f,
+                explicitOptIn = true,
+            ),
+        ).isFalse()
+        assertThat(
+            shouldRenderSurfaceGrain(
+                sdkInt = 32,
+                enabled = true,
+                reduceTransparency = false,
+                opacity = 0.02f,
+                explicitOptIn = true,
+            ),
+        ).isFalse()
+
+        // Explicit opt-in still gates reduceTransparency == true.
+        assertThat(
+            shouldRenderSurfaceGrain(
+                sdkInt = 33,
+                enabled = true,
+                reduceTransparency = true,
+                opacity = 0.02f,
+                explicitOptIn = true,
+            ),
+        ).isFalse()
+
+        // API 33+ with explicit opt-in & enabled: allowed.
+        assertThat(
+            shouldRenderSurfaceGrain(
+                sdkInt = 33,
+                enabled = true,
+                reduceTransparency = false,
+                opacity = 0.02f,
+                explicitOptIn = true,
+            ),
         ).isTrue()
     }
 }

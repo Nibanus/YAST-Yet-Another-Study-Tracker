@@ -1,5 +1,6 @@
 package com.nibanus.studytracker.core.designsystem.theme
 
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -38,8 +39,8 @@ data class StudyTrackerSpacing(
     val xxl: Dp = 32.dp,
     val screenHorizontal: Dp = 20.dp,
     val sectionGap: Dp = 24.dp,
-    val cardPadding: Dp = 16.dp,
-    val rowHeight: Dp = 60.dp,
+    val cardPadding: Dp = 18.dp,
+    val rowHeight: Dp = 68.dp,
     val touchTargetMin: Dp = 48.dp,
     val capsuleHeight: Dp = 56.dp,
     val capsuleBottomGap: Dp = 10.dp,
@@ -64,7 +65,7 @@ data class StudyTrackerSpacing(
                 xxl = (32f * s).dp,
                 screenHorizontal = 20.dp,
                 sectionGap = (24f * s).dp,
-                cardPadding = (16f * s).dp,
+                cardPadding = (18f * s).dp,
                 rowHeight = density.rowHeightDp.dp,
                 touchTargetMin = 48.dp,
                 capsuleHeight = 56.dp,
@@ -340,6 +341,9 @@ fun StudyTrackerTheme(
         LocalOledTrueBlack provides (oledTrueBlack && resolvedPalette.isDark),
         LocalPrefersReducedMotion provides effectiveReducedMotion,
         LocalHapticEngine provides hapticEngine,
+        // Disable Android 13 full-screen Stretch Overscroll FBO (11.88–19.06 MB scratch
+        // RenderTarget copies burning 20–27 ms GPU/frame on mid-range Adreno GPUs).
+        LocalOverscrollFactory provides null,
     ) {
         MaterialTheme(
             colorScheme = materialColorScheme,

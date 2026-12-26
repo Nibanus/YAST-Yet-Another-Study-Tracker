@@ -106,4 +106,64 @@ class FrostedSurfaceBudgetTest {
             ),
         ).isEqualTo(0f)
     }
+
+    @Test
+    fun resolveEffectiveFrostedTier_defaultsToSatinGlassUnlessLiveBackdropBlurOptedIn() {
+        // Default (enableLiveBackdropBlur = false) selects Satin Translucent Glass (zero Haze pass).
+        assertThat(
+            resolveEffectiveFrostedTier(
+                requestedBlurDp = 18f,
+                isPowerSaveMode = false,
+                isLowRamDevice = false,
+                reduceTransparency = false,
+            ),
+        ).isEqualTo(FrostedRenderTier.TRANSLUCENT_FALLBACK)
+
+        // Reduce Transparency still wins over Satin Glass default.
+        assertThat(
+            resolveEffectiveFrostedTier(
+                requestedBlurDp = 18f,
+                isPowerSaveMode = false,
+                isLowRamDevice = false,
+                reduceTransparency = true,
+                enableLiveBackdropBlur = false,
+            ),
+        ).isEqualTo(FrostedRenderTier.OPAQUE_REDUCED_TRANSPARENCY)
+
+        // Opting in to live backdrop blur with HazeState enables GPU_FROSTED.
+        assertThat(
+            resolveEffectiveFrostedTier(
+                requestedBlurDp = 18f,
+                isPowerSaveMode = false,
+                isLowRamDevice = false,
+                reduceTransparency = false,
+                enableLiveBackdropBlur = true,
+                hasHazeState = true,
+            ),
+        ).isEqualTo(FrostedRenderTier.GPU_FROSTED)
+
+        // Missing HazeState degrades cleanly to Satin Translucent Glass even when opted in.
+        assertThat(
+            resolveEffectiveFrostedTier(
+                requestedBlurDp = 18f,
+                isPowerSaveMode = false,
+                isLowRamDevice = false,
+                reduceTransparency = false,
+                enableLiveBackdropBlur = true,
+                hasHazeState = false,
+            ),
+        ).isEqualTo(FrostedRenderTier.TRANSLUCENT_FALLBACK)
+    }
+
+    @Test
+    fun resolveFrostedShadowElevation_defaultsToZeroDpToSkipShadowBlurPass() {
+        assertThat(resolveFrostedShadowElevation(FrostedRenderTier.TRANSLUCENT_FALLBACK)).isEqualTo(0.dp)
+        assertThat(resolveFrostedShadowElevation(FrostedRenderTier.GPU_FROSTED)).isEqualTo(0.dp)
+        assertThat(resolveFrostedShadowElevation(FrostedRenderTier.OPAQUE_REDUCED_TRANSPARENCY)).isEqualTo(0.dp)
+
+        // Explicit elevation still works on non-opaque tiers, clamped non-negative.
+        assertThat(resolveFrostedShadowElevation(FrostedRenderTier.TRANSLUCENT_FALLBACK, 6.dp)).isEqualTo(6.dp)
+        assertThat(resolveFrostedShadowElevation(FrostedRenderTier.TRANSLUCENT_FALLBACK, (-4).dp)).isEqualTo(0.dp)
+        assertThat(resolveFrostedShadowElevation(FrostedRenderTier.OPAQUE_REDUCED_TRANSPARENCY, 6.dp)).isEqualTo(0.dp)
+    }
 }

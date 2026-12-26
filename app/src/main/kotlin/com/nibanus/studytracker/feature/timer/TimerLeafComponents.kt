@@ -327,9 +327,9 @@ fun LiveTodayTotalText(
 }
 
 /**
- * Leaf-isolated `48.dp` [ConicalActivityRing] + goal readout for `TodayHeroSection`.
+ * Leaf-isolated `52.dp` [ConicalActivityRing] + goal readout for `TodayHeroSection`.
  * Updates live while a session is running without triggering any parent recomposition.
- * Caps inner ring label scaling cleanly so `1.3×–1.5×` font scale never clips inside the 48dp ring.
+ * Caps inner ring label scaling cleanly so `1.3×–1.5×` font scale never clips inside the 52dp ring.
  */
 @Composable
 fun LiveTodayGoalRing(
@@ -390,15 +390,15 @@ fun LiveTodayGoalRing(
     ) {
         ConicalActivityRing(
             progress = progress,
-            size = ConicalActivityRingSize.COMPACT.diameter,
-            strokeWidth = ConicalActivityRingSize.COMPACT.strokeWidth,
+            size = 52.dp,
+            strokeWidth = 5.dp,
             startColor = ringAccent,
             animateOnEntry = true,
         ) {
             CompositionLocalProvider(LocalDensity provides clampedRingDensity) {
                 Text(
                     text = if (pct >= 1000) "999%" else "$pct%",
-                    style = typography.caption.copy(fontSize = 10.sp),
+                    style = typography.caption.copy(fontSize = 11.sp),
                     color = if (progress >= 1f) palette.positive else palette.inkPrimary,
                     maxLines = 1,
                     softWrap = false,
@@ -429,7 +429,7 @@ fun LiveMultiSegmentProgressBar(
     liveTimerState: LiveTimerState,
     clock: MonotonicClock,
     modifier: Modifier = Modifier,
-    height: Dp = 6.dp,
+    height: Dp = 4.dp,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val subjectPalette = StudyTrackerThemeTokens.subjectPalette

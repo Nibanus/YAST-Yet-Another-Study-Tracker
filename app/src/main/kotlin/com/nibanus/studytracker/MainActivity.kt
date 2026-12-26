@@ -105,5 +105,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // Compose paints palette.ground once on the root shell; clear the DecorView
+        // window background to eliminate a redundant 1080×2400 full-screen fill every frame.
+        window.setBackgroundDrawable(null)
     }
 }

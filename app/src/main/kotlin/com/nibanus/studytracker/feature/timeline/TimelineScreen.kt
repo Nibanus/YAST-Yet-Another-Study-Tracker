@@ -260,28 +260,26 @@ internal fun TimelineScreenContent(
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.ground),
+        modifier = modifier.fillMaxSize(),
     ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = spacing.screenHorizontal,
-                end = spacing.screenHorizontal,
-                top = 12.dp,
+                start = spacing.screenHorizontal.coerceAtLeast(20.dp),
+                end = spacing.screenHorizontal.coerceAtLeast(20.dp),
+                top = 16.dp,
                 bottom = bottomContentPadding,
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // 1. Header: Title + Rest Day badge + "+ Log", Date Stepper (with swipe nav), Daily Total (tnum)
+            // 1. Airy Header: Title + Rest Day badge + "+ Log", Date Stepper (with swipe nav), Daily Total (tnum)
             item(key = "timeline_header") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -372,12 +370,12 @@ internal fun TimelineScreenContent(
                                 )
                             },
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             DayStepperIconButton(
                                 icon = Icons.Rounded.ChevronLeft,
@@ -397,7 +395,7 @@ internal fun TimelineScreenContent(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .weight(1f, fill = false)
-                                    .padding(horizontal = 4.dp),
+                                    .padding(horizontal = 6.dp),
                             )
 
                             DayStepperIconButton(
@@ -494,6 +492,7 @@ internal fun TimelineScreenContent(
                     selectedOption = uiState.viewMode,
                     onOptionSelected = onSelectViewMode,
                     labelProvider = { it.label },
+                    modifier = Modifier.padding(vertical = 2.dp),
                 )
             }
 
@@ -545,12 +544,12 @@ internal fun TimelineScreenContent(
                 }
             }
 
-            // 4. Clean Session Log List / Summary Footer inside G2 squircle group
+            // 4. Clean Session Log List / Summary Footer inside grouped card
             if (uiState.sessions.isNotEmpty()) {
                 item(key = "timeline_sessions_section") {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -579,7 +578,8 @@ internal fun TimelineScreenContent(
                                 .fillMaxWidth()
                                 .clip(shapes.card)
                                 .background(palette.raised)
-                                .border(0.5.dp, palette.hairline, shapes.card),
+                                .border(0.5.dp, palette.hairline, shapes.card)
+                                .padding(vertical = 4.dp),
                         ) {
                             uiState.sessions.forEachIndexed { index, item ->
                                 TimelineSessionRow(
@@ -590,7 +590,7 @@ internal fun TimelineScreenContent(
                                     },
                                 )
                                 if (index < uiState.sessions.lastIndex) {
-                                    HairlineDivider(startIndent = 38.dp)
+                                    HairlineDivider(startIndent = 42.dp)
                                 }
                             }
                         }
@@ -824,15 +824,15 @@ private fun TimelineSessionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
+            .heightIn(min = 68.dp)
             .clickable(
                 role = Role.Button,
                 onClickLabel = "Edit or split ${item.subjectName} session",
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(
             modifier = Modifier
@@ -843,7 +843,7 @@ private fun TimelineSessionRow(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = item.subjectName,

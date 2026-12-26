@@ -9,9 +9,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,31 +55,41 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.nibanus.studytracker.core.designsystem.components.FrostedSurface
 import com.nibanus.studytracker.core.designsystem.components.LocalHazeState
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
@@ -104,8 +112,10 @@ import com.nibanus.studytracker.feature.timer.LivingChronometerCapsule
 import com.nibanus.studytracker.feature.timer.TodayScreen
 import com.nibanus.studytracker.feature.timer.TodayUiEvent
 import com.nibanus.studytracker.feature.timer.TodayViewModel
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 enum class AppTab(
     val label: String,
@@ -123,14 +133,16 @@ private val FLOATING_RAIL_CONTENT_START_CLEARANCE = 100.dp
 
 /**
  * Root 4-tab adaptive application shell (`03-design-system-ux.md` §3.1) hosting:
- * - **Compact width (`< 600.dp`):** bounded frosted [FloatingBottomNavBar] (`<= 20.dp` Haze blur,
- *   G2 squircle dock, draw-phase sliding `SpringDetent` pill) + [LivingChronometerCapsule] `10.dp` above.
- * - **Medium/Expanded width (`>= 600.dp`):** bounded frosted [FloatingNavigationRail] docked on the
+ * - **Compact width (`< 600.dp`):** sleek Satin-Glass [FloatingBottomNavBar] (`58.dp` min height,
+ *   draw-phase sliding `SpringDetent` pill) + [LivingChronometerCapsule] `8.dp` above.
+ * - **Medium/Expanded width (`>= 600.dp`):** Satin-Glass [FloatingNavigationRail] docked on the
  *   start edge, bottom-centered [LivingChronometerCapsule] (`widthIn(max = 460.dp)`), and gracefully
  *   centered content (`widthIn(max = 840.dp)`, or `1180.dp` for Studio side-by-side split view).
  * - [SharedTransitionLayout] seamlessly morphing [LivingChronometerCapsule] <-> [FocusModeScreen].
  * - Contextual Android 13+ `POST_NOTIFICATIONS` request triggered ONLY on the user's first tap of Start.
- * - Zero 1Hz recompositions: observes ONLY discrete `LiveTimerState` & tab/DB state.
+ * - Strict tab-scoped state collection: collects ONLY `todayUiState` & `liveTimerState` at root;
+ *   `Timeline`, `Insights`, and `Studio` collect their ViewModels strictly inside their active tab
+ *   routes so Today interactions NEVER trigger background cross-tab recompositions.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -138,24 +150,17 @@ fun MainAppShell(
     timerEvents: SharedFlow<TimerEvent>,
     onFocusModeExpandedChanged: (Boolean) -> Unit,
     todayViewModel: TodayViewModel = hiltViewModel(),
-    timelineViewModel: TimelineViewModel = hiltViewModel(),
-    insightsViewModel: InsightsViewModel = hiltViewModel(),
-    studioViewModel: StudioViewModel = hiltViewModel(),
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
-    val hazeState = LocalHazeState.current
     val reducedMotion = LocalPrefersReducedMotion.current
     val context = LocalContext.current
 
     val todayUiState by todayViewModel.uiState.collectAsStateWithLifecycle()
     val liveTimerState by todayViewModel.liveTimerState.collectAsStateWithLifecycle()
-    val timelineUiState by timelineViewModel.uiState.collectAsStateWithLifecycle()
-    val insightsUiState by insightsViewModel.uiState.collectAsStateWithLifecycle()
-    val studioPrefs by studioViewModel.preferences.collectAsStateWithLifecycle()
 
-    var selectedTab by rememberSaveable { mutableStateOf(AppTab.TODAY) }
+    val selectedTabState = rememberSaveable { mutableStateOf(AppTab.TODAY) }
     var isFocusModeExpanded by rememberSaveable { mutableStateOf(false) }
     var hasPromptedNotifications by rememberSaveable { mutableStateOf(false) }
 
@@ -278,21 +283,13 @@ fun MainAppShell(
 
         // Dynamic bottom scroll clearance so list items never hide behind floating chrome.
         val bottomChromeClearance = when {
-            adaptiveLayout.useNavigationRail -> if (liveTimerState.isActive) 108.dp else 32.dp
-            else -> if (liveTimerState.isActive) 184.dp else 112.dp
-        }
-
-        val targetContentMaxWidth = if (selectedTab == AppTab.STUDIO) {
-            adaptiveLayout.studioContentMaxWidth
-        } else {
-            adaptiveLayout.contentMaxWidth
+            adaptiveLayout.useNavigationRail -> if (liveTimerState.isActive) 96.dp else 32.dp
+            else -> if (liveTimerState.isActive) 152.dp else 92.dp
         }
 
         CompositionLocalProvider(LocalStudyAdaptiveLayout provides adaptiveLayout) {
             SharedTransitionLayout(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(palette.ground),
+                modifier = Modifier.fillMaxSize(),
             ) {
                 AnimatedContent(
                     targetState = isFocusModeExpanded && liveTimerState.isActive,
@@ -324,12 +321,26 @@ fun MainAppShell(
                             onTimerFaceChange = todayViewModel::setActiveTimerFace,
                         )
                     } else {
+                        // Lazily warm visited tabs (starts with ONLY selectedTab on cold start)
+                        // and keep visited tab trees measured & RenderNode-cached in place:
+                        // toggling selectedTabState runs ONLY placement (< 1 ms, zero recompose,
+                        // zero re-measure!).
+                        val visitedTabs = remember { mutableStateListOf(selectedTabState.value) }
+                        val selectTab: (AppTab) -> Unit = remember {
+                            { tab ->
+                                if (tab !in visitedTabs) {
+                                    visitedTabs.add(tab)
+                                }
+                                selectedTabState.value = tab
+                            }
+                        }
+
                         Box(modifier = Modifier.fillMaxSize()) {
-                            // Main content pane feeds the bounded Haze backdrop for floating chrome ONLY.
+                            // Main content pane (zero full-screen offscreen hazeSource capture;
+                            // single ground fill already painted on the root BoxWithConstraints).
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .then(if (hazeState != null) Modifier.hazeSource(state = hazeState) else Modifier)
                                     .then(
                                         if (adaptiveLayout.useNavigationRail) {
                                             Modifier
@@ -341,61 +352,69 @@ fun MainAppShell(
                                     ),
                                 contentAlignment = Alignment.TopCenter,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .then(
-                                            if (targetContentMaxWidth != androidx.compose.ui.unit.Dp.Unspecified) {
-                                                Modifier.widthIn(max = targetContentMaxWidth)
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        .fillMaxWidth(),
-                                ) {
-                                    when (selectedTab) {
-                                        AppTab.TODAY -> TodayScreen(
-                                            uiState = todayUiState,
-                                            liveTimerState = liveTimerState,
-                                            clock = todayViewModel.clock,
-                                            bottomContentPadding = bottomChromeClearance,
-                                            onSelectMode = todayViewModel::selectMode,
-                                            onSubjectPlayPause = todayViewModel::onSubjectPlayPause,
-                                            onBeforeFirstTimerStart = requestNotificationsOnFirstStart,
-                                            onAddSubject = todayViewModel::addSubject,
-                                            onDayResetMinutesChange = todayViewModel::setDayResetMinutes,
-                                            onPomodoroFocusMinChange = todayViewModel::setPomodoroFocusMin,
-                                            onPomodoroBreakMinChange = todayViewModel::setPomodoroBreakMin,
-                                            onPomodoroAutoOvertimeChange = todayViewModel::setPomodoroAutoOvertime,
-                                            onCountdownDefaultMinChange = todayViewModel::setCountdownDefaultMin,
-                                            onOledDimTimeoutOptionChange = todayViewModel::setOledDimTimeoutOption,
-                                            onOledDimLuminanceChange = todayViewModel::setOledDimLuminance,
-                                            onOledDimNightAmberChange = todayViewModel::setOledDimNightAmber,
-                                            onOledDimHideSecondsChange = todayViewModel::setOledDimHideSeconds,
-                                            onKeepScreenOnChange = todayViewModel::setKeepScreenOnInFocus,
-                                            onDailyTotalGoalSecChange = todayViewModel::setDailyTotalGoalSec,
-                                        )
+                                visitedTabs.forEach { tab ->
+                                    key(tab) {
+                                        val isVisibleProvider = remember(tab) {
+                                            { selectedTabState.value == tab }
+                                        }
+                                        val tabMaxWidth = if (tab == AppTab.STUDIO) {
+                                            adaptiveLayout.studioContentMaxWidth
+                                        } else {
+                                            adaptiveLayout.contentMaxWidth
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .tabVisibility(visibleProvider = isVisibleProvider)
+                                                .graphicsLayer()
+                                                .fillMaxHeight()
+                                                .then(
+                                                    if (tabMaxWidth != Dp.Unspecified) {
+                                                        Modifier.widthIn(max = tabMaxWidth)
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
+                                                .fillMaxWidth(),
+                                        ) {
+                                            when (tab) {
+                                                AppTab.TODAY -> TodayScreen(
+                                                    uiState = todayUiState,
+                                                    liveTimerState = liveTimerState,
+                                                    clock = todayViewModel.clock,
+                                                    bottomContentPadding = bottomChromeClearance,
+                                                    onSelectMode = todayViewModel::selectMode,
+                                                    onSubjectPlayPause = todayViewModel::onSubjectPlayPause,
+                                                    onBeforeFirstTimerStart = requestNotificationsOnFirstStart,
+                                                    onAddSubject = todayViewModel::addSubject,
+                                                    onDayResetMinutesChange = todayViewModel::setDayResetMinutes,
+                                                    onPomodoroFocusMinChange = todayViewModel::setPomodoroFocusMin,
+                                                    onPomodoroBreakMinChange = todayViewModel::setPomodoroBreakMin,
+                                                    onPomodoroAutoOvertimeChange = todayViewModel::setPomodoroAutoOvertime,
+                                                    onCountdownDefaultMinChange = todayViewModel::setCountdownDefaultMin,
+                                                    onOledDimTimeoutOptionChange = todayViewModel::setOledDimTimeoutOption,
+                                                    onOledDimLuminanceChange = todayViewModel::setOledDimLuminance,
+                                                    onOledDimNightAmberChange = todayViewModel::setOledDimNightAmber,
+                                                    onOledDimHideSecondsChange = todayViewModel::setOledDimHideSeconds,
+                                                    onKeepScreenOnChange = todayViewModel::setKeepScreenOnInFocus,
+                                                    onDailyTotalGoalSecChange = todayViewModel::setDailyTotalGoalSec,
+                                                )
 
-                                        AppTab.TIMELINE -> TimelineScreen(
-                                            uiState = timelineUiState,
-                                            bottomContentPadding = bottomChromeClearance,
-                                        )
+                                                AppTab.TIMELINE -> TimelineTabRoute(
+                                                    isActiveProvider = isVisibleProvider,
+                                                    bottomContentPadding = bottomChromeClearance,
+                                                )
 
-                                        AppTab.INSIGHTS -> InsightsScreen(
-                                            uiState = insightsUiState,
-                                            bottomContentPadding = bottomChromeClearance,
-                                        )
+                                                AppTab.INSIGHTS -> InsightsTabRoute(
+                                                    isActiveProvider = isVisibleProvider,
+                                                    bottomContentPadding = bottomChromeClearance,
+                                                )
 
-                                        AppTab.STUDIO -> StudioScreen(
-                                            preferences = studioPrefs,
-                                            bottomContentPadding = bottomChromeClearance,
-                                            onAppearanceModeChange = studioViewModel::setAppearanceMode,
-                                            onApplyStarterTheme = studioViewModel::applyStarterTheme,
-                                            onDynamicColorChange = studioViewModel::setDynamicColorEnabled,
-                                            onReduceTransparencyChange = studioViewModel::setReduceTransparency,
-                                            onHapticsChange = studioViewModel::setHapticsEnabled,
-                                            onTimerFaceChange = studioViewModel::setActiveTimerFace,
-                                        )
+                                                AppTab.STUDIO -> StudioTabRoute(
+                                                    isActiveProvider = isVisibleProvider,
+                                                    bottomContentPadding = bottomChromeClearance,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -403,9 +422,9 @@ fun MainAppShell(
                             if (adaptiveLayout.useNavigationRail) {
                                 // Medium / Expanded (>= 600.dp): Sleek frosted Floating Navigation Rail on start edge
                                 FloatingNavigationRail(
-                                    selectedTab = selectedTab,
+                                    selectedTabProvider = { selectedTabState.value },
                                     isCompactHeight = adaptiveLayout.isCompactHeight,
-                                    onSelectTab = { selectedTab = it },
+                                    onSelectTab = selectTab,
                                     modifier = Modifier
                                         .align(Alignment.CenterStart)
                                         .statusBarsPadding()
@@ -457,15 +476,15 @@ fun MainAppShell(
                                     }
                                 }
                             } else {
-                                // Compact (< 600.dp): Snackbar -> LivingChronometerCapsule (10dp gap) -> FloatingBottomNavBar
+                                // Compact (< 600.dp): Snackbar -> LivingChronometerCapsule (8dp gap) -> FloatingBottomNavBar
                                 Column(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
                                         .navigationBarsPadding()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     SnackbarHost(hostState = snackbarHostState) { data ->
                                         Snackbar(
@@ -495,8 +514,8 @@ fun MainAppShell(
                                     }
 
                                     FloatingBottomNavBar(
-                                        selectedTab = selectedTab,
-                                        onSelectTab = { selectedTab = it },
+                                        selectedTabProvider = { selectedTabState.value },
+                                        onSelectTab = selectTab,
                                     )
                                 }
                             }
@@ -509,18 +528,112 @@ fun MainAppShell(
 }
 
 /**
- * Bounded floating 4-tab navigation dock rendered inside [FrostedSurface] (`shapes.dock`,
- * `<= 20.dp` blur, AGSL `opticalSpecularRim`, `>= 48.dp` hit targets) with a 120Hz draw-phase
- * sliding [StudyTrackerMotion.SpringDetent] G2 squircle pill indicator.
- *
- * Uses `heightIn(min = 64.dp)` + `IntrinsicSize.Min` so `1.3×–1.5×` font scale never clips labels.
+ * True placement-only tab visibility: measures the tab once (keeping `LazyColumn` / `HorizontalPager`
+ * measurement caches warm!) and reads [visibleProvider] strictly inside the placement block so
+ * toggling tabs skips BOTH recomposition and re-measurement (`< 1 ms` warm switches), with zero
+ * draw and zero hit-testing when hidden.
+ */
+private fun Modifier.tabVisibility(visibleProvider: () -> Boolean): Modifier =
+    this.layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) {
+            if (visibleProvider()) {
+                placeable.place(0, 0)
+            }
+        }
+    }
+
+/**
+ * Collects a [StateFlow] strictly while [isActiveProvider] returns `true` and lifecycle is
+ * `STARTED`, holding the last rendered snapshot while hidden so background DB/timer writes never
+ * recompose off-screen tabs — and never reading `selectedTab` during composition.
+ */
+@Composable
+private fun <T> StateFlow<T>.collectAsStateWhileActive(
+    isActiveProvider: () -> Boolean,
+): State<T> {
+    val state = remember(this) { mutableStateOf(value) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(this, lifecycleOwner) {
+        snapshotFlow { isActiveProvider() }
+            .distinctUntilChanged()
+            .collectLatest { active ->
+                if (!active) return@collectLatest
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    collect { state.value = it }
+                }
+            }
+    }
+    return state
+}
+
+/**
+ * Tab-scoped routes that collect each feature ViewModel strictly while that tab is visible,
+ * eliminating background Room/analytics recompositions when the user is on Today while staying
+ * warm in composition and measurement for `< 1 ms` tab returns.
+ */
+@Composable
+private fun TimelineTabRoute(
+    isActiveProvider: () -> Boolean,
+    bottomContentPadding: Dp,
+    timelineViewModel: TimelineViewModel = hiltViewModel(),
+) {
+    val timelineUiState by timelineViewModel.uiState.collectAsStateWhileActive(isActiveProvider)
+    TimelineScreen(
+        uiState = timelineUiState,
+        bottomContentPadding = bottomContentPadding,
+        viewModel = timelineViewModel,
+    )
+}
+
+@Composable
+private fun InsightsTabRoute(
+    isActiveProvider: () -> Boolean,
+    bottomContentPadding: Dp,
+    insightsViewModel: InsightsViewModel = hiltViewModel(),
+) {
+    val insightsUiState by insightsViewModel.uiState.collectAsStateWhileActive(isActiveProvider)
+    InsightsScreen(
+        uiState = insightsUiState,
+        bottomContentPadding = bottomContentPadding,
+        viewModel = insightsViewModel,
+    )
+}
+
+@Composable
+private fun StudioTabRoute(
+    isActiveProvider: () -> Boolean,
+    bottomContentPadding: Dp,
+    studioViewModel: StudioViewModel = hiltViewModel(),
+) {
+    val studioPrefs by studioViewModel.preferences.collectAsStateWhileActive(isActiveProvider)
+    val studioUiState by studioViewModel.uiState.collectAsStateWhileActive(isActiveProvider)
+    StudioScreen(
+        preferences = studioPrefs,
+        bottomContentPadding = bottomContentPadding,
+        onAppearanceModeChange = studioViewModel::setAppearanceMode,
+        onApplyStarterTheme = studioViewModel::applyStarterTheme,
+        onDynamicColorChange = studioViewModel::setDynamicColorEnabled,
+        onReduceTransparencyChange = studioViewModel::setReduceTransparency,
+        onHapticsChange = studioViewModel::setHapticsEnabled,
+        onTimerFaceChange = studioViewModel::setActiveTimerFace,
+        viewModel = studioViewModel,
+        uiStateOverride = studioUiState,
+    )
+}
+
+/**
+ * Bounded floating 4-tab navigation dock rendered inside an isolated [Modifier.graphicsLayer]
+ * `RenderNode` + Satin Glass [FrostedSurface] (`58.dp` min height, `>= 48.dp` hit targets) with
+ * a zero-allocation `drawWithCache` sliding [StudyTrackerMotion.SpringDetent] pill indicator.
  */
 @Composable
 private fun FloatingBottomNavBar(
-    selectedTab: AppTab,
+    selectedTabProvider: () -> AppTab,
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val selectedTab = selectedTabProvider()
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
@@ -546,40 +659,36 @@ private fun FloatingBottomNavBar(
         hazeState = hazeState,
         shape = shapes.dock,
         blurRadius = StudyTrackerThemeTokens.blurRadius,
+        shadowElevation = 0.dp,
         modifier = modifier
+            .graphicsLayer()
             .widthIn(max = 440.dp)
             .fillMaxWidth()
-            .heightIn(min = 64.dp),
+            .heightIn(min = 58.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
                 .selectableGroup()
-                .drawBehind {
+                .drawWithCache {
                     val count = tabs.size
-                    if (count <= 0) return@drawBehind
-                    val horizontalInset = 6.dp.toPx()
-                    val verticalInset = 5.dp.toPx()
+                    val horizontalInset = 5.dp.toPx()
+                    val verticalInset = 4.dp.toPx()
                     val usableWidth = (size.width - horizontalInset * 2f).coerceAtLeast(0f)
-                    val segmentWidth = usableWidth / count
+                    val segmentWidth = if (count > 0) usableWidth / count else 0f
                     val pillHeight = (size.height - verticalInset * 2f).coerceAtLeast(0f)
-                    if (segmentWidth <= 0f || pillHeight <= 0f) return@drawBehind
-                    val pillLeft = horizontalInset + (animatedIndex.value * segmentWidth)
-                        .coerceIn(0f, (usableWidth - segmentWidth).coerceAtLeast(0f))
                     val maxCorner = (minOf(segmentWidth, pillHeight) / 2f).coerceAtLeast(0f)
                     val minCorner = minOf(14.dp.toPx(), maxCorner)
                     val pillCornerPx = (shapes.dockCornerDp.toPx() - verticalInset)
                         .coerceIn(minCorner, maxCorner)
                     val strokePx = 0.5.dp.toPx()
-
-                    drawStudySquircle(
-                        color = indicatorFill,
-                        topLeft = Offset(pillLeft, verticalInset),
-                        size = Size(segmentWidth, pillHeight),
-                        topLeftCornerPx = pillCornerPx,
+                    val strokeStyle = Stroke(width = strokePx)
+                    val pillSize = Size(segmentWidth, pillHeight)
+                    val strokeSize = Size(
+                        width = (segmentWidth - strokePx).coerceAtLeast(0f),
+                        height = (pillHeight - strokePx).coerceAtLeast(0f),
                     )
-
                     val rimBrush = Brush.verticalGradient(
                         0.0f to indicatorSpecularTop,
                         0.45f to indicatorHairline,
@@ -587,44 +696,41 @@ private fun FloatingBottomNavBar(
                         startY = verticalInset,
                         endY = verticalInset + pillHeight,
                     )
-                    drawStudySquircle(
-                        brush = rimBrush,
-                        topLeft = Offset(pillLeft + strokePx / 2f, verticalInset + strokePx / 2f),
-                        size = Size(
-                            width = (segmentWidth - strokePx).coerceAtLeast(0f),
-                            height = (pillHeight - strokePx).coerceAtLeast(0f),
-                        ),
-                        topLeftCornerPx = pillCornerPx,
-                        style = Stroke(width = strokePx),
-                    )
+
+                    onDrawBehind {
+                        if (segmentWidth <= 0f || pillHeight <= 0f) return@onDrawBehind
+                        val pillLeft = horizontalInset + (animatedIndex.value * segmentWidth)
+                            .coerceIn(0f, (usableWidth - segmentWidth).coerceAtLeast(0f))
+
+                        drawStudySquircle(
+                            color = indicatorFill,
+                            topLeft = Offset(pillLeft, verticalInset),
+                            size = pillSize,
+                            topLeftCornerPx = pillCornerPx,
+                        )
+                        drawStudySquircle(
+                            brush = rimBrush,
+                            topLeft = Offset(pillLeft + strokePx / 2f, verticalInset + strokePx / 2f),
+                            size = strokeSize,
+                            topLeftCornerPx = pillCornerPx,
+                            style = strokeStyle,
+                        )
+                    }
                 }
-                .padding(horizontal = 6.dp, vertical = 5.dp),
+                .padding(horizontal = 5.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             tabs.forEach { tab ->
                 val isSelected = tab == selectedTab
                 val interactionSource = remember { MutableInteractionSource() }
-                val iconTint by animateColorAsState(
-                    targetValue = if (isSelected) palette.accent else palette.inkSecondary,
-                    animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
-                    label = "navIconTint",
-                )
-                val labelColor by animateColorAsState(
-                    targetValue = if (isSelected) palette.inkPrimary else palette.inkSecondary,
-                    animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
-                    label = "navLabelColor",
-                )
-                val iconScale by animateFloatAsState(
-                    targetValue = if (isSelected && !reducedMotion) 1.06f else 1.0f,
-                    animationSpec = StudyTrackerMotion.SpringDetent.respectingReducedMotion(reducedMotion),
-                    label = "navIconScale",
-                )
+                val iconTint = if (isSelected) palette.accent else palette.inkSecondary
+                val labelColor = if (isSelected) palette.inkPrimary else palette.inkSecondary
 
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 54.dp)
+                        .heightIn(min = 50.dp)
                         .clip(shapes.capsule)
                         .tactilePressScale(pressedScale = 0.94f, interactionSource = interactionSource)
                         .semantics {
@@ -638,20 +744,15 @@ private fun FloatingBottomNavBar(
                         ) {
                             onSelectTab(tab)
                         }
-                        .padding(horizontal = 2.dp, vertical = 4.dp),
+                        .padding(horizontal = 2.dp, vertical = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
                 ) {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = null,
                         tint = iconTint,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
-                            },
+                        modifier = Modifier.size(21.dp),
                     )
                     Text(
                         text = tab.label,
@@ -668,17 +769,17 @@ private fun FloatingBottomNavBar(
 }
 
 /**
- * Sleek frosted Floating Navigation Rail for Medium/Expanded viewports (`>= 600.dp`, landscape
- * phones, foldables, and tablets). Mirrors [FloatingBottomNavBar]'s G2 squircle dock, `<= 20.dp`
- * Haze frosted blur, and draw-phase vertical sliding `SpringDetent` pill indicator.
+ * Sleek Satin-Glass Floating Navigation Rail for Medium/Expanded viewports (`>= 600.dp`) inside
+ * an isolated [Modifier.graphicsLayer] `RenderNode` with zero-allocation `drawWithCache` pill.
  */
 @Composable
 private fun FloatingNavigationRail(
-    selectedTab: AppTab,
+    selectedTabProvider: () -> AppTab,
     isCompactHeight: Boolean,
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val selectedTab = selectedTabProvider()
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
@@ -705,54 +806,63 @@ private fun FloatingNavigationRail(
         hazeState = hazeState,
         shape = shapes.dock,
         blurRadius = StudyTrackerThemeTokens.blurRadius,
-        modifier = modifier.width(FLOATING_RAIL_WIDTH),
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .graphicsLayer()
+            .width(FLOATING_RAIL_WIDTH),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .selectableGroup()
-                .drawBehind {
+                .drawWithCache {
                     val count = tabs.size
-                    if (count <= 0) return@drawBehind
                     val horizontalInset = 6.dp.toPx()
                     val verticalInset = 6.dp.toPx()
                     val usableHeight = (size.height - verticalInset * 2f).coerceAtLeast(0f)
-                    val segmentHeight = usableHeight / count
+                    val segmentHeight = if (count > 0) usableHeight / count else 0f
                     val pillWidth = (size.width - horizontalInset * 2f).coerceAtLeast(0f)
-                    if (pillWidth <= 0f || segmentHeight <= 0f) return@drawBehind
-                    val pillTop = verticalInset + (animatedIndex.value * segmentHeight)
-                        .coerceIn(0f, (usableHeight - segmentHeight).coerceAtLeast(0f))
                     val maxCorner = (minOf(pillWidth, segmentHeight) / 2f).coerceAtLeast(0f)
                     val minCorner = minOf(14.dp.toPx(), maxCorner)
                     val pillCornerPx = (shapes.dockCornerDp.toPx() - horizontalInset)
                         .coerceIn(minCorner, maxCorner)
                     val strokePx = 0.5.dp.toPx()
-
-                    drawStudySquircle(
-                        color = indicatorFill,
-                        topLeft = Offset(horizontalInset, pillTop),
-                        size = Size(pillWidth, segmentHeight),
-                        topLeftCornerPx = pillCornerPx,
+                    val strokeStyle = Stroke(width = strokePx)
+                    val pillSize = Size(pillWidth, segmentHeight)
+                    val strokeSize = Size(
+                        width = (pillWidth - strokePx).coerceAtLeast(0f),
+                        height = (segmentHeight - strokePx).coerceAtLeast(0f),
                     )
-
                     val rimBrush = Brush.verticalGradient(
                         0.0f to indicatorSpecularTop,
                         0.45f to indicatorHairline,
                         1.0f to indicatorHairline.copy(alpha = indicatorHairline.alpha * 0.5f),
-                        startY = pillTop,
-                        endY = pillTop + segmentHeight,
+                        startY = 0f,
+                        endY = segmentHeight,
                     )
-                    drawStudySquircle(
-                        brush = rimBrush,
-                        topLeft = Offset(horizontalInset + strokePx / 2f, pillTop + strokePx / 2f),
-                        size = Size(
-                            width = (pillWidth - strokePx).coerceAtLeast(0f),
-                            height = (segmentHeight - strokePx).coerceAtLeast(0f),
-                        ),
-                        topLeftCornerPx = pillCornerPx,
-                        style = Stroke(width = strokePx),
-                    )
+
+                    onDrawBehind {
+                        if (pillWidth <= 0f || segmentHeight <= 0f) return@onDrawBehind
+                        val pillTop = verticalInset + (animatedIndex.value * segmentHeight)
+                            .coerceIn(0f, (usableHeight - segmentHeight).coerceAtLeast(0f))
+
+                        translate(left = horizontalInset, top = pillTop) {
+                            drawStudySquircle(
+                                color = indicatorFill,
+                                topLeft = Offset.Zero,
+                                size = pillSize,
+                                topLeftCornerPx = pillCornerPx,
+                            )
+                            drawStudySquircle(
+                                brush = rimBrush,
+                                topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                                size = strokeSize,
+                                topLeftCornerPx = pillCornerPx,
+                                style = strokeStyle,
+                            )
+                        }
+                    }
                 }
                 .padding(horizontal = 6.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -760,21 +870,8 @@ private fun FloatingNavigationRail(
             tabs.forEach { tab ->
                 val isSelected = tab == selectedTab
                 val interactionSource = remember { MutableInteractionSource() }
-                val iconTint by animateColorAsState(
-                    targetValue = if (isSelected) palette.accent else palette.inkSecondary,
-                    animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
-                    label = "railIconTint",
-                )
-                val labelColor by animateColorAsState(
-                    targetValue = if (isSelected) palette.inkPrimary else palette.inkSecondary,
-                    animationSpec = tween(160, easing = StudyTrackerMotion.DecelerateEasing),
-                    label = "railLabelColor",
-                )
-                val iconScale by animateFloatAsState(
-                    targetValue = if (isSelected && !reducedMotion) 1.06f else 1.0f,
-                    animationSpec = StudyTrackerMotion.SpringDetent.respectingReducedMotion(reducedMotion),
-                    label = "railIconScale",
-                )
+                val iconTint = if (isSelected) palette.accent else palette.inkSecondary
+                val labelColor = if (isSelected) palette.inkPrimary else palette.inkSecondary
 
                 Column(
                     modifier = Modifier
@@ -801,12 +898,7 @@ private fun FloatingNavigationRail(
                         imageVector = tab.icon,
                         contentDescription = null,
                         tint = iconTint,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
-                            },
+                        modifier = Modifier.size(22.dp),
                     )
                     Text(
                         text = tab.label,

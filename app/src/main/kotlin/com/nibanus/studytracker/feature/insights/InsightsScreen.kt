@@ -143,24 +143,23 @@ internal fun InsightsScreenContent(
     val heatmap = uiState.heatmap
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.ground),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = spacing.screenHorizontal,
             end = spacing.screenHorizontal,
-            top = 12.dp,
+            top = 16.dp,
             bottom = bottomContentPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // 1. Header + Period Segmented Pill Bar + < Range > Stepper + Subject Filter Strip
+        // 1. Airy Header + Period Segmented Pill Bar + < Range > Stepper + Subject Filter Strip
         item(key = "insights_header_controls") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .statusBarsPadding()
+                    .padding(bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -335,12 +334,12 @@ internal fun InsightsScreenContent(
 }
 
 /**
- * Level-1 G2 squircle card surface (`palette.raised` + `0.5.dp` hairline, ZERO backdrop blur).
+ * Level-1 card surface (`palette.raised` + `0.5.dp` hairline, ZERO backdrop blur, `20.dp` padding).
  */
 @Composable
 private fun InsightsCardSurface(
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(18.dp),
+    contentPadding: PaddingValues = PaddingValues(20.dp),
     content: @Composable () -> Unit,
 ) {
     val palette = StudyTrackerThemeTokens.palette
@@ -651,7 +650,7 @@ private fun HeroSummaryCard(
     InsightsCardSurface {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val stackHeroVertically = density.fontScale >= 1.35f && maxWidth < 360.dp
@@ -695,7 +694,7 @@ private fun HeroSummaryCard(
                     Column(
                         modifier = colModifier,
                         horizontalAlignment = if (stackHeroVertically) Alignment.CenterHorizontally else Alignment.Start,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
                             text = "${periodDisplayLabel(period).uppercase(Locale.US)} TOTAL",
@@ -765,7 +764,7 @@ private fun HeroSummaryCard(
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         ringComposable()
                         summaryColumn(Modifier.fillMaxWidth())
@@ -773,7 +772,7 @@ private fun HeroSummaryCard(
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ringComposable()
@@ -789,9 +788,9 @@ private fun HeroSummaryCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min)
-                    .heightIn(min = 42.dp),
+                    .heightIn(min = 44.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 HeroKpiColumn(
                     label = if (period == AnalyticsPeriod.DAY) "Longest Block" else "Daily Avg",
@@ -869,7 +868,7 @@ private fun StudyTrendAndMomentumCard(
     InsightsCardSurface {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -982,8 +981,8 @@ private fun MomentumStatPill(
             .clip(shapes.chip)
             .background(palette.elevated, shapes.chip)
             .border(0.5.dp, palette.hairline, shapes.chip)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1172,7 +1171,7 @@ private fun SubjectBreakdownRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 60.dp)
             .clip(shapes.chip)
             .background(rowBg, shapes.chip)
             .clickable(
@@ -1182,8 +1181,8 @@ private fun SubjectBreakdownRow(
                 onClickLabel = if (isSelected) "Clear ${share.subjectName} filter" else "Filter insights by ${share.subjectName}",
                 onClick = onClick,
             )
-            .padding(vertical = 11.dp, horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(vertical = 12.dp, horizontal = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1274,7 +1273,7 @@ private fun FocusQualityGridCard(
     InsightsCardSurface {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1302,9 +1301,9 @@ private fun FocusQualityGridCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min)
-                    .heightIn(min = 64.dp),
+                    .heightIn(min = 68.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 FocusQualityCell(
                     label = "Median Block",
@@ -1466,7 +1465,7 @@ private fun DDayPaceCard(readout: DDayPaceReadout) {
     InsightsCardSurface {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (wrapHeader) {
                 FlowRow(

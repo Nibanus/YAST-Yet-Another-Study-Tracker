@@ -1,6 +1,8 @@
 package com.nibanus.studytracker.core.designsystem.motion
 
 import androidx.compose.animation.core.Spring
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.ModifierNodeElement
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -93,5 +95,17 @@ class StudyTrackerMotionTest {
         val clampedDetent = StudyTrackerMotion.SpringDetent.respectingReducedMotion(reducedMotion = true)
         assertThat(clampedDetent.dampingRatio).isEqualTo(Spring.DampingRatioNoBouncy)
         assertThat(clampedDetent.stiffness).isAtLeast(1200f)
+    }
+
+    @Test
+    fun tactilePressScale_usesZeroOverheadModifierNodeElementInsteadOfComposed() {
+        val modA = Modifier.tactilePressScale(pressedScale = 0.96f, enabled = true)
+        val modB = Modifier.tactilePressScale(pressedScale = 0.96f, enabled = true)
+        val modClamped = Modifier.tactilePressScale(pressedScale = 0.50f, enabled = true)
+        val modMin = Modifier.tactilePressScale(pressedScale = 0.85f, enabled = true)
+
+        assertThat(modA).isInstanceOf(ModifierNodeElement::class.java)
+        assertThat(modA).isEqualTo(modB)
+        assertThat(modClamped).isEqualTo(modMin)
     }
 }

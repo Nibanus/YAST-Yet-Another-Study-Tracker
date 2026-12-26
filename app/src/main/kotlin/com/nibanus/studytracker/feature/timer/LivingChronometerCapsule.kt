@@ -87,7 +87,7 @@ object TimerMorphKeys {
  * - Razor-thin `2.dp` bottom live progress hairline for Pomodoro / Countdown / Break sessions.
  * - Isolated leaf 1Hz chronometer ticking via [LiveSessionClockText] with zero `liveRegion` spam
  *   and clear on-demand TalkBack readout.
- * - `heightIn(min = 64.dp)` + bounded clock font-scale so `1.3×–1.5×` never clips or squeezes buttons.
+ * - `heightIn(min = 56.dp)` + bounded clock font-scale so `1.3×–1.5×` never clips or squeezes buttons.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -172,7 +172,7 @@ fun LivingChronometerCapsule(
             modifier = modifier
                 .widthIn(max = maxWidth)
                 .fillMaxWidth()
-                .heightIn(min = 64.dp)
+                .heightIn(min = 56.dp)
                 .sharedBounds(
                     sharedContentState = rememberSharedContentState(key = TimerMorphKeys.CONTAINER),
                     animatedVisibilityScope = animatedVisibilityScope,
@@ -273,8 +273,8 @@ fun LivingChronometerCapsule(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 4.dp)
-                    .size(width = 22.dp, height = 2.5.dp)
+                    .padding(top = 3.dp)
+                    .size(width = 20.dp, height = 2.5.dp)
                     .clip(shapes.pill)
                     .background(palette.inkTertiary.copy(alpha = 0.36f)),
             )
@@ -282,8 +282,8 @@ fun LivingChronometerCapsule(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                    .heightIn(min = 56.dp)
+                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -368,7 +368,7 @@ fun LivingChronometerCapsule(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(36.dp)
                             .sharedElement(
                                 sharedContentState = rememberSharedContentState(key = TimerMorphKeys.PRIMARY_ACTION),
                                 animatedVisibilityScope = animatedVisibilityScope,
@@ -393,7 +393,7 @@ fun LivingChronometerCapsule(
                             imageVector = if (liveTimerState.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = null,
                             tint = if (liveTimerState.isRunning) subjectSlot.onContainer else palette.onAccent,
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
