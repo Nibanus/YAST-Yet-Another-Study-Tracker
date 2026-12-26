@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -283,10 +285,11 @@ internal fun TimelineScreenContent(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -294,6 +297,9 @@ internal fun TimelineScreenContent(
                                 text = "Timeline",
                                 style = typography.headline,
                                 color = palette.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             if (uiState.isRestDay) {
                                 RestDayBadge()
@@ -309,7 +315,10 @@ internal fun TimelineScreenContent(
                                 .background(palette.accentContainer)
                                 .border(0.5.dp, palette.accent.copy(alpha = 0.35f), shapes.control)
                                 .tactilePressScale(pressedScale = 0.95f)
-                                .clickable(role = Role.Button) {
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Log manual study session",
+                                ) {
                                     haptic.subtleTap()
                                     editorMode = SessionEditorMode.AddManual
                                 }
@@ -327,6 +336,7 @@ internal fun TimelineScreenContent(
                                 text = "Log",
                                 style = typography.label,
                                 color = palette.accent,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -362,9 +372,10 @@ internal fun TimelineScreenContent(
                                 )
                             },
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -384,7 +395,9 @@ internal fun TimelineScreenContent(
                                 color = palette.inkPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .padding(horizontal = 4.dp),
                             )
 
                             DayStepperIconButton(
@@ -411,7 +424,10 @@ internal fun TimelineScreenContent(
                                     .background(palette.elevated)
                                     .border(0.5.dp, palette.hairline, shapes.chip)
                                     .tactilePressScale(pressedScale = 0.95f)
-                                    .clickable(role = Role.Button) {
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Jump to today",
+                                    ) {
                                         haptic.subtleTap()
                                         onJumpToToday()
                                     }
@@ -422,6 +438,7 @@ internal fun TimelineScreenContent(
                                     text = "Today",
                                     style = typography.label,
                                     color = palette.accent,
+                                    maxLines = 1,
                                 )
                             }
                         }
@@ -430,13 +447,16 @@ internal fun TimelineScreenContent(
                     // Editorial Daily Telemetry Strip (tnum total + session count + optional day-reset note)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         Text(
                             text = DurationFormatter.formatHhMmSs(uiState.totalActiveMs),
                             style = typography.metric,
                             color = palette.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
 
                         Column(
@@ -452,12 +472,14 @@ internal fun TimelineScreenContent(
                                 text = sessionLabel,
                                 style = typography.bodyCompact,
                                 color = palette.inkSecondary,
+                                maxLines = 1,
                             )
                             if (uiState.preferences.dayResetMinutes > 0) {
                                 Text(
                                     text = "Resets ${formatMinutesAsClock(uiState.preferences.dayResetMinutes)}",
                                     style = typography.caption,
                                     color = palette.inkTertiary,
+                                    maxLines = 1,
                                 )
                             }
                         }
@@ -532,18 +554,23 @@ internal fun TimelineScreenContent(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = "Sessions",
                                 style = typography.title,
                                 color = palette.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             Text(
                                 text = "Tap to edit or split",
                                 style = typography.caption,
                                 color = palette.inkTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
@@ -621,24 +648,29 @@ internal fun TimelineScreenContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = cellWindowTitle,
                         style = typography.title,
                         color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     Text(
                         text = "${inspector.sessions.size} sessions",
                         style = typography.bodyCompact,
                         color = palette.inkSecondary,
+                        maxLines = 1,
                     )
                 }
 
@@ -787,11 +819,17 @@ private fun TimelineSessionRow(
         }
     }
 
+    val stackDurationBelow = LocalDensity.current.fontScale >= 1.4f
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Edit or split ${item.subjectName} session",
+                onClick = onClick,
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -811,7 +849,7 @@ private fun TimelineSessionRow(
                 text = item.subjectName,
                 style = typography.sectionLabel,
                 color = palette.inkPrimary,
-                maxLines = 1,
+                maxLines = if (stackDurationBelow) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
 
@@ -828,7 +866,7 @@ private fun TimelineSessionRow(
                 text = metaLine,
                 style = typography.bodyCompact,
                 color = palette.inkSecondary,
-                maxLines = 1,
+                maxLines = if (stackDurationBelow) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
 
@@ -848,23 +886,51 @@ private fun TimelineSessionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+
+            if (stackDurationBelow) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = DurationFormatter.formatHhMmSs(session.activeDurationMs),
+                        style = typography.capsuleTimer,
+                        color = palette.inkPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    if (session.overtimeMs > 0L) {
+                        Text(
+                            text = "+${DurationFormatter.formatCompact(session.overtimeMs)} OT",
+                            style = typography.caption,
+                            color = palette.warning,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
 
-        Column(
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = DurationFormatter.formatHhMmSs(session.activeDurationMs),
-                style = typography.capsuleTimer,
-                color = palette.inkPrimary,
-            )
-            if (session.overtimeMs > 0L) {
+        if (!stackDurationBelow) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
-                    text = "+${DurationFormatter.formatCompact(session.overtimeMs)} OT",
-                    style = typography.caption,
-                    color = palette.warning,
+                    text = DurationFormatter.formatHhMmSs(session.activeDurationMs),
+                    style = typography.capsuleTimer,
+                    color = palette.inkPrimary,
+                    maxLines = 1,
+                    softWrap = false,
                 )
+                if (session.overtimeMs > 0L) {
+                    Text(
+                        text = "+${DurationFormatter.formatCompact(session.overtimeMs)} OT",
+                        style = typography.caption,
+                        color = palette.warning,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

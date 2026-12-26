@@ -6,8 +6,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -31,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
+import com.nibanus.studytracker.core.designsystem.components.VerticalHairlineDivider
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.model.ThemeAppearanceMode
@@ -38,6 +42,7 @@ import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.theme.StarterThemes
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
+import com.nibanus.studytracker.ui.STUDIO_SIDE_BY_SIDE_BREAKPOINT_DP
 import kotlinx.coroutines.delay
 
 /**
@@ -129,137 +134,183 @@ fun StudioScreen(
             },
         )
 
-        // 2. Top ~42% Live Interactive Split-Viewport Preview Stage
-        StudioLivePreviewStage(
-            draftSpec = uiState.draftSpec,
-            committedSpec = uiState.committedSpec,
-            contrastAudit = uiState.contrastAudit,
-            preferences = activePrefs,
-            onAutoFixContrast = viewModel::autoFixContrast,
+        // 2 & 3. Adaptive Viewport:
+        // - Wide (>= 680.dp): Side-by-side split view (Left 44% Live 3-Card Preview | Right 56% 5-Tab Editor)
+        // - Compact (< 680.dp): Vertical stacked preview + 5-tab editor
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.42f)
-                .padding(bottom = 8.dp),
-        )
-
-        HairlineDivider()
-
-        // 3. Bottom ~58% 5-Tab Craft Control Deck
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.58f),
+                .weight(1f),
         ) {
-            StudioEditorTabBar(
-                selectedTab = selectedTab,
-                onSelectTab = { selectedTab = it },
-                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
-            )
+            val isWideSplit = maxWidth >= STUDIO_SIDE_BY_SIDE_BREAKPOINT_DP.dp
+            val isCompactHeight = maxHeight < 480.dp
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(
-                    start = spacing.screenHorizontal,
-                    end = spacing.screenHorizontal,
-                    top = 10.dp,
-                    bottom = bottomContentPadding + 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                item(key = "studio_tab_${selectedTab.name}") {
-                    when (selectedTab) {
-                        StudioEditorTab.PRESETS -> PresetsEditorTab(
-                            starterThemes = uiState.starterThemes,
-                            customThemes = uiState.customThemes,
-                            draftSpec = uiState.draftSpec,
-                            lastImportResult = uiState.lastImportResult,
-                            copiedFeedback = copiedFeedback,
-                            onSelectStarterTheme = { starter ->
-                                viewModel.selectStarterTheme(starter)
-                            },
-                            onSelectCustomTheme = viewModel::selectCustomTheme,
-                            onRequestDeleteCustomTheme = { pendingDeleteTheme = it },
-                            onCopyShareCode = {
-                                val code = viewModel.exportShareCode()
-                                val cm = context.getSystemService(ClipboardManager::class.java)
-                                cm?.setPrimaryClip(ClipData.newPlainText("Study Tracker Theme", code))
-                                copiedFeedback = true
-                            },
-                            onOpenPasteDialog = {
-                                viewModel.clearImportFeedback()
-                                showPasteDialog = true
-                            },
-                            onExportThemeJson = {
-                                val slug = uiState.draftSpec.name
-                                    .lowercase()
-                                    .replace(Regex("[^a-z0-9]+"), "-")
-                                    .trim('-')
-                                    .ifEmpty { "custom-theme" }
-                                exportThemeJsonLauncher.launch("$slug.mottheme.json")
-                            },
-                            onImportThemeJson = {
-                                importThemeJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            },
-                            onDismissImportFeedback = viewModel::clearImportFeedback,
-                        )
+            val editorDeck: @Composable (Modifier) -> Unit = { deckModifier ->
+                Column(modifier = deckModifier) {
+                    StudioEditorTabBar(
+                        selectedTab = selectedTab,
+                        onSelectTab = { selectedTab = it },
+                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                    )
 
-                        StudioEditorTab.SURFACES -> SurfacesEditorTab(
-                            preferences = activePrefs,
-                            draftSpec = uiState.draftSpec,
-                            onAppearanceModeChange = onAppearanceModeChange,
-                            onOledTrueBlackChange = { enabled ->
-                                viewModel.updateDraft { it.copy(oledTrueBlack = enabled) }
-                            },
-                            onBlurRadiusChange = { blurDp, recordHistory ->
-                                viewModel.updateDraft(recordHistory = recordHistory) {
-                                    it.copy(blurRadiusDp = blurDp)
-                                }
-                            },
-                            onReduceTransparencyChange = onReduceTransparencyChange,
-                            onCornerStyleChange = { style ->
-                                viewModel.updateDraft { it.copy(cornerStyle = style) }
-                            },
-                            onDensityChange = { density ->
-                                viewModel.updateDraft { it.copy(density = density) }
-                            },
-                        )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(
+                            start = spacing.screenHorizontal,
+                            end = spacing.screenHorizontal,
+                            top = 10.dp,
+                            bottom = bottomContentPadding + 16.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        item(key = "studio_tab_${selectedTab.name}") {
+                            when (selectedTab) {
+                                StudioEditorTab.PRESETS -> PresetsEditorTab(
+                                    starterThemes = uiState.starterThemes,
+                                    customThemes = uiState.customThemes,
+                                    draftSpec = uiState.draftSpec,
+                                    lastImportResult = uiState.lastImportResult,
+                                    copiedFeedback = copiedFeedback,
+                                    onSelectStarterTheme = { starter ->
+                                        viewModel.selectStarterTheme(starter)
+                                    },
+                                    onSelectCustomTheme = viewModel::selectCustomTheme,
+                                    onRequestDeleteCustomTheme = { pendingDeleteTheme = it },
+                                    onCopyShareCode = {
+                                        val code = viewModel.exportShareCode()
+                                        val cm = context.getSystemService(ClipboardManager::class.java)
+                                        cm?.setPrimaryClip(ClipData.newPlainText("Study Tracker Theme", code))
+                                        copiedFeedback = true
+                                    },
+                                    onOpenPasteDialog = {
+                                        viewModel.clearImportFeedback()
+                                        showPasteDialog = true
+                                    },
+                                    onExportThemeJson = {
+                                        val slug = uiState.draftSpec.name
+                                            .lowercase()
+                                            .replace(Regex("[^a-z0-9]+"), "-")
+                                            .trim('-')
+                                            .ifEmpty { "custom-theme" }
+                                        exportThemeJsonLauncher.launch("$slug.mottheme.json")
+                                    },
+                                    onImportThemeJson = {
+                                        importThemeJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    },
+                                    onDismissImportFeedback = viewModel::clearImportFeedback,
+                                )
 
-                        StudioEditorTab.COLORS -> ColorsEditorTab(
-                            draftSpec = uiState.draftSpec,
-                            contrastAudit = uiState.contrastAudit,
-                            dynamicColorMode = uiState.draftSpec.dynamicColorMode,
-                            onSelectAccentHex = viewModel::updateAccentHex,
-                            onDynamicColorModeChange = { mode ->
-                                viewModel.setDynamicColorMode(mode)
-                                onDynamicColorChange(mode != com.nibanus.studytracker.core.model.DynamicColorMode.OFF)
-                            },
-                            onSelectSubjectSlotHex = viewModel::updateSubjectSlotColor,
-                            onAutoFixContrast = viewModel::autoFixContrast,
-                        )
+                                StudioEditorTab.SURFACES -> SurfacesEditorTab(
+                                    preferences = activePrefs,
+                                    draftSpec = uiState.draftSpec,
+                                    onAppearanceModeChange = onAppearanceModeChange,
+                                    onOledTrueBlackChange = { enabled ->
+                                        viewModel.updateDraft { it.copy(oledTrueBlack = enabled) }
+                                    },
+                                    onBlurRadiusChange = { blurDp, recordHistory ->
+                                        viewModel.updateDraft(recordHistory = recordHistory) {
+                                            it.copy(blurRadiusDp = blurDp)
+                                        }
+                                    },
+                                    onReduceTransparencyChange = onReduceTransparencyChange,
+                                    onCornerStyleChange = { style ->
+                                        viewModel.updateDraft { it.copy(cornerStyle = style) }
+                                    },
+                                    onDensityChange = { density ->
+                                        viewModel.updateDraft { it.copy(density = density) }
+                                    },
+                                )
 
-                        StudioEditorTab.TYPE -> TypeEditorTab(
-                            draftSpec = uiState.draftSpec,
-                            hapticsEnabled = activePrefs.hapticsEnabled,
-                            onSelectTypographyPairing = { pairing ->
-                                viewModel.updateDraft { it.copy(typographyPairing = pairing) }
-                            },
-                            onHapticsChange = onHapticsChange,
-                        )
+                                StudioEditorTab.COLORS -> ColorsEditorTab(
+                                    draftSpec = uiState.draftSpec,
+                                    contrastAudit = uiState.contrastAudit,
+                                    dynamicColorMode = uiState.draftSpec.dynamicColorMode,
+                                    onSelectAccentHex = viewModel::updateAccentHex,
+                                    onDynamicColorModeChange = { mode ->
+                                        viewModel.setDynamicColorMode(mode)
+                                        onDynamicColorChange(mode != com.nibanus.studytracker.core.model.DynamicColorMode.OFF)
+                                    },
+                                    onSelectSubjectSlotHex = viewModel::updateSubjectSlotColor,
+                                    onAutoFixContrast = viewModel::autoFixContrast,
+                                )
 
-                        StudioEditorTab.CLOCK -> ClockEditorTab(
-                            preferences = activePrefs,
-                            draftSpec = uiState.draftSpec,
-                            onSelectTimerFace = { faceId ->
-                                viewModel.setActiveTimerFace(faceId)
-                                onTimerFaceChange(faceId)
-                            },
-                            onOledDimLuminanceChange = viewModel::setOledDimLuminance,
-                            onOledDimNightAmberChange = viewModel::setOledDimNightAmber,
-                            onOledDimHideSecondsChange = viewModel::setOledDimHideSeconds,
-                        )
+                                StudioEditorTab.TYPE -> TypeEditorTab(
+                                    draftSpec = uiState.draftSpec,
+                                    hapticsEnabled = activePrefs.hapticsEnabled,
+                                    onSelectTypographyPairing = { pairing ->
+                                        viewModel.updateDraft { it.copy(typographyPairing = pairing) }
+                                    },
+                                    onHapticsChange = onHapticsChange,
+                                )
+
+                                StudioEditorTab.CLOCK -> ClockEditorTab(
+                                    preferences = activePrefs,
+                                    draftSpec = uiState.draftSpec,
+                                    onSelectTimerFace = { faceId ->
+                                        viewModel.setActiveTimerFace(faceId)
+                                        onTimerFaceChange(faceId)
+                                    },
+                                    onOledDimLuminanceChange = viewModel::setOledDimLuminance,
+                                    onOledDimNightAmberChange = viewModel::setOledDimNightAmber,
+                                    onOledDimHideSecondsChange = viewModel::setOledDimHideSeconds,
+                                )
+                            }
+                        }
                     }
+                }
+            }
+
+            if (isWideSplit) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    StudioLivePreviewStage(
+                        draftSpec = uiState.draftSpec,
+                        committedSpec = uiState.committedSpec,
+                        contrastAudit = uiState.contrastAudit,
+                        preferences = activePrefs,
+                        onAutoFixContrast = viewModel::autoFixContrast,
+                        modifier = Modifier
+                            .weight(0.44f)
+                            .fillMaxHeight()
+                            .padding(
+                                top = 6.dp,
+                                bottom = bottomContentPadding.coerceIn(16.dp, 96.dp),
+                            ),
+                    )
+
+                    VerticalHairlineDivider(topIndent = 6.dp, bottomIndent = 12.dp)
+
+                    editorDeck(
+                        Modifier
+                            .weight(0.56f)
+                            .fillMaxHeight(),
+                    )
+                }
+            } else {
+                val previewWeight = if (isCompactHeight) 0.36f else 0.42f
+                val editorWeight = 1f - previewWeight
+
+                Column(modifier = Modifier.fillMaxSize()) {
+                    StudioLivePreviewStage(
+                        draftSpec = uiState.draftSpec,
+                        committedSpec = uiState.committedSpec,
+                        contrastAudit = uiState.contrastAudit,
+                        preferences = activePrefs,
+                        onAutoFixContrast = viewModel::autoFixContrast,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(previewWeight)
+                            .padding(bottom = 8.dp),
+                    )
+
+                    HairlineDivider()
+
+                    editorDeck(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(editorWeight),
+                    )
                 }
             }
         }

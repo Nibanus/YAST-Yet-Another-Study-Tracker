@@ -79,6 +79,11 @@ composeCompiler {
     stabilityConfigurationFiles.add(
         rootProject.layout.projectDirectory.file("compose_compiler_config.conf"),
     )
+    if (project.findProperty("composeCompilerReports")?.toString()?.toBoolean() == true) {
+        val composeCompilerDir = layout.buildDirectory.dir("compose_compiler")
+        reportsDestination.set(composeCompilerDir)
+        metricsDestination.set(composeCompilerDir)
+    }
 }
 
 dependencies {
@@ -199,24 +204,49 @@ abstract class VerifyManifestPermissionsTask : DefaultTask() {
     }
 }
 
-val verifyManifestPermissions = tasks.register<VerifyManifestPermissionsTask>("verifyManifestPermissions") {
+val forbiddenManifestPermissions = listOf(
+    "android.permission.INTERNET",
+    "android.permission.BIND_ACCESSIBILITY_SERVICE",
+    "android.permission.PACKAGE_USAGE_STATS",
+    "android.permission.SYSTEM_ALERT_WINDOW",
+    "android.permission.QUERY_ALL_PACKAGES",
+    "android.permission.USE_EXACT_ALARM",
+    "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+    "android.permission.READ_EXTERNAL_STORAGE",
+    "android.permission.WRITE_EXTERNAL_STORAGE",
+    "android.permission.MANAGE_EXTERNAL_STORAGE",
+)
+
+val verifyDebugManifestPermissions =
+    tasks.register<VerifyManifestPermissionsTask>("verifyDebugManifestPermissions") {
+        group = "verification"
+        description = "Parses the merged debug AndroidManifest.xml and fails if any forbidden/invasive permission is present."
+        forbiddenPermissions.set(forbiddenManifestPermissions)
+        reportFile.set(layout.buildDirectory.file("reports/manifest-permissions-debug-audit.txt"))
+    }
+
+val verifyReleaseManifestPermissions =
+    tasks.register<VerifyManifestPermissionsTask>("verifyReleaseManifestPermissions") {
+        group = "verification"
+        description = "Parses the merged release AndroidManifest.xml and fails if any forbidden/invasive permission is present."
+        forbiddenPermissions.set(forbiddenManifestPermissions)
+        reportFile.set(layout.buildDirectory.file("reports/manifest-permissions-release-audit.txt"))
+    }
+
+tasks.register("verifyManifestPermissions") {
     group = "verification"
-    description = "Parses the merged AndroidManifest.xml and fails if any forbidden/invasive permission is present."
-    forbiddenPermissions.set(
-        listOf(
-            "android.permission.INTERNET",
-            "android.permission.BIND_ACCESSIBILITY_SERVICE",
-            "android.permission.PACKAGE_USAGE_STATS",
-            "android.permission.SYSTEM_ALERT_WINDOW",
-            "android.permission.QUERY_ALL_PACKAGES",
-            "android.permission.USE_EXACT_ALARM",
-        ),
-    )
-    reportFile.set(layout.buildDirectory.file("reports/manifest-permissions-audit.txt"))
+    description = "Verifies both debug and release merged AndroidManifest.xml files against the Zero-Invasive-Permissions policy."
+    dependsOn(verifyDebugManifestPermissions, verifyReleaseManifestPermissions)
 }
 
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
-    verifyManifestPermissions.configure {
+    verifyDebugManifestPermissions.configure {
+        mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    verifyReleaseManifestPermissions.configure {
         mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
     }
 }

@@ -46,6 +46,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -59,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -73,6 +75,7 @@ import com.nibanus.studytracker.core.designsystem.components.GeometricEmptyState
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
+import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
@@ -148,6 +151,7 @@ fun TodayScreen(
     val spacing = StudyTrackerThemeTokens.spacing
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
+    val reducedMotion = LocalPrefersReducedMotion.current
 
     val plannerActions: TodayPlannerActions = if (LocalInspectionMode.current) {
         NoOpTodayPlannerActions
@@ -448,13 +452,21 @@ fun TodayScreen(
                         }
 
                         if (uiState.preferences.dayResetMinutes > 0) {
+                            val resetClockText = formatDayResetTime(uiState.preferences.dayResetMinutes)
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .heightIn(min = 34.dp)
                                     .clip(shapes.pill)
                                     .background(palette.elevated)
                                     .border(0.5.dp, palette.hairline, shapes.pill)
-                                    .clickable(role = Role.Button) {
+                                    .semantics {
+                                        contentDescription = "Study day resets at $resetClockText. Tap to configure."
+                                    }
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Configure day reset hour",
+                                    ) {
                                         haptic.subtleTap()
                                         showTimerSettingsSheet = true
                                     }
@@ -462,10 +474,11 @@ fun TodayScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "Resets ${formatDayResetTime(uiState.preferences.dayResetMinutes)}",
+                                    text = "Resets $resetClockText",
                                     style = typography.caption,
                                     color = palette.inkSecondary,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -506,8 +519,8 @@ fun TodayScreen(
 
                 AnimatedVisibility(
                     visible = uiState.selectedMode != TimerMode.STOPWATCH,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
+                    enter = if (reducedMotion) fadeIn(tween(140)) else expandVertically() + fadeIn(),
+                    exit = if (reducedMotion) fadeOut(tween(120)) else shrinkVertically() + fadeOut(),
                 ) {
                     ModeParameterStrip(
                         mode = uiState.selectedMode,
@@ -528,10 +541,11 @@ fun TodayScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -539,26 +553,38 @@ fun TodayScreen(
                         text = "Subjects",
                         style = typography.title,
                         color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "${uiState.subjectProgressList.size}",
                         style = typography.bodyCompact,
                         color = palette.inkSecondary,
+                        maxLines = 1,
                     )
                 }
 
-                Text(
-                    text = "Manage",
-                    style = typography.label,
-                    color = palette.accent,
+                Box(
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .clip(shapes.chip)
-                        .clickable(role = Role.Button) {
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Manage subjects and order",
+                        ) {
                             haptic.subtleTap()
                             showSubjectManagerSheet = true
                         }
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                )
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Manage",
+                        style = typography.label,
+                        color = palette.accent,
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
@@ -1063,16 +1089,20 @@ private fun ModeParameterStrip(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(shapes.chip)
-            .clickable(role = Role.Button, onClick = onOpenSettings)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Configure timer mode settings",
+                onClick = onOpenSettings,
+            )
             .padding(horizontal = 4.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = summary,
             style = typography.bodyCompact,
             color = palette.inkSecondary,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -1080,6 +1110,7 @@ private fun ModeParameterStrip(
             text = "Configure",
             style = typography.label,
             color = palette.accent,
+            maxLines = 1,
         )
     }
 }
@@ -1102,6 +1133,7 @@ private fun SubjectTimerRow(
     val shapes = StudyTrackerThemeTokens.shapes
     val spacing = StudyTrackerThemeTokens.spacing
     val subjectSlot = StudyTrackerThemeTokens.subjectColorFor(item.subject.colorSlotIndex)
+    val stackDurationBelow = LocalDensity.current.fontScale >= 1.35f
 
     val rowBackground by animateColorAsState(
         targetValue = if (isActiveSubject) {
@@ -1167,6 +1199,18 @@ private fun SubjectTimerRow(
                     )
                 }
 
+                if (stackDurationBelow) {
+                    LiveSubjectDurationText(
+                        subjectId = item.subject.id,
+                        baseTodayMs = item.todayActiveMs,
+                        todayKey = todayKey,
+                        liveTimerState = liveTimerState,
+                        clock = clock,
+                        style = typography.capsuleTimer,
+                        color = if (isActiveSubject) subjectSlot.onContainer else palette.inkSecondary,
+                    )
+                }
+
                 if (item.subject.dailyGoalSec > 0) {
                     val goalMs = item.dailyGoalMs
                     val ratio = item.progressFraction.coerceIn(0f, 1f)
@@ -1198,6 +1242,9 @@ private fun SubjectTimerRow(
                             text = DurationFormatter.formatCompact(goalMs),
                             style = typography.caption,
                             color = palette.inkTertiary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 } else if (item.subject.weeklyGoalSec > 0) {
@@ -1205,20 +1252,24 @@ private fun SubjectTimerRow(
                         text = "${DurationFormatter.formatCompact(item.subject.weeklyGoalSec * 1_000L)}/wk",
                         style = typography.caption,
                         color = palette.inkTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
 
-        LiveSubjectDurationText(
-            subjectId = item.subject.id,
-            baseTodayMs = item.todayActiveMs,
-            todayKey = todayKey,
-            liveTimerState = liveTimerState,
-            clock = clock,
-            style = typography.capsuleTimer,
-            color = if (isActiveSubject) subjectSlot.onContainer else palette.inkSecondary,
-        )
+        if (!stackDurationBelow) {
+            LiveSubjectDurationText(
+                subjectId = item.subject.id,
+                baseTodayMs = item.todayActiveMs,
+                todayKey = todayKey,
+                liveTimerState = liveTimerState,
+                clock = clock,
+                style = typography.capsuleTimer,
+                color = if (isActiveSubject) subjectSlot.onContainer else palette.inkSecondary,
+            )
+        }
 
         // 48dp accessible touch target framing a crisp 38dp circular tactile Play/Pause button
         val actionLabel = when {
@@ -1232,7 +1283,11 @@ private fun SubjectTimerRow(
                 .clip(CircleShape)
                 .tactilePressScale(pressedScale = 0.90f)
                 .semantics { contentDescription = actionLabel }
-                .clickable(role = Role.Button, onClick = onPlayPauseClick),
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = actionLabel,
+                    onClick = onPlayPauseClick,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Box(

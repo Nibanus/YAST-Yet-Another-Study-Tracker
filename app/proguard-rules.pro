@@ -12,3 +12,24 @@
 -keep public class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver {
     public <init>();
 }
+
+# kotlinx.serialization (ThemeSpecV1, MOT1:, StudyTrackerExportV1, BackupManifestV1)
+# Keep @Serializable companions/serializers and enum name tables under R8 Full Mode.
+-keepattributes *Annotation*,InnerClasses
+-keep,includedescriptorclasses class com.nibanus.studytracker.core.model.**$$serializer { *; }
+-keepclassmembers class com.nibanus.studytracker.core.model.** {
+    *** Companion;
+}
+-keepclassmembers enum com.nibanus.studytracker.core.model.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Room Database generated implementation instantiated reflectively by Room.databaseBuilder
+-keep class com.nibanus.studytracker.core.database.StudyTrackerDatabase
+-keep class com.nibanus.studytracker.core.database.StudyTrackerDatabase_Impl {
+    public <init>();
+}
+
+# Hilt @EntryPoint interfaces accessed via EntryPointAccessors.fromApplication (Glance widgets)
+-keep @dagger.hilt.EntryPoint interface * { *; }

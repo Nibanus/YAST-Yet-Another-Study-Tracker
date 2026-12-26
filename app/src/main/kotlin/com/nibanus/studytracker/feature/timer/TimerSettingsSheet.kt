@@ -1,6 +1,7 @@
 package com.nibanus.studytracker.feature.timer
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,12 +46,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
 import com.nibanus.studytracker.core.designsystem.components.TactilePillSlider
 import com.nibanus.studytracker.core.designsystem.components.TactileRulerPicker
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
+import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.model.DurationFormatter
@@ -137,6 +142,7 @@ fun TimerSettingsSheet(
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
+    val reducedMotion = LocalPrefersReducedMotion.current
     val haptic = LocalHapticEngine.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isBatteryUnrestricted = rememberIsBatteryUnrestricted()
@@ -550,6 +556,7 @@ private fun ExpandableRulerRow(
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
+    val reducedMotion = LocalPrefersReducedMotion.current
 
     Column(
         modifier = Modifier
@@ -577,7 +584,11 @@ private fun ExpandableRulerRow(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(shapes.chip)
-                .clickable(role = Role.Button, onClick = onToggleExpand)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (isExpanded) "Collapse $title picker" else "Expand $title picker",
+                    onClick = onToggleExpand,
+                )
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -590,11 +601,15 @@ private fun ExpandableRulerRow(
                     text = title,
                     style = typography.sectionLabel,
                     color = palette.inkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = typography.bodyCompact,
                     color = palette.inkSecondary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -615,6 +630,7 @@ private fun ExpandableRulerRow(
                     text = valueText,
                     style = typography.capsuleTimer,
                     color = if (isExpanded) palette.accent else palette.inkPrimary,
+                    maxLines = 1,
                 )
                 Icon(
                     imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -627,8 +643,8 @@ private fun ExpandableRulerRow(
 
         AnimatedVisibility(
             visible = isExpanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = if (reducedMotion) fadeIn(tween(140)) else expandVertically() + fadeIn(),
+            exit = if (reducedMotion) fadeOut(tween(120)) else shrinkVertically() + fadeOut(),
         ) {
             rulerContent()
         }
@@ -645,6 +661,7 @@ private fun QuickPresetChipRow(
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
+    val reducedMotion = LocalPrefersReducedMotion.current
 
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -655,7 +672,7 @@ private fun QuickPresetChipRow(
             val isSelected = selectedValue == value
             Box(
                 modifier = Modifier
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = 48.dp)
                     .clip(shapes.chip)
                     .background(if (isSelected) palette.accentContainer else palette.interactive.copy(alpha = 0.55f))
                     .border(
@@ -664,14 +681,16 @@ private fun QuickPresetChipRow(
                         shape = shapes.chip,
                     )
                     .tactilePressScale(pressedScale = 0.95f)
+                    .semantics { selected = isSelected }
                     .clickable(role = Role.RadioButton) { onSelect(value) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
                     style = typography.caption,
                     color = if (isSelected) palette.accent else palette.inkSecondary,
+                    maxLines = 1,
                 )
             }
         }

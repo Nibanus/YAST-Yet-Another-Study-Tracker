@@ -1,6 +1,7 @@
 package com.nibanus.studytracker.feature.timeline
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -44,8 +45,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -69,6 +72,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -80,8 +84,10 @@ import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.SegmentedPillBar
 import com.nibanus.studytracker.core.designsystem.components.TactileWheelTimePicker
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
+import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
+import com.nibanus.studytracker.ui.formatSpokenDuration
 import com.nibanus.studytracker.core.model.DayBoundarySplitter
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.PauseSpan
@@ -108,6 +114,7 @@ private val EDITOR_DATE_FORMAT: DateTimeFormatter =
 /**
  * Target action for [SessionEditorSheet].
  */
+@Immutable
 sealed interface SessionEditorMode {
     data object AddManual : SessionEditorMode
     data class EditExisting(val details: SessionWithDetails) : SessionEditorMode
@@ -173,6 +180,8 @@ fun SessionEditorSheet(
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
+    val reducedMotion = LocalPrefersReducedMotion.current
+    val stackTimeBoundaries = LocalDensity.current.fontScale >= 1.3f
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -346,18 +355,22 @@ fun SessionEditorSheet(
             // Sheet Title + Day Label
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Text(
                     text = if (existingSession == null) "Log Manual Session" else "Session Details",
                     style = typography.headline,
                     color = palette.inkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = formattedDayLabel,
                     style = typography.bodyCompact,
                     color = palette.inkSecondary,
+                    maxLines = 1,
                 )
             }
 
@@ -523,13 +536,16 @@ fun SessionEditorSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = "Time Range",
                                 style = typography.title,
                                 color = palette.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -543,6 +559,7 @@ fun SessionEditorSheet(
                                     },
                                     style = typography.capsuleTimer,
                                     color = if (editValidationError == null) palette.inkPrimary else palette.danger,
+                                    maxLines = 1,
                                 )
                                 if (existingSession != null && editValidationError == null) {
                                     val deltaMs = previewActiveMs - existingSession.activeDurationMs
@@ -552,88 +569,150 @@ fun SessionEditorSheet(
                                             text = "(${DurationFormatter.formatSignedDelta(deltaMs)})",
                                             style = typography.bodyCompact,
                                             color = deltaColor,
+                                            maxLines = 1,
                                         )
                                     }
                                 }
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            TimeBoundaryControl(
-                                label = "Start",
-                                clockText = formatLogicalBoundaryClock(
-                                    logicalMin = startLogicalMin,
-                                    selectedDayKey = selectedDayKey,
-                                    dayDurationMinutes = dayDurationMinutes,
-                                    dayStartUtcMs = dayStartUtcMs,
-                                    dayResetMinutes = dayResetMinutes,
-                                    zoneId = zoneId,
-                                ),
-                                isPickerOpen = activeTimePickerField == ActiveTimePickerField.START,
-                                onTapClock = {
-                                    haptic.subtleTap()
-                                    activeTimePickerField = if (activeTimePickerField == ActiveTimePickerField.START) {
-                                        null
-                                    } else {
-                                        ActiveTimePickerField.START
-                                    }
-                                },
-                                onStepMinutes = { delta ->
-                                    val next = (startLogicalMin + delta).coerceIn(0, dayDurationMinutes - 1)
-                                    if (next != startLogicalMin) {
-                                        startLogicalMin = next
-                                        hasEditedTimes = true
-                                        validationMessage = null
-                                        haptic.scrubTick()
-                                    } else {
-                                        haptic.actionRejected()
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
+                        val startClockLabel = formatLogicalBoundaryClock(
+                            logicalMin = startLogicalMin,
+                            selectedDayKey = selectedDayKey,
+                            dayDurationMinutes = dayDurationMinutes,
+                            dayStartUtcMs = dayStartUtcMs,
+                            dayResetMinutes = dayResetMinutes,
+                            zoneId = zoneId,
+                        )
+                        val endClockLabel = formatLogicalBoundaryClock(
+                            logicalMin = endLogicalMin,
+                            selectedDayKey = selectedDayKey,
+                            dayDurationMinutes = dayDurationMinutes,
+                            dayStartUtcMs = dayStartUtcMs,
+                            dayResetMinutes = dayResetMinutes,
+                            zoneId = zoneId,
+                        )
 
-                            TimeBoundaryControl(
-                                label = "End",
-                                clockText = formatLogicalBoundaryClock(
-                                    logicalMin = endLogicalMin,
-                                    selectedDayKey = selectedDayKey,
-                                    dayDurationMinutes = dayDurationMinutes,
-                                    dayStartUtcMs = dayStartUtcMs,
-                                    dayResetMinutes = dayResetMinutes,
-                                    zoneId = zoneId,
-                                ),
-                                isPickerOpen = activeTimePickerField == ActiveTimePickerField.END,
-                                onTapClock = {
-                                    haptic.subtleTap()
-                                    activeTimePickerField = if (activeTimePickerField == ActiveTimePickerField.END) {
-                                        null
-                                    } else {
-                                        ActiveTimePickerField.END
-                                    }
-                                },
-                                onStepMinutes = { delta ->
-                                    val next = (endLogicalMin + delta).coerceIn(1, dayDurationMinutes)
-                                    if (next != endLogicalMin) {
-                                        endLogicalMin = next
-                                        hasEditedTimes = true
-                                        validationMessage = null
-                                        haptic.scrubTick()
-                                    } else {
-                                        haptic.actionRejected()
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
+                        if (stackTimeBoundaries) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TimeBoundaryControl(
+                                    label = "Start",
+                                    clockText = startClockLabel,
+                                    isPickerOpen = activeTimePickerField == ActiveTimePickerField.START,
+                                    onTapClock = {
+                                        haptic.subtleTap()
+                                        activeTimePickerField = if (activeTimePickerField == ActiveTimePickerField.START) {
+                                            null
+                                        } else {
+                                            ActiveTimePickerField.START
+                                        }
+                                    },
+                                    onStepMinutes = { delta ->
+                                        val next = (startLogicalMin + delta).coerceIn(0, dayDurationMinutes - 1)
+                                        if (next != startLogicalMin) {
+                                            startLogicalMin = next
+                                            hasEditedTimes = true
+                                            validationMessage = null
+                                            haptic.scrubTick()
+                                        } else {
+                                            haptic.actionRejected()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                TimeBoundaryControl(
+                                    label = "End",
+                                    clockText = endClockLabel,
+                                    isPickerOpen = activeTimePickerField == ActiveTimePickerField.END,
+                                    onTapClock = {
+                                        haptic.subtleTap()
+                                        activeTimePickerField = if (activeTimePickerField == ActiveTimePickerField.END) {
+                                            null
+                                        } else {
+                                            ActiveTimePickerField.END
+                                        }
+                                    },
+                                    onStepMinutes = { delta ->
+                                        val next = (endLogicalMin + delta).coerceIn(1, dayDurationMinutes)
+                                        if (next != endLogicalMin) {
+                                            endLogicalMin = next
+                                            hasEditedTimes = true
+                                            validationMessage = null
+                                            haptic.scrubTick()
+                                        } else {
+                                            haptic.actionRejected()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TimeBoundaryControl(
+                                    label = "Start",
+                                    clockText = startClockLabel,
+                                    isPickerOpen = activeTimePickerField == ActiveTimePickerField.START,
+                                    onTapClock = {
+                                        haptic.subtleTap()
+                                        activeTimePickerField = if (activeTimePickerField == ActiveTimePickerField.START) {
+                                            null
+                                        } else {
+                                            ActiveTimePickerField.START
+                                        }
+                                    },
+                                    onStepMinutes = { delta ->
+                                        val next = (startLogicalMin + delta).coerceIn(0, dayDurationMinutes - 1)
+                                        if (next != startLogicalMin) {
+                                            startLogicalMin = next
+                                            hasEditedTimes = true
+                                            validationMessage = null
+                                            haptic.scrubTick()
+                                        } else {
+                                            haptic.actionRejected()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+
+                                TimeBoundaryControl(
+                                    label = "End",
+                                    clockText = endClockLabel,
+                                    isPickerOpen = activeTimePickerField == ActiveTimePickerField.END,
+                                    onTapClock = {
+                                        haptic.subtleTap()
+                                        activeTimePickerField = if (activeTimePickerField == ActiveTimePickerField.END) {
+                                            null
+                                        } else {
+                                            ActiveTimePickerField.END
+                                        }
+                                    },
+                                    onStepMinutes = { delta ->
+                                        val next = (endLogicalMin + delta).coerceIn(1, dayDurationMinutes)
+                                        if (next != endLogicalMin) {
+                                            endLogicalMin = next
+                                            hasEditedTimes = true
+                                            validationMessage = null
+                                            haptic.scrubTick()
+                                        } else {
+                                            haptic.actionRejected()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
 
                         // Inline 3D Cylindrical Wheel Time Picker (replaces stock AlertDialog)
                         AnimatedVisibility(
                             visible = activeTimePickerField != null,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut(),
+                            enter = if (reducedMotion) fadeIn(tween(140)) else expandVertically() + fadeIn(),
+                            exit = if (reducedMotion) fadeOut(tween(120)) else shrinkVertically() + fadeOut(),
                         ) {
                             val activeField = activeTimePickerField
                             if (activeField != null) {
@@ -671,12 +750,16 @@ fun SessionEditorSheet(
                                             style = typography.label,
                                             color = palette.inkSecondary,
                                             modifier = Modifier
+                                                .minimumInteractiveComponentSize()
                                                 .clip(shapes.chip)
-                                                .clickable(role = Role.Button) {
+                                                .clickable(
+                                                    role = Role.Button,
+                                                    onClickLabel = "Close time wheel picker",
+                                                ) {
                                                     haptic.subtleTap()
                                                     activeTimePickerField = null
                                                 }
-                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
                                         )
                                     }
 
@@ -874,6 +957,8 @@ private fun SplitSessionContent(
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
+    val reducedMotion = LocalPrefersReducedMotion.current
+    val stackTimeBoundaries = LocalDensity.current.fontScale >= 1.3f
 
     val session = existingDetails.session
     val totalSpanMs = (session.endUtcMs - session.startUtcMs).coerceAtLeast(1L)
@@ -949,10 +1034,13 @@ private fun SplitSessionContent(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
                         text = "Split At",
                         style = typography.bodyCompact,
@@ -963,6 +1051,8 @@ private fun SplitSessionContent(
                             text = "Hatched bands mark recorded pauses",
                             style = typography.caption,
                             color = palette.inkTertiary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -970,6 +1060,7 @@ private fun SplitSessionContent(
                     text = splitClock,
                     style = typography.metric,
                     color = palette.accent,
+                    maxLines = 1,
                 )
             }
 
@@ -978,13 +1069,15 @@ private fun SplitSessionContent(
             val pauseHatchColor = palette.inkTertiary.copy(alpha = 0.50f)
             val needleColor = palette.inkPrimary
             val thumbBorderColor = palette.accent
+            val part1Spoken = formatSpokenDuration(splitPreview?.firstActiveMs ?: 0L, includeSeconds = false)
+            val part2Spoken = formatSpokenDuration(splitPreview?.secondActiveMs ?: 0L, includeSeconds = false)
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
                     .semantics {
-                        contentDescription = "Split point scrubber at $splitClock"
+                        contentDescription = "Split point scrubber at $splitClock. Part 1 $part1Spoken, Part 2 $part2Spoken."
                     }
                     .pointerInput(canSplitSpan, minSplitMs, maxSplitMs) {
                         if (!canSplitSpan || maxSplitMs <= minSplitMs) return@pointerInput
@@ -1112,14 +1205,18 @@ private fun SplitSessionContent(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 40.dp)
+                            .heightIn(min = 48.dp)
                             .clip(shapes.chip)
                             .background(palette.interactive.copy(alpha = 0.65f))
                             .border(0.5.dp, palette.hairline, shapes.chip)
                             .tactilePressScale(pressedScale = 0.95f)
+                            .semantics {
+                                contentDescription = "Move split point $label"
+                            }
                             .clickable(
                                 enabled = canSplitSpan,
                                 role = Role.Button,
+                                onClickLabel = "Move split point $label",
                             ) {
                                 val target = (clampedSplitMs + deltaMin * MS_PER_MINUTE)
                                     .coerceIn(minSplitMs, maxSplitMs)
@@ -1136,6 +1233,8 @@ private fun SplitSessionContent(
                             text = label,
                             style = typography.caption,
                             color = palette.inkPrimary,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -1350,17 +1449,26 @@ private fun TimeBoundaryControl(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 36.dp)
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 44.dp)
                         .clip(shapes.tile)
                         .background(palette.interactive.copy(alpha = 0.60f))
                         .tactilePressScale(pressedScale = 0.93f)
-                        .clickable(role = Role.Button) { onStepMinutes(step) },
+                        .semantics {
+                            contentDescription = "Adjust $label time by $text minutes"
+                        }
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Adjust $label time by $text minutes",
+                        ) { onStepMinutes(step) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = text,
                         style = typography.caption,
                         color = palette.inkSecondary,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -1427,7 +1535,7 @@ private fun FilterChoiceChip(
 
     Box(
         modifier = Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(shapes.chip)
             .background(if (isSelected) palette.accentContainer else palette.interactive.copy(alpha = 0.45f))
             .border(

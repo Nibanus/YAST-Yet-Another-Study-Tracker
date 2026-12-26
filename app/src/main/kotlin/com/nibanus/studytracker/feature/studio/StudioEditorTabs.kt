@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,7 +50,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -131,13 +134,20 @@ fun StudioEditorTabBar(
 
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .heightIn(min = 38.dp)
                     .clip(shapes.pill)
                     .background(bg)
                     .border(if (isSelected) 1.dp else 0.5.dp, border, shapes.pill)
                     .tactilePressScale(pressedScale = 0.95f)
-                    .semantics { selected = isSelected }
-                    .clickable(role = Role.Tab) {
+                    .semantics {
+                        selected = isSelected
+                        contentDescription = "${tab.label} studio tab"
+                    }
+                    .clickable(
+                        role = Role.Tab,
+                        onClickLabel = "Open ${tab.label} controls",
+                    ) {
                         if (!isSelected) {
                             haptic.modeDetent()
                             onSelectTab(tab)
@@ -594,7 +604,7 @@ private fun ShareActionPill(
 
     Row(
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(shapes.control)
             .background(if (highlighted) palette.accentContainer else palette.elevated)
             .border(
@@ -803,6 +813,7 @@ fun ColorsEditorTab(
 
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         // 1. Live WCAG AA Contrast Guard + 1-Tap Auto-Fix All Contrast
+        val stackContrastHeader = LocalDensity.current.fontScale >= 1.25f
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -816,26 +827,10 @@ fun ColorsEditorTab(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (contrastAudit.passesAll) "WCAG 2.1 AA Verified" else "${contrastAudit.issues.size} Contrast Warnings",
-                        style = typography.sectionLabel,
-                        color = if (contrastAudit.passesAll) palette.positive else palette.warning,
-                    )
-                    Text(
-                        text = "Text ${OklchContrastSolver.formatContrastBadge(contrastAudit.primaryTextRatio)} · Accent ${String.format(Locale.US, "%.1f:1", contrastAudit.accentOnRaisedRatio)} · Slots ≥${String.format(Locale.US, "%.1f:1", contrastAudit.worstSubjectFillRatio)}",
-                        style = typography.caption,
-                        color = palette.inkSecondary,
-                    )
-                }
-
+            val autoFixButton: @Composable () -> Unit = {
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(shapes.pill)
                         .background(
                             if (contrastAudit.passesAll) palette.elevated else palette.warning.copy(alpha = 0.18f),
@@ -846,7 +841,11 @@ fun ColorsEditorTab(
                             shapes.pill,
                         )
                         .tactilePressScale(pressedScale = 0.95f)
-                        .clickable(role = Role.Button) {
+                        .semantics { contentDescription = "Auto-fix all WCAG contrast ratios" }
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Auto-fix all contrast ratios",
+                        ) {
                             haptic.modeDetent()
                             onAutoFixContrast()
                         }
@@ -864,7 +863,50 @@ fun ColorsEditorTab(
                         text = "Auto-Fix All Contrast",
                         style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
                         color = if (contrastAudit.passesAll) palette.inkPrimary else palette.warning,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+
+            if (stackContrastHeader) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (contrastAudit.passesAll) "WCAG 2.1 AA Verified" else "${contrastAudit.issues.size} Contrast Warnings",
+                            style = typography.sectionLabel,
+                            color = if (contrastAudit.passesAll) palette.positive else palette.warning,
+                        )
+                        Text(
+                            text = "Text ${OklchContrastSolver.formatContrastBadge(contrastAudit.primaryTextRatio)} · Accent ${String.format(Locale.US, "%.1f:1", contrastAudit.accentOnRaisedRatio)} · Slots ≥${String.format(Locale.US, "%.1f:1", contrastAudit.worstSubjectFillRatio)}",
+                            style = typography.caption,
+                            color = palette.inkSecondary,
+                        )
+                    }
+                    autoFixButton()
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (contrastAudit.passesAll) "WCAG 2.1 AA Verified" else "${contrastAudit.issues.size} Contrast Warnings",
+                            style = typography.sectionLabel,
+                            color = if (contrastAudit.passesAll) palette.positive else palette.warning,
+                        )
+                        Text(
+                            text = "Text ${OklchContrastSolver.formatContrastBadge(contrastAudit.primaryTextRatio)} · Accent ${String.format(Locale.US, "%.1f:1", contrastAudit.accentOnRaisedRatio)} · Slots ≥${String.format(Locale.US, "%.1f:1", contrastAudit.worstSubjectFillRatio)}",
+                            style = typography.caption,
+                            color = palette.inkSecondary,
+                        )
+                    }
+                    autoFixButton()
                 }
             }
         }
@@ -978,12 +1020,14 @@ fun ColorsEditorTab(
                                 }.getOrDefault(1.0)
                                 val hasWarning = minOf(crCanvas, crRaised) < OklchContrastSolver.WCAG_AA_LARGE_OR_FILL_RATIO
 
+                                val slotDisplayName = SUBJECT_SLOT_NAMES.getOrElse(idx) { "Subject" }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
                                     Box(
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .size(38.dp)
                                             .clip(CircleShape)
                                             .background(parseHexColor(hex))
@@ -997,7 +1041,14 @@ fun ColorsEditorTab(
                                                 shape = CircleShape,
                                             )
                                             .tactilePressScale(pressedScale = 0.92f)
-                                            .clickable(role = Role.RadioButton) {
+                                            .semantics {
+                                                selected = isSelected
+                                                contentDescription = "Subject color slot ${idx + 1}, $slotDisplayName"
+                                            }
+                                            .clickable(
+                                                role = Role.RadioButton,
+                                                onClickLabel = "Edit subject color slot ${idx + 1}",
+                                            ) {
                                                 haptic.subtleTap()
                                                 selectedSlotIndex = idx
                                                 slotHexError = null
@@ -1011,6 +1062,7 @@ fun ColorsEditorTab(
                                                 fontWeight = FontWeight.SemiBold,
                                             ),
                                             color = parseHexColor(OklchContrastSolver.bestOnColor(hex)),
+                                            maxLines = 1,
                                         )
                                     }
                                 }
@@ -1103,6 +1155,7 @@ private fun ColorSwatchDot(
 
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .size(sizeDp.dp)
             .clip(CircleShape)
             .background(color)
@@ -1112,13 +1165,21 @@ private fun ColorSwatchDot(
                 shape = CircleShape,
             )
             .tactilePressScale(pressedScale = 0.90f)
-            .clickable(role = Role.RadioButton, onClick = onClick),
+            .semantics {
+                selected = isSelected
+                contentDescription = contentLabel
+            }
+            .clickable(
+                role = Role.RadioButton,
+                onClickLabel = "Select $contentLabel",
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (isSelected) {
             Icon(
                 imageVector = Icons.Rounded.Check,
-                contentDescription = contentLabel,
+                contentDescription = null,
                 tint = checkTint,
                 modifier = Modifier.size((sizeDp * 0.48f).dp),
             )
@@ -1694,11 +1755,15 @@ private fun StudioToggleRow(
                 text = title,
                 style = typography.sectionLabel,
                 color = if (enabled) palette.inkPrimary else palette.inkTertiary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
                 style = typography.bodyCompact,
                 color = palette.inkSecondary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 

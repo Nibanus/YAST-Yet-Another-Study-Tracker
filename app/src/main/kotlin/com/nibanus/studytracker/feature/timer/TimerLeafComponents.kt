@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -29,10 +30,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -46,7 +50,6 @@ import com.nibanus.studytracker.core.designsystem.components.TabularTimerText
 import com.nibanus.studytracker.core.designsystem.components.formatElapsedMillis
 import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
-import com.nibanus.studytracker.core.designsystem.theme.SubjectColorSlot
 import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.StudyDayKey
@@ -54,6 +57,8 @@ import com.nibanus.studytracker.core.model.SubjectTodayProgress
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
+import com.nibanus.studytracker.ui.formatActiveTimerSpokenDescription
+import com.nibanus.studytracker.ui.formatSpokenDuration
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -166,8 +171,8 @@ private fun formatLiveSessionClock(
  * Isolated leaf chronometer readout for the active study session (Living Chronometer Capsule
  * and Active Focus Mode). Handles Stopwatch, Pomodoro countdown/overtime/break, and Countdown.
  *
- * Intentionally omits `LiveRegionMode.Polite` so TalkBack never interrupts itself at 1Hz
- * (03-design-system-ux.md §7.1).
+ * Intentionally omits `LiveRegionMode` so TalkBack never interrupts itself at 1Hz
+ * (`03-design-system-ux.md` §7.1); instead exposes natural on-demand spoken semantics when focused.
  */
 @Composable
 fun LiveSessionClockText(
@@ -182,8 +187,9 @@ fun LiveSessionClockText(
     useRollingDigits: Boolean = false,
     dimTrailingSeconds: Boolean = false,
     autoSizeMinFontSize: TextUnit? = null,
+    includeSubjectInSemantics: Boolean = true,
 ) {
-    val nowElapsedMs by rememberBoundaryAlignedTickMs(
+    val nowElapsedMsState = rememberBoundaryAlignedTickMs(
         isTicking = liveTimerState.isRunning,
         showSeconds = showSeconds,
         clock = clock,
@@ -199,18 +205,27 @@ fun LiveSessionClockText(
         }
     }
 
+    val semanticsModifier = modifier.clearAndSetSemantics {
+        contentDescription = formatActiveTimerSpokenDescription(
+            liveTimerState = liveTimerState,
+            nowElapsedMs = nowElapsedMsState.value,
+            showSeconds = showSeconds,
+            includeSubject = includeSubjectInSemantics,
+        )
+    }
+
     if (useRollingDigits) {
         val rollUp = !isCountdownDisplayPhase(liveTimerState)
         RollingTabularText(
             textProvider = {
                 formatLiveSessionClock(
                     liveTimerState = liveTimerState,
-                    nowElapsedMs = nowElapsedMs,
+                    nowElapsedMs = nowElapsedMsState.value,
                     showSeconds = showSeconds,
                     alwaysShowHoursForStopwatch = alwaysShowHoursForStopwatch,
                 )
             },
-            modifier = modifier,
+            modifier = semanticsModifier,
             style = style,
             color = color,
             rollUpOnIncrease = rollUp,
@@ -222,12 +237,12 @@ fun LiveSessionClockText(
             textProvider = {
                 formatLiveSessionClock(
                     liveTimerState = liveTimerState,
-                    nowElapsedMs = nowElapsedMs,
+                    nowElapsedMs = nowElapsedMsState.value,
                     showSeconds = showSeconds,
                     alwaysShowHoursForStopwatch = alwaysShowHoursForStopwatch,
                 )
             },
-            modifier = modifier,
+            modifier = semanticsModifier,
             style = style,
             color = color,
             textAlign = textAlign,
@@ -238,6 +253,7 @@ fun LiveSessionClockText(
 /**
  * Isolated leaf hero readout for Today's cumulative study total (`committedRollups + activeElapsed`).
  * Ticks strictly inside this leaf ONLY while a non-break study session is actively running.
+ * Never sets `liveRegion` — exposes on-demand spoken semantics when tapped/focused.
  */
 @Composable
 fun LiveTodayTotalText(
@@ -252,12 +268,13 @@ fun LiveTodayTotalText(
     useRollingDigits: Boolean = false,
     dimTrailingSeconds: Boolean = false,
     autoSizeMinFontSize: TextUnit? = null,
+    accessibilityLabelPrefix: String? = "Today's study total",
 ) {
     val contributesToToday = liveTimerState.isActive &&
         !liveTimerState.isBreak &&
         (liveTimerState.studyDayKey == null || liveTimerState.studyDayKey == todayKey)
 
-    val nowElapsedMs by rememberBoundaryAlignedTickMs(
+    val nowElapsedMsState = rememberBoundaryAlignedTickMs(
         isTicking = contributesToToday && liveTimerState.isRunning,
         showSeconds = showSeconds,
         clock = clock,
@@ -267,19 +284,28 @@ fun LiveTodayTotalText(
         countUpNextDelayMs(total, showSeconds)
     }
 
-    val elapsedProvider = {
+    val elapsedProvider: () -> Long = {
         val liveDelta = if (contributesToToday) {
-            liveTimerState.computeActiveElapsedMs(nowElapsedMs)
+            liveTimerState.computeActiveElapsedMs(nowElapsedMsState.value)
         } else {
             0L
         }
         baseCommittedTodayMs + liveDelta
     }
 
+    val semanticsModifier = modifier.clearAndSetSemantics {
+        val spokenDuration = formatSpokenDuration(elapsedProvider(), includeSeconds = showSeconds)
+        contentDescription = if (accessibilityLabelPrefix.isNullOrBlank()) {
+            spokenDuration
+        } else {
+            "$accessibilityLabelPrefix, $spokenDuration"
+        }
+    }
+
     if (useRollingDigits) {
         LiveRollingTimerText(
             elapsedMsProvider = elapsedProvider,
-            modifier = modifier,
+            modifier = semanticsModifier,
             style = style,
             color = color,
             showSeconds = showSeconds,
@@ -291,7 +317,7 @@ fun LiveTodayTotalText(
     } else {
         TabularTimerText(
             elapsedMsProvider = elapsedProvider,
-            modifier = modifier,
+            modifier = semanticsModifier,
             style = style,
             color = color,
             showSeconds = showSeconds,
@@ -303,6 +329,7 @@ fun LiveTodayTotalText(
 /**
  * Leaf-isolated `48.dp` [ConicalActivityRing] + goal readout for `TodayHeroSection`.
  * Updates live while a session is running without triggering any parent recomposition.
+ * Caps inner ring label scaling cleanly so `1.3×–1.5×` font scale never clips inside the 48dp ring.
  */
 @Composable
 fun LiveTodayGoalRing(
@@ -348,10 +375,15 @@ fun LiveTodayGoalRing(
     val progress = (liveTotalMs.toFloat() / goalMs.toFloat()).coerceAtLeast(0f)
     val pct = (progress * 100f).roundToInt().coerceAtLeast(0)
     val ringAccent = if (progress >= 1f) palette.positive else palette.accent
+    val clampedRingDensity = LocalDensity.current.let { d ->
+        Density(density = d.density, fontScale = d.fontScale.coerceAtMost(1.15f))
+    }
 
     Column(
-        modifier = modifier.semantics(mergeDescendants = true) {
-            contentDescription = "Daily goal $pct percent of ${DurationFormatter.formatCompact(goalMs)}"
+        modifier = modifier.clearAndSetSemantics {
+            contentDescription = "Daily goal: $pct percent complete, " +
+                "${formatSpokenDuration(liveTotalMs, includeSeconds = false)} of " +
+                formatSpokenDuration(goalMs, includeSeconds = false)
         },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -363,13 +395,15 @@ fun LiveTodayGoalRing(
             startColor = ringAccent,
             animateOnEntry = true,
         ) {
-            Text(
-                text = if (pct >= 1000) "999%" else "$pct%",
-                style = typography.caption.copy(fontSize = 10.sp),
-                color = if (progress >= 1f) palette.positive else palette.inkPrimary,
-                maxLines = 1,
-                softWrap = false,
-            )
+            CompositionLocalProvider(LocalDensity provides clampedRingDensity) {
+                Text(
+                    text = if (pct >= 1000) "999%" else "$pct%",
+                    style = typography.caption.copy(fontSize = 10.sp),
+                    color = if (progress >= 1f) palette.positive else palette.inkPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
         Text(
             text = DurationFormatter.formatCompact(goalMs),
@@ -454,11 +488,24 @@ fun LiveMultiSegmentProgressBar(
 
     val totalLiveMs = todayCommittedTotalMs + liveActiveDeltaMs
     val denominatorMs = maxOf(goalMs, totalLiveMs, 1L)
+    val barSummary = if (segments.isEmpty()) {
+        "Today's study progress bar: no study time recorded yet"
+    } else {
+        val subjectPhrase = if (segments.size == 1) "1 subject" else "${segments.size} subjects"
+        val goalPhrase = if (goalMs > 0L) {
+            val pct = ((totalLiveMs.toFloat() / goalMs.toFloat()) * 100f).roundToInt().coerceAtLeast(0)
+            ", $pct percent of daily goal"
+        } else {
+            ""
+        }
+        "Today's study progress bar: ${formatSpokenDuration(totalLiveMs, includeSeconds = false)} across $subjectPhrase$goalPhrase"
+    }
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(height),
+            .height(height)
+            .semantics { contentDescription = barSummary },
     ) {
         val radiusPx = size.height / 2f
         drawStudySquircle(
@@ -488,6 +535,7 @@ fun LiveMultiSegmentProgressBar(
 /**
  * Isolated leaf duration readout for a single subject row on TodayScreen.
  * Starts a 1Hz tick coroutine ONLY when [isActiveSubject] is `true` and the timer is running.
+ * Never sets `liveRegion`; speaks natural duration units on focus.
  */
 @Composable
 fun LiveSubjectDurationText(
@@ -508,7 +556,9 @@ fun LiveSubjectDurationText(
     if (!isActiveSubject) {
         TabularTimerText(
             elapsedMsProvider = { baseTodayMs },
-            modifier = modifier,
+            modifier = modifier.clearAndSetSemantics {
+                contentDescription = formatSpokenDuration(baseTodayMs, includeSeconds = true)
+            },
             style = style,
             color = color,
             showSeconds = true,
@@ -517,7 +567,7 @@ fun LiveSubjectDurationText(
         return
     }
 
-    val nowElapsedMs by rememberBoundaryAlignedTickMs(
+    val nowElapsedMsState = rememberBoundaryAlignedTickMs(
         isTicking = liveTimerState.isRunning,
         showSeconds = true,
         clock = clock,
@@ -527,11 +577,14 @@ fun LiveSubjectDurationText(
         countUpNextDelayMs(total, showSeconds = true)
     }
 
+    val elapsedProvider: () -> Long = {
+        baseTodayMs + liveTimerState.computeActiveElapsedMs(nowElapsedMsState.value)
+    }
     TabularTimerText(
-        elapsedMsProvider = {
-            baseTodayMs + liveTimerState.computeActiveElapsedMs(nowElapsedMs)
+        elapsedMsProvider = elapsedProvider,
+        modifier = modifier.clearAndSetSemantics {
+            contentDescription = formatSpokenDuration(elapsedProvider(), includeSeconds = true)
         },
-        modifier = modifier,
         style = style,
         color = color,
         showSeconds = true,
@@ -572,7 +625,7 @@ fun LiveTargetProgressBar(
             .fillMaxWidth()
             .height(height)
             .semantics {
-                contentDescription = "${(progress * 100).toInt()} percent complete"
+                contentDescription = "${(progress * 100).roundToInt().coerceIn(0, 100)} percent complete"
             },
     ) {
         val radius = CornerRadius(size.height / 2f, size.height / 2f)
@@ -596,6 +649,7 @@ fun LiveTargetProgressBar(
  * Isolated flagship Chronometer Ring stage for the `CHRONOMETER_RING` timer face.
  * Combines 60 horology dial ticks (illuminating as the sweep passes them) with a conical
  * [ConicalActivityRing] featuring a glowing leading end-cap and `> 100%` overtime overlap lap.
+ * Exposes a crisp on-demand TalkBack progress summary (zero 1Hz live-region spam).
  */
 @Composable
 fun LiveChronometerRingCanvas(
@@ -605,6 +659,7 @@ fun LiveChronometerRingCanvas(
     tickColor: Color,
     trackColor: Color,
     modifier: Modifier = Modifier,
+    ringDiameter: Dp = ConicalActivityRingSize.FOCUS_STAGE.diameter,
 ) {
     val sweepProgress by produceState(
         initialValue = computeRingProgress(liveTimerState, clock.elapsedRealtimeMs()),
@@ -621,7 +676,12 @@ fun LiveChronometerRingCanvas(
     val ringEndColor = lerp(accentColor, Color.White, 0.28f)
 
     Box(
-        modifier = modifier,
+        modifier = modifier.semantics {
+            contentDescription = buildChronometerRingDescription(
+                liveTimerState = liveTimerState,
+                sweepProgress = sweepProgress,
+            )
+        },
         contentAlignment = Alignment.Center,
     ) {
         // Outer 60-tick horology bezel with active tick illumination.
@@ -673,13 +733,33 @@ fun LiveChronometerRingCanvas(
         // Conical sweep ring with glowing leading end-cap & > 100% overtime lap shadow.
         ConicalActivityRing(
             progress = sweepProgress,
-            size = ConicalActivityRingSize.FOCUS_STAGE.diameter,
+            size = ringDiameter,
             strokeWidth = 7.dp,
             startColor = accentColor,
             endColor = ringEndColor,
             trackColor = trackColor,
             animateOnEntry = false,
         )
+    }
+}
+
+private fun buildChronometerRingDescription(
+    liveTimerState: LiveTimerState,
+    sweepProgress: Float,
+): String {
+    val targetMs = liveTimerState.targetDurationMs
+    return when {
+        liveTimerState.isOvertime && !liveTimerState.isBreak ->
+            "Chronometer progress ring: target reached, overtime active"
+        targetMs != null && targetMs > 0L -> {
+            val pct = (sweepProgress * 100f).roundToInt().coerceIn(0, 100)
+            val label = if (liveTimerState.isBreak) "Break progress ring" else "Chronometer progress ring"
+            "$label: $pct percent complete"
+        }
+        else -> {
+            val minutes = (sweepProgress * 60f).roundToInt().coerceAtLeast(0)
+            "Chronometer dial ring: $minutes minutes elapsed"
+        }
     }
 }
 

@@ -478,13 +478,13 @@ private fun PortabilityStatusBanner(
                 )
                 IconButton(
                     onClick = onDismissStatus,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Dismiss status",
                         tint = palette.inkSecondary,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -515,13 +515,13 @@ private fun PortabilityStatusBanner(
                 )
                 IconButton(
                     onClick = onDismissStatus,
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Dismiss error",
                         tint = palette.inkSecondary,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }

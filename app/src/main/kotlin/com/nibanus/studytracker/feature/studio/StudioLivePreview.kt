@@ -14,6 +14,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,7 +43,9 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +59,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nibanus.studytracker.core.designsystem.components.ConicalActivityRing
@@ -68,6 +75,7 @@ import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.components.RollingTabularText
 import com.nibanus.studytracker.core.designsystem.components.rememberStudyTrackerHazeState
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
+import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerTheme
@@ -128,7 +136,7 @@ fun StudioTopToolbar(
             .statusBarsPadding()
             .padding(horizontal = spacing.screenHorizontal, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = "Studio",
@@ -136,6 +144,7 @@ fun StudioTopToolbar(
             color = palette.inkPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
 
         Row(
@@ -186,10 +195,11 @@ fun StudioTopToolbar(
                 )
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(2.dp))
 
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .heightIn(min = 38.dp)
                     .clip(shapes.pill)
                     .background(applyBg)
@@ -199,7 +209,13 @@ fun StudioTopToolbar(
                         shape = shapes.pill,
                     )
                     .tactilePressScale(pressedScale = 0.95f)
-                    .clickable(role = Role.Button) {
+                    .semantics {
+                        contentDescription = if (hasUnsavedChanges) "Apply theme changes" else "Theme saved"
+                    }
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (hasUnsavedChanges) "Apply theme changes" else "Theme saved",
+                    ) {
                         haptic.modeDetent()
                         onApplyClick()
                     }
@@ -224,6 +240,7 @@ fun StudioTopToolbar(
  * live scoped [StudyTrackerTheme] driven directly from [draftSpec] (or [committedSpec] while the
  * user holds "Compare"), plus page dots and a live WCAG 2.1 AA contrast guard badge.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudioLivePreviewStage(
     draftSpec: ThemeSpecV1,
@@ -237,6 +254,9 @@ fun StudioLivePreviewStage(
     val outerTypography = StudyTrackerThemeTokens.typography
     val outerShapes = StudyTrackerThemeTokens.shapes
     val spacing = StudyTrackerThemeTokens.spacing
+    val reduceTransparency = StudyTrackerThemeTokens.reduceTransparency
+    val reducedMotion = LocalPrefersReducedMotion.current
+    val density = LocalDensity.current
     val haptic = LocalHapticEngine.current
     val scope = rememberCoroutineScope()
 
@@ -246,6 +266,10 @@ fun StudioLivePreviewStage(
     val activeSpec = if (isComparingOriginal) committedSpec else draftSpec
     val activePalette = remember(activeSpec) { activeSpec.toStudyTrackerPalette() }
     val activeSubjectSlots = remember(activeSpec) { activeSpec.toSubjectColorSlots() }
+    // Keep miniature device-mockup cards cleanly proportioned at 1.3x–1.5x system font scale.
+    val previewCardDensity = remember(density) {
+        Density(density = density.density, fontScale = density.fontScale.coerceAtMost(1.15f))
+    }
 
     Column(
         modifier = modifier
@@ -253,43 +277,45 @@ fun StudioLivePreviewStage(
             .padding(horizontal = spacing.screenHorizontal),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Scoped live theme pager (fills available height of the 42% viewport stage)
+        // Scoped live theme pager (fills available height of the viewport stage)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            StudyTrackerTheme(
-                darkTheme = activeSpec.isDark,
-                oledTrueBlack = activeSpec.oledTrueBlack && activeSpec.isDark,
-                dynamicColor = activeSpec.dynamicColorMode != DynamicColorMode.OFF,
-                reduceTransparency = preferences.reduceTransparency,
-                paletteOverride = activePalette,
-                cornerStyle = activeSpec.cornerStyle.toDesignSystem(),
-                density = activeSpec.density.toDesignSystem(),
-                typographyPairing = activeSpec.typographyPairing.toDesignSystem(),
-                blurRadiusDp = activeSpec.effectiveBlurRadiusDp,
-                customSubjectPalette = activeSubjectSlots,
-                hapticsEnabled = preferences.hapticsEnabled,
-            ) {
-                HorizontalPager(
-                    state = pagerState,
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                    pageSpacing = 12.dp,
-                    modifier = Modifier.fillMaxSize(),
-                ) { page ->
-                    when (page) {
-                        0 -> MiniTodayPreviewCard(
-                            spec = activeSpec,
-                            reduceTransparency = preferences.reduceTransparency,
-                        )
-                        1 -> MiniFocusPreviewCard(
-                            spec = activeSpec,
-                            preferences = preferences,
-                        )
-                        else -> MiniInsightsPreviewCard(
-                            spec = activeSpec,
-                        )
+            CompositionLocalProvider(LocalDensity provides previewCardDensity) {
+                StudyTrackerTheme(
+                    darkTheme = activeSpec.isDark,
+                    oledTrueBlack = activeSpec.oledTrueBlack && activeSpec.isDark,
+                    dynamicColor = activeSpec.dynamicColorMode != DynamicColorMode.OFF,
+                    reduceTransparency = preferences.reduceTransparency,
+                    paletteOverride = activePalette,
+                    cornerStyle = activeSpec.cornerStyle.toDesignSystem(),
+                    density = activeSpec.density.toDesignSystem(),
+                    typographyPairing = activeSpec.typographyPairing.toDesignSystem(),
+                    blurRadiusDp = activeSpec.effectiveBlurRadiusDp,
+                    customSubjectPalette = activeSubjectSlots,
+                    hapticsEnabled = preferences.hapticsEnabled,
+                ) {
+                    HorizontalPager(
+                        state = pagerState,
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                        pageSpacing = 12.dp,
+                        modifier = Modifier.fillMaxSize(),
+                    ) { page ->
+                        when (page) {
+                            0 -> MiniTodayPreviewCard(
+                                spec = activeSpec,
+                                reduceTransparency = preferences.reduceTransparency,
+                            )
+                            1 -> MiniFocusPreviewCard(
+                                spec = activeSpec,
+                                preferences = preferences,
+                            )
+                            else -> MiniInsightsPreviewCard(
+                                spec = activeSpec,
+                            )
+                        }
                     }
                 }
             }
@@ -306,8 +332,18 @@ fun StudioLivePreviewStage(
                 Box(
                     modifier = Modifier
                         .clip(outerShapes.pill)
-                        .background(outerPalette.interactive.copy(alpha = 0.94f))
-                        .border(0.5.dp, outerPalette.specularTopEdge, outerShapes.pill)
+                        .background(
+                            if (reduceTransparency) {
+                                outerPalette.interactive
+                            } else {
+                                outerPalette.interactive.copy(alpha = 0.94f)
+                            },
+                        )
+                        .border(
+                            width = if (reduceTransparency) 1.dp else 0.5.dp,
+                            color = outerPalette.specularTopEdge,
+                            shape = outerShapes.pill,
+                        )
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -321,38 +357,59 @@ fun StudioLivePreviewStage(
             }
         }
 
-        // Bottom Preview Overlay Strip: Page dots | Hold to Compare | WCAG AA Badge (+ Auto-Fix)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 34.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // Bottom Preview Overlay Strip (FlowRow prevents 1.3x–1.5x clipping while preserving 1-row fit at 1x)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            // 1. Page indicator dots + active page label
+            // 1. Page indicator dots + active page label (>= 48dp accessible touch expansion per dot)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 PREVIEW_PAGE_LABELS.forEachIndexed { index, label ->
                     val isSelected = pagerState.currentPage == index
                     val dotWidth by animateDpAsState(
                         targetValue = if (isSelected) 18.dp else 6.dp,
-                        animationSpec = tween(180),
+                        animationSpec = tween(if (reducedMotion) 0 else 180),
                         label = "previewDotWidth",
                     )
                     Box(
                         modifier = Modifier
-                            .height(6.dp)
-                            .width(dotWidth)
+                            .minimumInteractiveComponentSize()
                             .clip(CircleShape)
-                            .background(if (isSelected) outerPalette.accent else outerPalette.inkTertiary.copy(alpha = 0.4f))
-                            .clickable(role = Role.Tab) {
-                                haptic.subtleTap()
-                                scope.launch { pagerState.animateScrollToPage(index) }
+                            .semantics {
+                                selected = isSelected
+                                contentDescription = "Preview $label card"
                             }
-                            .semantics { contentDescription = "Preview $label" },
-                    )
+                            .clickable(
+                                role = Role.Tab,
+                                onClickLabel = "Show $label preview",
+                            ) {
+                                haptic.subtleTap()
+                                scope.launch {
+                                    if (reducedMotion) {
+                                        pagerState.scrollToPage(index)
+                                    } else {
+                                        pagerState.animateScrollToPage(index)
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .height(6.dp)
+                                .width(dotWidth)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) outerPalette.accent else outerPalette.inkTertiary.copy(alpha = 0.4f),
+                                ),
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(2.dp))
                 Text(
@@ -366,6 +423,7 @@ fun StudioLivePreviewStage(
             // 2. Press-and-hold "Hold to Compare" tactile pill
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(outerShapes.pill)
                     .background(
                         if (isComparingOriginal) outerPalette.accentContainer else outerPalette.raised,
@@ -375,6 +433,9 @@ fun StudioLivePreviewStage(
                         color = if (isComparingOriginal) outerPalette.accent else outerPalette.hairline,
                         shape = outerShapes.pill,
                     )
+                    .semantics {
+                        contentDescription = "Hold to compare with saved original theme"
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
@@ -388,7 +449,7 @@ fun StudioLivePreviewStage(
                             },
                         )
                     }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
@@ -462,11 +523,17 @@ private fun ContrastBadgePill(
         ) {
             Row(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(shapes.pill)
                     .background(palette.warning.copy(alpha = 0.16f))
                     .border(0.5.dp, palette.warning.copy(alpha = 0.45f), shapes.pill)
-                    .clickable(role = Role.Button, onClick = onAutoFixContrast)
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                    .semantics { contentDescription = "Auto-fix WCAG contrast warnings" }
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Auto-fix contrast warnings",
+                        onClick = onAutoFixContrast,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -484,7 +551,7 @@ private fun ContrastBadgePill(
                 )
                 Icon(
                     imageVector = Icons.Rounded.AutoFixHigh,
-                    contentDescription = "Auto-fix WCAG contrast",
+                    contentDescription = null,
                     tint = palette.warning,
                     modifier = Modifier.size(12.dp),
                 )

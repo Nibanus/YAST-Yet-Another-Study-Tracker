@@ -43,6 +43,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -133,12 +134,18 @@ fun PinnedDDayPill(
 
     Row(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 34.dp)
             .clip(shapes.pill)
             .background(palette.raised)
             .border(0.5.dp, palette.hairline, shapes.pill)
             .tactilePressScale(pressedScale = 0.96f)
-            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Pinned D-Day: $countdown, ${goal.title}" }
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Manage D-Day goals",
+                onClick = onClick,
+            )
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -166,6 +173,7 @@ fun PinnedDDayPill(
             color = palette.inkSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
     }
 }
@@ -184,12 +192,18 @@ fun AddDDayPill(
 
     Row(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 34.dp)
             .clip(shapes.pill)
             .background(palette.elevated)
             .border(0.5.dp, palette.hairline, shapes.pill)
             .tactilePressScale(pressedScale = 0.96f)
-            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Add D-Day goal" }
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Add D-Day goal",
+                onClick = onClick,
+            )
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -709,7 +723,7 @@ private fun DDayGoalEditorContent(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 42.dp)
+                            .heightIn(min = 48.dp)
                             .clip(shapes.chip)
                             .background(
                                 if (isSelected) selectedSlotColor.container else palette.interactive.copy(alpha = 0.45f),
@@ -720,7 +734,8 @@ private fun DDayGoalEditorContent(
                                 shape = shapes.chip,
                             )
                             .tactilePressScale(pressedScale = 0.96f)
-                            .clickable(role = Role.Button) {
+                            .semantics { selected = isSelected }
+                            .clickable(role = Role.RadioButton) {
                                 targetDayKeyInt = candidate.value
                                 haptic.modeDetent()
                             }
@@ -731,6 +746,8 @@ private fun DDayGoalEditorContent(
                             text = label,
                             style = typography.caption,
                             color = if (isSelected) selectedSlotColor.onContainer else palette.inkSecondary,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -753,7 +770,7 @@ private fun DDayGoalEditorContent(
                         (hours != null && parsedTargetHours == hours)
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .clip(shapes.chip)
                             .background(
                                 if (isSelected) selectedSlotColor.container else palette.interactive.copy(alpha = 0.55f),

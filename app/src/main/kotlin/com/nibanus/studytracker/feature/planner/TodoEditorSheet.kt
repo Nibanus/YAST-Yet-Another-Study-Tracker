@@ -33,6 +33,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -359,7 +360,7 @@ fun TodoEditorSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     if (isSelected) palette.accentContainer else palette.interactive.copy(alpha = 0.55f),
@@ -370,6 +371,7 @@ fun TodoEditorSheet(
                                     shape = RoundedCornerShape(12.dp),
                                 )
                                 .tactilePressScale(pressedScale = 0.96f)
+                                .semantics { selected = isSelected }
                                 .clickable(role = Role.RadioButton) {
                                     if (recurrenceMask != presetMask) {
                                         recurrenceMask = presetMask
@@ -384,6 +386,7 @@ fun TodoEditorSheet(
                                 style = typography.label,
                                 color = if (isSelected) palette.accent else palette.inkSecondary,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -398,6 +401,7 @@ fun TodoEditorSheet(
                         val isEnabled = RecurrenceMask.isScheduledForIsoWeekday(recurrenceMask, isoDay)
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .background(if (isEnabled) accentColor else palette.interactive.copy(alpha = 0.55f))

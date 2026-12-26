@@ -79,6 +79,7 @@ import com.nibanus.studytracker.core.model.TimelineDayLayout
 import com.nibanus.studytracker.core.model.TimelineGridCalculator
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.timer.MonotonicClock
+import com.nibanus.studytracker.ui.formatSpokenDuration
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -98,6 +99,9 @@ private const val SCRUB_HOLD_ENGAGE_MS = 110L
 
 private val BLOCK_TIME_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+
+private val A11Y_DATE_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
 
 private data class PositionedBlock(
     val block: TimelineBlock,
@@ -350,14 +354,17 @@ fun ContinuousTimelineCanvas(
         )
     }
 
-    val a11ySummary = remember(dayLayout.blocks.size, dayLayout.dayResetMinutes) {
+    val a11ySummary = remember(dayLayout.studyDayKey, dayLayout.blocks, dayLayout.dayResetMinutes) {
         val count = dayLayout.blocks.size
+        val dateText = dayLayout.studyDayKey.toLocalDate().format(A11Y_DATE_FORMAT)
+        val totalMs = dayLayout.blocks.sumOf { it.activeDurationMs }
+        val durationText = formatSpokenDuration(totalMs, includeSeconds = false)
         val resetNote = if (dayLayout.dayResetMinutes > 0) {
-            " anchored at ${formatMinutesAsClock(dayLayout.dayResetMinutes)}"
+            ", day anchored at ${formatMinutesAsClock(dayLayout.dayResetMinutes)}"
         } else {
             ""
         }
-        "24-hour continuous timeline with $count study ${if (count == 1) "block" else "blocks"}$resetNote. Pinch with two fingers to zoom, hold to scrub exact times, tap any block to edit."
+        "24-hour timeline for $dateText: $count ${if (count == 1) "session" else "sessions"} totaling $durationText$resetNote. Pinch with two fingers to zoom, hold to scrub times, tap a block to edit."
     }
 
     Column(
@@ -367,7 +374,7 @@ fun ContinuousTimelineCanvas(
         // Sub-header strip: logical-day span hint + one-handed zoom toggle chip (1× / 2×)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val rangeLabel = remember(dayLayout.dayResetMinutes, dayLayout.dayDurationMinutes) {
@@ -384,6 +391,9 @@ fun ContinuousTimelineCanvas(
                 text = rangeLabel,
                 style = typography.caption,
                 color = palette.inkTertiary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
 
             Row(
@@ -395,9 +405,12 @@ fun ContinuousTimelineCanvas(
                     .border(0.5.dp, palette.hairline, shapes.chip)
                     .tactilePressScale(pressedScale = 0.95f)
                     .semantics {
-                        contentDescription = "Timeline zoom $zoomChipLabel. Tap to toggle 1x and 2x scale."
+                        contentDescription = "Timeline zoom $zoomChipLabel"
                     }
-                    .clickable(role = Role.Button) {
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (isZoomedIn) "Zoom timeline out to 1x" else "Zoom timeline in to 2x",
+                    ) {
                         haptic.modeDetent()
                         rawHourHeightDp = if (isZoomedIn) {
                             DEFAULT_TIMELINE_HOUR_HEIGHT_DP
@@ -419,6 +432,7 @@ fun ContinuousTimelineCanvas(
                     text = zoomChipLabel,
                     style = typography.caption,
                     color = palette.inkPrimary,
+                    maxLines = 1,
                 )
             }
         }

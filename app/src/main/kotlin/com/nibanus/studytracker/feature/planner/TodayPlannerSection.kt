@@ -1,6 +1,7 @@
 package com.nibanus.studytracker.feature.planner
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nibanus.studytracker.core.designsystem.components.HairlineDivider
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
+import com.nibanus.studytracker.core.designsystem.motion.LocalPrefersReducedMotion
 import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.model.RecurrenceMask
@@ -73,12 +76,18 @@ fun RestDayStatusPill(
 
     Row(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 34.dp)
             .clip(shapes.pill)
             .background(palette.positive.copy(alpha = if (palette.isDark) 0.16f else 0.12f))
             .border(0.5.dp, palette.positive.copy(alpha = 0.45f), shapes.pill)
             .tactilePressScale(pressedScale = 0.96f)
-            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Rest day active. Tap to clear rest day." }
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Clear rest day",
+                onClick = onClick,
+            )
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -121,6 +130,7 @@ fun YesterdayUnfinishedTray(
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
+    val reducedMotion = LocalPrefersReducedMotion.current
 
     var expanded by rememberSaveable { mutableStateOf(true) }
 
@@ -136,8 +146,11 @@ fun YesterdayUnfinishedTray(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 36.dp)
-                .clickable(role = Role.Button) {
+                .heightIn(min = 48.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (expanded) "Collapse yesterday's unfinished tasks" else "Expand yesterday's unfinished tasks",
+                ) {
                     haptic.subtleTap()
                     expanded = !expanded
                 },
@@ -180,8 +193,8 @@ fun YesterdayUnfinishedTray(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = if (reducedMotion) fadeIn(tween(140)) else expandVertically() + fadeIn(),
+            exit = if (reducedMotion) fadeOut(tween(120)) else shrinkVertically() + fadeOut(),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 todos.forEachIndexed { index, todo ->
@@ -236,7 +249,7 @@ fun YesterdayUnfinishedTray(
                         if (todos.size > 1) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .clickable(
                                         role = Role.Button,
@@ -256,7 +269,7 @@ fun YesterdayUnfinishedTray(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .clickable(
                                         role = Role.Button,
@@ -356,6 +369,7 @@ fun TodayTodosHeader(
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
+    val reducedMotion = LocalPrefersReducedMotion.current
 
     Row(
         modifier = modifier
@@ -369,7 +383,10 @@ fun TodayTodosHeader(
                 .weight(1f)
                 .heightIn(min = 48.dp)
                 .clip(shapes.chip)
-                .clickable(role = Role.Button) {
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (isExpanded) "Collapse today's tasks" else "Expand today's tasks",
+                ) {
                     haptic.subtleTap()
                     onToggleExpanded()
                 }
@@ -381,6 +398,9 @@ fun TodayTodosHeader(
                 text = "Today's Tasks",
                 style = typography.title,
                 color = palette.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             if (totalCount > 0) {
                 Text(
@@ -441,6 +461,7 @@ fun TodoChecklistRow(
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
     val haptic = LocalHapticEngine.current
+    val reducedMotion = LocalPrefersReducedMotion.current
 
     val subjectSlot = subject?.let { StudyTrackerThemeTokens.subjectColorFor(it.colorSlotIndex) }
     val accentColor = subjectSlot?.accent ?: palette.accent
@@ -514,7 +535,10 @@ fun TodoChecklistRow(
             modifier = Modifier
                 .weight(1f)
                 .clip(shapes.chip)
-                .clickable(role = Role.Button) {
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Edit task ${todo.title}",
+                ) {
                     haptic.subtleTap()
                     onEditClick()
                 }

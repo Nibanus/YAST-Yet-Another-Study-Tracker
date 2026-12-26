@@ -67,10 +67,16 @@ import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.TenMinuteCell
 import com.nibanus.studytracker.core.model.TenMinuteGrid
 import com.nibanus.studytracker.core.timer.MonotonicClock
+import com.nibanus.studytracker.ui.formatSpokenDuration
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 private const val GRID_ROWS = 24
 private const val GRID_COLS = 6
+
+private val GRID_A11Y_DATE_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
 
 private data class CachedSliceDraw(
     val left: Float,
@@ -208,9 +214,19 @@ fun TenMinuteGridView(
     val verticalPadDp = 12.dp
     val canvasHeightDp = verticalPadDp * 2 + headerHeightDp + (rowHeightDp * GRID_ROWS) + (rowGapDp * (GRID_ROWS - 1))
 
-    val a11yDescription = remember(grid.totalActiveMs, subjectSummaries.size) {
-        val totalText = DurationFormatter.formatCompact(grid.totalActiveMs)
-        "24 by 6 ten-minute study grid. Total recorded $totalText across ${subjectSummaries.size} subjects. Tap any filled cell to inspect or edit its session."
+    val a11yDescription = remember(grid.studyDayKey, grid.totalActiveMs, grid.rows, subjectSummaries) {
+        val dateText = grid.studyDayKey.toLocalDate().format(GRID_A11Y_DATE_FORMAT)
+        val occupiedCells = grid.rows.sumOf { row -> row.cells.count { it.isOccupied } }
+        if (occupiedCells == 0) {
+            "24-hour 10-minute grid for $dateText: no study blocks recorded."
+        } else {
+            val totalSpoken = formatSpokenDuration(grid.totalActiveMs, includeSeconds = false)
+            val topSubject = subjectSummaries.maxByOrNull { it.activeMs }
+            val topPhrase = topSubject?.let {
+                " Top subject ${it.name} ${formatSpokenDuration(it.activeMs, includeSeconds = false)}."
+            }.orEmpty()
+            "24-hour 10-minute grid for $dateText: $totalSpoken across ${subjectSummaries.size} ${if (subjectSummaries.size == 1) "subject" else "subjects"}, $occupiedCells filled 10-minute blocks.$topPhrase Tap any filled cell to inspect or edit."
+        }
     }
 
     Column(
@@ -528,6 +544,8 @@ fun TenMinuteGridView(
                             text = DurationFormatter.formatCompact(summary.activeMs),
                             style = typography.caption,
                             color = palette.inkSecondary,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -540,20 +558,26 @@ fun TenMinuteGridView(
                     .background(palette.raised)
                     .border(0.5.dp, palette.hairline, shapes.control)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "No filled 10-minute blocks on this day",
                     style = typography.bodyCompact,
                     color = palette.inkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Row(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .clip(shapes.chip)
                         .tactilePressScale(pressedScale = 0.95f)
-                        .clickable(role = Role.Button) {
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Log manual study session",
+                        ) {
                             haptic.subtleTap()
                             onAddManualSession()
                         }
@@ -571,6 +595,7 @@ fun TenMinuteGridView(
                         text = "Log",
                         style = typography.label,
                         color = palette.accent,
+                        maxLines = 1,
                     )
                 }
             }

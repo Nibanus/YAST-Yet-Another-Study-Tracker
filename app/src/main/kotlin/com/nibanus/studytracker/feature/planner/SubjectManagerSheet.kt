@@ -445,11 +445,11 @@ fun SubjectManagerSheet(
                                     }
                                 }
 
-                                // Accessible step Up / Down controls
+                                // Accessible step Up / Down controls (48dp touch targets)
                                 if (orderedSubjects.size > 1) {
                                     Box(
                                         modifier = Modifier
-                                            .size(40.dp)
+                                            .size(48.dp)
                                             .clip(CircleShape)
                                             .clickable(
                                                 enabled = index > 0,
@@ -474,7 +474,7 @@ fun SubjectManagerSheet(
 
                                     Box(
                                         modifier = Modifier
-                                            .size(40.dp)
+                                            .size(48.dp)
                                             .clip(CircleShape)
                                             .clickable(
                                                 enabled = index < orderedSubjects.lastIndex,

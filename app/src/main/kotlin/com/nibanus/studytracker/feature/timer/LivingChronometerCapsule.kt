@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +45,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nibanus.studytracker.core.designsystem.components.DEFAULT_HOLD_CONFIRM_DURATION_MS
 import com.nibanus.studytracker.core.designsystem.components.FrostedSurface
@@ -72,16 +76,18 @@ object TimerMorphKeys {
 }
 
 /**
- * Signature floating chronometer capsule hovering `10.dp` above the bottom nav bar inside
- * [FrostedSurface] (`<= 20.dp` blur, G2 squircle, subtle ambient subject glow) whenever a
- * study session or break is active.
+ * Signature floating chronometer capsule hovering `10.dp` above the bottom nav bar (or centered
+ * bottom-docked on wide Navigation Rail screens) inside [FrostedSurface] (`<= 20.dp` blur, G2
+ * squircle, subtle ambient subject glow) whenever a study session or break is active.
  *
- * Consumer craft protections & polish:
+ * Consumer craft, accessibility & font-scale protections:
  * - Centered top grabber pill signaling 1:1 upward swipe into full-screen [FocusModeScreen].
- * - `600 ms` [HoldToConfirmButton] Stop protection with radial progress ring, progressive haptic
- *   ticks, and gentle `"Hold to stop"` micro-hint on stray single-taps.
+ * - `48.dp` `600 ms` [HoldToConfirmButton] Stop protection (1-tap fallback under TalkBack) with
+ *   radial progress ring, progressive haptic ticks, and gentle `"Hold to stop"` micro-hint.
  * - Razor-thin `2.dp` bottom live progress hairline for Pomodoro / Countdown / Break sessions.
- * - Isolated leaf 1Hz chronometer ticking via [LiveSessionClockText].
+ * - Isolated leaf 1Hz chronometer ticking via [LiveSessionClockText] with zero `liveRegion` spam
+ *   and clear on-demand TalkBack readout.
+ * - `heightIn(min = 64.dp)` + bounded clock font-scale so `1.3×–1.5×` never clips or squeezes buttons.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -94,10 +100,12 @@ fun LivingChronometerCapsule(
     onTogglePauseResume: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    maxWidth: Dp = 420.dp,
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
+    val reduceTransparency = StudyTrackerThemeTokens.reduceTransparency
     val haptic = LocalHapticEngine.current
     val reducedMotion = LocalPrefersReducedMotion.current
     val hazeState = LocalHazeState.current
@@ -106,6 +114,7 @@ fun LivingChronometerCapsule(
 
     val subjectSlot = StudyTrackerThemeTokens.subjectColorFor(liveTimerState.subjectColorSlot)
     val capsuleShape = shapes.capsule
+    val subjectLabel = liveTimerState.subjectName.ifBlank { "Focus" }
 
     var showHoldStopHint by remember { mutableStateOf(false) }
     LaunchedEffect(showHoldStopHint) {
@@ -129,17 +138,25 @@ fun LivingChronometerCapsule(
         else -> null
     }
 
-    val ambientGlow = if (liveTimerState.isRunning && !liveTimerState.isBreak) {
-        subjectSlot.glow.copy(alpha = if (palette.isDark) 0.24f else 0.16f)
-    } else if (liveTimerState.isBreak) {
-        palette.positive.copy(alpha = if (palette.isDark) 0.20f else 0.14f)
-    } else {
-        Color.Transparent
+    val ambientGlow = when {
+        reduceTransparency || reducedMotion -> Color.Transparent
+        liveTimerState.isRunning && !liveTimerState.isBreak ->
+            subjectSlot.glow.copy(alpha = if (palette.isDark) 0.24f else 0.16f)
+        liveTimerState.isBreak ->
+            palette.positive.copy(alpha = if (palette.isDark) 0.20f else 0.14f)
+        else -> Color.Transparent
     }
 
     val morphBoundsSpec = remember(reducedMotion) {
         StudyTrackerMotion.springMorph<Rect>().respectingReducedMotion(reducedMotion)
     }
+
+    // Prevent extreme system font scaling from wrapping HH:MM:SS or crushing trailing 48dp controls.
+    val capsuleClockDensity = remember(density) {
+        Density(density = density.density, fontScale = density.fontScale.coerceAtMost(1.22f))
+    }
+
+    val capsuleStateLabel = if (liveTimerState.isBreak) "Break timer" else "Active timer"
 
     with(sharedTransitionScope) {
         FrostedSurface(
@@ -153,9 +170,9 @@ fun LivingChronometerCapsule(
             },
             ambientGlowColor = ambientGlow,
             modifier = modifier
-                .widthIn(max = 420.dp)
+                .widthIn(max = maxWidth)
                 .fillMaxWidth()
-                .height(64.dp)
+                .heightIn(min = 64.dp)
                 .sharedBounds(
                     sharedContentState = rememberSharedContentState(key = TimerMorphKeys.CONTAINER),
                     animatedVisibilityScope = animatedVisibilityScope,
@@ -242,9 +259,12 @@ fun LivingChronometerCapsule(
                 }
                 .tactilePressScale(pressedScale = 0.985f)
                 .semantics {
-                    contentDescription = "Active timer ${liveTimerState.subjectName}. Tap or swipe up to open Focus Mode."
+                    stateDescription = capsuleStateLabel
                 }
-                .clickable(role = Role.Button) {
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Open Focus Mode",
+                ) {
                     haptic.subtleTap()
                     onExpandFocusMode()
                 },
@@ -262,8 +282,8 @@ fun LivingChronometerCapsule(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
-                    .padding(start = 16.dp, end = 6.dp),
+                    .heightIn(min = 64.dp)
+                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -290,7 +310,7 @@ fun LivingChronometerCapsule(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            text = liveTimerState.subjectName.ifBlank { "Focus" },
+                            text = subjectLabel,
                             style = typography.sectionLabel,
                             color = palette.inkPrimary,
                             maxLines = 1,
@@ -302,34 +322,45 @@ fun LivingChronometerCapsule(
                                 style = typography.caption,
                                 color = statusBadge.second,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
 
-                // Isolated leaf 1Hz ticking clock
-                LiveSessionClockText(
-                    liveTimerState = liveTimerState,
-                    clock = clock,
-                    style = typography.capsuleTimer,
-                    color = if (liveTimerState.isOvertime) palette.warning else palette.inkPrimary,
-                    modifier = Modifier.sharedElement(
-                        sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = { _, _ -> morphBoundsSpec },
-                    ),
-                )
+                // Isolated leaf 1Hz ticking clock (on-demand spoken duration, zero liveRegion spam)
+                CompositionLocalProvider(LocalDensity provides capsuleClockDensity) {
+                    LiveSessionClockText(
+                        liveTimerState = liveTimerState,
+                        clock = clock,
+                        style = typography.capsuleTimer,
+                        color = if (liveTimerState.isOvertime) palette.warning else palette.inkPrimary,
+                        includeSubjectInSemantics = false,
+                        modifier = Modifier.sharedElement(
+                            sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            boundsTransform = { _, _ -> morphBoundsSpec },
+                        ),
+                    )
+                }
 
-                // Trailing Pause/Resume (48dp target)
+                // Trailing Pause/Resume (48dp accessible hit target)
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
                         .tactilePressScale(pressedScale = 0.90f)
                         .semantics {
-                            contentDescription = if (liveTimerState.isRunning) "Pause timer" else "Resume timer"
+                            contentDescription = if (liveTimerState.isRunning) {
+                                "Pause $subjectLabel timer"
+                            } else {
+                                "Resume $subjectLabel timer"
+                            }
                         }
-                        .clickable(role = Role.Button) {
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (liveTimerState.isRunning) "Pause timer" else "Resume timer",
+                        ) {
                             if (liveTimerState.isRunning) haptic.timerPause() else haptic.timerStart()
                             onTogglePauseResume()
                         },
@@ -337,7 +368,7 @@ fun LivingChronometerCapsule(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .sharedElement(
                                 sharedContentState = rememberSharedContentState(key = TimerMorphKeys.PRIMARY_ACTION),
                                 animatedVisibilityScope = animatedVisibilityScope,
@@ -367,32 +398,31 @@ fun LivingChronometerCapsule(
                     }
                 }
 
-                // Trailing Hold-to-Stop (600ms radial safety ring, 48dp accessible touch box)
-                Box(
-                    modifier = Modifier.size(48.dp),
-                    contentAlignment = Alignment.Center,
+                // Trailing Hold-to-Stop (true 48dp accessible touch box with 600ms radial safety ring)
+                HoldToConfirmButton(
+                    onConfirm = onStop,
+                    holdDurationMs = DEFAULT_HOLD_CONFIRM_DURATION_MS,
+                    size = 48.dp,
+                    ringStrokeWidth = 2.5.dp,
+                    ringColor = palette.danger,
+                    trackColor = palette.danger.copy(alpha = 0.22f),
+                    containerColor = if (reduceTransparency) {
+                        palette.interactive
+                    } else {
+                        palette.interactive.copy(alpha = 0.78f)
+                    },
+                    contentDescription = "Hold to stop and save $subjectLabel session",
+                    onShortTap = {
+                        haptic.subtleTap()
+                        showHoldStopHint = true
+                    },
                 ) {
-                    HoldToConfirmButton(
-                        onConfirm = onStop,
-                        holdDurationMs = DEFAULT_HOLD_CONFIRM_DURATION_MS,
-                        size = 38.dp,
-                        ringStrokeWidth = 2.5.dp,
-                        ringColor = palette.danger,
-                        trackColor = palette.danger.copy(alpha = 0.22f),
-                        containerColor = palette.interactive.copy(alpha = 0.78f),
-                        contentDescription = "Hold to stop and save session",
-                        onShortTap = {
-                            haptic.subtleTap()
-                            showHoldStopHint = true
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = null,
-                            tint = palette.inkPrimary,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Stop,
+                        contentDescription = null,
+                        tint = palette.inkPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
 

@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -37,8 +39,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Coffee
@@ -49,6 +53,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WatchLater
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -74,12 +79,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nibanus.studytracker.core.designsystem.components.DEFAULT_HOLD_CONFIRM_DURATION_MS
@@ -159,6 +166,7 @@ fun FocusModeScreen(
     val palette = StudyTrackerThemeTokens.palette
     val haptic = LocalHapticEngine.current
     val reducedMotion = LocalPrefersReducedMotion.current
+    val reduceTransparency = StudyTrackerThemeTokens.reduceTransparency
     val oledTrueBlack = StudyTrackerThemeTokens.oledTrueBlack
     val density = LocalDensity.current
     val context = LocalContext.current
@@ -275,12 +283,20 @@ fun FocusModeScreen(
     }
     val animatedBackground by animateColorAsState(
         targetValue = targetBackground,
-        animationSpec = tween(durationMillis = 450, easing = StudyTrackerMotion.DecelerateEasing),
+        animationSpec = tween(
+            durationMillis = if (reducedMotion) 140 else 450,
+            easing = StudyTrackerMotion.DecelerateEasing,
+        ),
         label = "focusGroundColor",
     )
 
-    // Ultra-subtle radial ambient subject aura strictly in awake mode when OLED True Black is not strict.
-    val showAmbientAura = !isDimMode && !isCalmOledFaceSelected && !oledTrueBlack
+    // Ultra-subtle radial ambient subject aura strictly in awake mode when OLED True Black,
+    // Reduced Motion, and Reduce Transparency are all off.
+    val showAmbientAura = !isDimMode &&
+        !isCalmOledFaceSelected &&
+        !oledTrueBlack &&
+        !reducedMotion &&
+        !reduceTransparency
     val auraColor = when {
         liveTimerState.isBreak -> palette.positive
         liveTimerState.isOvertime -> palette.warning
@@ -426,10 +442,12 @@ fun FocusModeScreen(
                         .statusBarsPadding()
                         .navigationBarsPadding(),
                 ) {
-                    val isLandscapeDesk = maxWidth > maxHeight && maxWidth >= 560.dp
+                    val isCompactHeight = maxHeight < 480.dp
+                    val isLandscapeDesk = maxWidth > maxHeight && (maxWidth >= 560.dp || isCompactHeight)
 
                     if (isLandscapeDesk) {
                         LandscapeDeskClockLayout(
+                            availableHeight = maxHeight,
                             liveTimerState = liveTimerState,
                             todayCommittedTotalMs = todayCommittedTotalMs,
                             todayKey = todayKey,
@@ -475,6 +493,7 @@ fun FocusModeScreen(
                         )
                     } else {
                         PortraitFocusLayout(
+                            availableHeight = maxHeight,
                             liveTimerState = liveTimerState,
                             todayCommittedTotalMs = todayCommittedTotalMs,
                             todayKey = todayKey,
@@ -525,8 +544,18 @@ fun FocusModeScreen(
             // Burn-in-Safe Calm OLED Dim Overlay (consumes all taps until double-tap or upward swipe!)
             AnimatedVisibility(
                 visible = isDimMode,
-                enter = fadeIn(tween(durationMillis = 450, easing = StudyTrackerMotion.DecelerateEasing)),
-                exit = fadeOut(tween(durationMillis = 220, easing = StudyTrackerMotion.DecelerateEasing)),
+                enter = fadeIn(
+                    tween(
+                        durationMillis = if (reducedMotion) 140 else 450,
+                        easing = StudyTrackerMotion.DecelerateEasing,
+                    ),
+                ),
+                exit = fadeOut(
+                    tween(
+                        durationMillis = if (reducedMotion) 120 else 220,
+                        easing = StudyTrackerMotion.DecelerateEasing,
+                    ),
+                ),
             ) {
                 CalmOledDimOverlay(
                     liveTimerState = liveTimerState,
@@ -549,9 +578,10 @@ fun FocusModeScreen(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PortraitFocusLayout(
+    availableHeight: Dp,
     liveTimerState: LiveTimerState,
     todayCommittedTotalMs: Long,
     todayKey: StudyDayKey,
@@ -588,6 +618,9 @@ private fun PortraitFocusLayout(
     val clampedClockDensity = LocalDensity.current.let { d ->
         Density(density = d.density, fontScale = d.fontScale.coerceAtMost(1.15f))
     }
+    val ringBoxSize = minOf(268.dp, availableHeight * 0.38f).coerceAtLeast(184.dp)
+    val ringDiameter = (ringBoxSize - 28.dp).coerceAtLeast(156.dp)
+    val subjectLabel = liveTimerState.subjectName.ifBlank { "Focus" }
 
     with(sharedTransitionScope) {
         Column(
@@ -688,14 +721,17 @@ private fun PortraitFocusLayout(
 
             // Centerpiece: Optical Chronometer + Progress + Contextual Break Action
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = if (timerFace == TimerFaceId.CHRONOMETER_RING) {
-                        Modifier.size(268.dp)
+                        Modifier.size(ringBoxSize)
                     } else {
                         Modifier.fillMaxWidth()
                     },
@@ -707,6 +743,7 @@ private fun PortraitFocusLayout(
                             accentColor = if (liveTimerState.isOvertime) palette.warning else subjectAccent,
                             tickColor = palette.inkSecondary,
                             trackColor = palette.hairline,
+                            ringDiameter = ringDiameter,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -731,9 +768,10 @@ private fun PortraitFocusLayout(
                             textAlign = TextAlign.Center,
                             useRollingDigits = !isCalmOledFace,
                             dimTrailingSeconds = !isCalmOledFace,
-                            autoSizeMinFontSize = if (timerFace == TimerFaceId.CHRONOMETER_RING) 26.sp else 36.sp,
+                            autoSizeMinFontSize = if (timerFace == TimerFaceId.CHRONOMETER_RING) 24.sp else 34.sp,
+                            includeSubjectInSemantics = true,
                             modifier = Modifier
-                                .padding(horizontal = if (timerFace == TimerFaceId.CHRONOMETER_RING) 28.dp else 4.dp)
+                                .padding(horizontal = if (timerFace == TimerFaceId.CHRONOMETER_RING) 24.dp else 4.dp)
                                 .sharedElement(
                                     sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
                                     animatedVisibilityScope = animatedVisibilityScope,
@@ -765,6 +803,8 @@ private fun PortraitFocusLayout(
                         text = statusText,
                         style = typography.label,
                         color = if (liveTimerState.isOvertime) palette.warning else palette.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -796,6 +836,7 @@ private fun PortraitFocusLayout(
                         clock = clock,
                         style = typography.bodyCompact,
                         color = palette.inkSecondary,
+                        accessibilityLabelPrefix = null,
                     )
                 }
 
@@ -809,7 +850,10 @@ private fun PortraitFocusLayout(
                         onClick = onStartBreak,
                     )
                 } else if (liveTimerState.isBreak) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         FocusContextualActionPill(
                             label = "Start Next Focus",
                             accent = subjectAccent,
@@ -895,7 +939,7 @@ private fun PortraitFocusLayout(
                         ringColor = palette.danger,
                         trackColor = palette.danger.copy(alpha = 0.22f),
                         containerColor = palette.raised,
-                        contentDescription = "Hold to stop and save session",
+                        contentDescription = "Hold to stop and save $subjectLabel session",
                         onShortTap = onShortStopTap,
                     ) {
                         Icon(
@@ -919,13 +963,18 @@ private fun FocusTimerFaceSwitcherPill(
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
+    val reduceTransparency = StudyTrackerThemeTokens.reduceTransparency
 
     Row(
         modifier = Modifier
             .clip(shapes.pill)
-            .background(palette.raised.copy(alpha = 0.90f))
-            .border(0.5.dp, palette.hairline, shapes.pill)
-            .padding(horizontal = 4.dp, vertical = 3.dp),
+            .background(if (reduceTransparency) palette.raised else palette.raised.copy(alpha = 0.90f))
+            .border(
+                width = if (reduceTransparency) 1.dp else 0.5.dp,
+                color = if (reduceTransparency) palette.inkSecondary.copy(alpha = 0.45f) else palette.hairline,
+                shape = shapes.pill,
+            )
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -943,14 +992,18 @@ private fun FocusTimerFaceSwitcherPill(
             )
             Box(
                 modifier = Modifier
-                    .heightIn(min = 34.dp)
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 36.dp)
                     .clip(shapes.pill)
                     .background(bgColor)
                     .semantics {
                         selected = isSelected
                         contentDescription = "$label timer face"
                     }
-                    .clickable(role = Role.Tab) {
+                    .clickable(
+                        role = Role.Tab,
+                        onClickLabel = "Switch to $label timer face",
+                    ) {
                         if (!isSelected) onSelectFace(faceId)
                     }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -962,15 +1015,17 @@ private fun FocusTimerFaceSwitcherPill(
                     color = textColor,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun LandscapeDeskClockLayout(
+    availableHeight: Dp,
     liveTimerState: LiveTimerState,
     todayCommittedTotalMs: Long,
     todayKey: StudyDayKey,
@@ -1006,30 +1061,47 @@ private fun LandscapeDeskClockLayout(
         Density(density = d.density, fontScale = d.fontScale.coerceAtMost(1.10f))
     }
 
+    val isTightCompactHeight = availableHeight < 380.dp
+    val isCompactHeight = availableHeight < 480.dp
+    val verticalOuterPad = if (isTightCompactHeight) 8.dp else 14.dp
+    val clockSpacer = if (isTightCompactHeight) 6.dp else 10.dp
+    val railButtonGap = if (isTightCompactHeight) 6.dp else 10.dp
+    val primaryButtonSize = if (isTightCompactHeight) 54.dp else 60.dp
+    val subjectLabel = liveTimerState.subjectName.ifBlank { "Focus" }
+
+    val adaptedDeskStyle = when {
+        availableHeight < 350.dp -> typography.deskHeroTimer.copy(fontSize = 56.sp, lineHeight = 60.sp)
+        availableHeight < 430.dp -> typography.deskHeroTimer.copy(fontSize = 70.sp, lineHeight = 74.sp)
+        else -> typography.deskHeroTimer
+    }
+
     with(sharedTransitionScope) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 16.dp),
+                .padding(horizontal = if (isCompactHeight) 20.dp else 28.dp, vertical = verticalOuterPad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Wide horizontal Desk Clock focal zone
+            // Wide horizontal Desk Clock focal zone (scroll-safe at compact height + 1.5x font scale)
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(
-                    modifier = Modifier.sharedElement(
-                        sharedContentState = rememberSharedContentState(key = TimerMorphKeys.SUBJECT),
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = { _, _ -> morphBoundsSpec },
-                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .sharedElement(
+                            sharedContentState = rememberSharedContentState(key = TimerMorphKeys.SUBJECT),
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            boundsTransform = { _, _ -> morphBoundsSpec },
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 ) {
                     PulsingSubjectDot(
                         color = if (liveTimerState.isPaused) palette.warning else subjectAccent,
@@ -1037,27 +1109,29 @@ private fun LandscapeDeskClockLayout(
                         dotSize = 9.dp,
                     )
                     Text(
-                        text = liveTimerState.subjectName.ifBlank { "Focus" },
+                        text = subjectLabel,
                         style = typography.title,
                         color = palette.inkPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     Text(
-                        text = "·  $statusText",
+                        text = "· $statusText",
                         style = typography.bodyCompact,
                         color = if (liveTimerState.isOvertime) palette.warning else palette.inkSecondary,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(clockSpacer))
 
                 CompositionLocalProvider(LocalDensity provides clampedDeskDensity) {
                     LiveSessionClockText(
                         liveTimerState = liveTimerState,
                         clock = clock,
-                        style = typography.deskHeroTimer,
+                        style = adaptedDeskStyle,
                         color = when {
                             liveTimerState.isOvertime -> palette.warning
                             isCalmOledFace -> dimClockTint
@@ -1067,7 +1141,8 @@ private fun LandscapeDeskClockLayout(
                         textAlign = TextAlign.Center,
                         useRollingDigits = !isCalmOledFace,
                         dimTrailingSeconds = !isCalmOledFace,
-                        autoSizeMinFontSize = 44.sp,
+                        autoSizeMinFontSize = 36.sp,
+                        includeSubjectInSemantics = true,
                         modifier = Modifier.sharedElement(
                             sharedContentState = rememberSharedContentState(key = TimerMorphKeys.DIGITS),
                             animatedVisibilityScope = animatedVisibilityScope,
@@ -1077,7 +1152,7 @@ private fun LandscapeDeskClockLayout(
                 }
 
                 if (liveTimerState.targetDurationMs != null) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(clockSpacer))
                     LiveTargetProgressBar(
                         liveTimerState = liveTimerState,
                         clock = clock,
@@ -1087,17 +1162,20 @@ private fun LandscapeDeskClockLayout(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(clockSpacer))
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (showHoldStopHint) {
                         Text(
                             text = "Hold Stop to save & finish",
                             style = typography.caption,
                             color = palette.danger,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     } else {
                         Row(
@@ -1116,6 +1194,7 @@ private fun LandscapeDeskClockLayout(
                                 clock = clock,
                                 style = typography.bodyCompact,
                                 color = palette.inkSecondary,
+                                accessibilityLabelPrefix = null,
                             )
                         }
                     }
@@ -1140,12 +1219,14 @@ private fun LandscapeDeskClockLayout(
                 }
             }
 
-            Spacer(modifier = Modifier.width(20.dp))
+            Spacer(modifier = Modifier.width(16.dp))
 
-            // Compact trailing vertical Desk Clock control rail
+            // Compact trailing vertical Desk Clock control rail (verticalScroll prevents clipping < 300dp)
             Column(
-                modifier = Modifier.fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(railButtonGap, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
@@ -1154,7 +1235,11 @@ private fun LandscapeDeskClockLayout(
                         .clip(CircleShape)
                         .tactilePressScale(pressedScale = 0.90f)
                         .semantics { contentDescription = "Collapse focus mode" }
-                        .clickable(role = Role.Button, onClick = onCollapse),
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Collapse to chronometer capsule",
+                            onClick = onCollapse,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1167,7 +1252,7 @@ private fun LandscapeDeskClockLayout(
 
                 Box(
                     modifier = Modifier
-                        .size(60.dp)
+                        .size(primaryButtonSize)
                         .sharedElement(
                             sharedContentState = rememberSharedContentState(key = TimerMorphKeys.PRIMARY_ACTION),
                             animatedVisibilityScope = animatedVisibilityScope,
@@ -1182,9 +1267,13 @@ private fun LandscapeDeskClockLayout(
                         )
                         .tactilePressScale(pressedScale = 0.92f)
                         .semantics {
-                            contentDescription = if (liveTimerState.isRunning) "Pause timer" else "Resume timer"
+                            contentDescription = if (liveTimerState.isRunning) "Pause $subjectLabel timer" else "Resume $subjectLabel timer"
                         }
-                        .clickable(role = Role.Button, onClick = onTogglePauseResume),
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (liveTimerState.isRunning) "Pause timer" else "Resume timer",
+                            onClick = onTogglePauseResume,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1203,7 +1292,7 @@ private fun LandscapeDeskClockLayout(
                     ringColor = palette.danger,
                     trackColor = palette.danger.copy(alpha = 0.22f),
                     containerColor = palette.raised,
-                    contentDescription = "Hold to stop and save session",
+                    contentDescription = "Hold to stop and save $subjectLabel session",
                     onShortTap = onShortStopTap,
                 ) {
                     Icon(
@@ -1221,7 +1310,10 @@ private fun LandscapeDeskClockLayout(
                         .clip(CircleShape)
                         .tactilePressScale(pressedScale = 0.90f)
                         .semantics { contentDescription = "Switch timer face" }
-                        .clickable(role = Role.Button) {
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Switch timer face",
+                        ) {
                             val idx = FOCUS_FACE_OPTIONS.indexOfFirst { it.first == preferences.activeTimerFace }
                             val nextFace = FOCUS_FACE_OPTIONS[(idx + 1) % FOCUS_FACE_OPTIONS.size].first
                             onSelectFace(nextFace)
@@ -1242,7 +1334,11 @@ private fun LandscapeDeskClockLayout(
                         .clip(CircleShape)
                         .tactilePressScale(pressedScale = 0.90f)
                         .semantics { contentDescription = "Enter Calm OLED Dim mode" }
-                        .clickable(role = Role.Button, onClick = onEnterDim),
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Enter Calm OLED Dim mode",
+                            onClick = onEnterDim,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1367,6 +1463,13 @@ private fun CalmOledDimOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .semantics {
+                contentDescription = "Calm OLED Dim mode active. Double tap or swipe up to wake display."
+                onClick(label = "Wake display") {
+                    onWake()
+                    true
+                }
+            }
             .pointerInput(showWakePrompt) {
                 detectTapGestures(
                     onTap = {

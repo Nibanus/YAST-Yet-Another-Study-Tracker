@@ -1,0 +1,223 @@
+# Curated ART Baseline Profile for Nibanus's Study Tracker (com.nibanus.studytracker)
+# Compiled by AGP compileReleaseArtProfile into assets/dexopt/baseline.prof inside release APKs.
+# Re-generate on a physical Android 13+ device via :benchmark BaselineProfileGenerator.
+
+# ==============================================================================
+# 1. Cold-Start Application, Activity & Dependency Graph (Hot + Startup + Post)
+# ==============================================================================
+Lcom/nibanus/studytracker/StudyTrackerApp;
+HSPLcom/nibanus/studytracker/StudyTrackerApp;->**(**)**
+HSPLcom/nibanus/studytracker/StudyTrackerApp$**;->**(**)**
+Lcom/nibanus/studytracker/Hilt_StudyTrackerApp;
+HSPLcom/nibanus/studytracker/Hilt_StudyTrackerApp;->**(**)**
+Lcom/nibanus/studytracker/MainActivity;
+HSPLcom/nibanus/studytracker/MainActivity;->**(**)**
+HSPLcom/nibanus/studytracker/MainActivity$**;->**(**)**
+Lcom/nibanus/studytracker/Hilt_MainActivity;
+HSPLcom/nibanus/studytracker/Hilt_MainActivity;->**(**)**
+
+# ==============================================================================
+# 2. Monotonic Timer Engine & Persistence Checkpointing
+# ==============================================================================
+Lcom/nibanus/studytracker/core/timer/TimerEngine;
+HSPLcom/nibanus/studytracker/core/timer/TimerEngine;->**(**)**
+HSPLcom/nibanus/studytracker/core/timer/TimerEngine$**;->**(**)**
+Lcom/nibanus/studytracker/core/timer/LiveTimerState;
+HSPLcom/nibanus/studytracker/core/timer/LiveTimerState;->**(**)**
+Lcom/nibanus/studytracker/core/timer/SystemMonotonicClock;
+HSPLcom/nibanus/studytracker/core/timer/SystemMonotonicClock;->**(**)**
+Lcom/nibanus/studytracker/core/timer/RoomTimerPersistencePort;
+HSPLcom/nibanus/studytracker/core/timer/RoomTimerPersistencePort;->**(**)**
+HSPLcom/nibanus/studytracker/core/timer/RoomTimerPersistencePort$**;->**(**)**
+Lcom/nibanus/studytracker/core/timer/AndroidBootCountProvider;
+HSPLcom/nibanus/studytracker/core/timer/AndroidBootCountProvider;->**(**)**
+Lcom/nibanus/studytracker/core/timer/AndroidTimerServiceController;
+HSPLcom/nibanus/studytracker/core/timer/AndroidTimerServiceController;->**(**)**
+
+# ==============================================================================
+# 3. Room SQLite WAL Database, DAOs, Preferences & Repositories
+# ==============================================================================
+Lcom/nibanus/studytracker/core/database/StudyTrackerDatabase;
+HSPLcom/nibanus/studytracker/core/database/StudyTrackerDatabase;->**(**)**
+Lcom/nibanus/studytracker/core/database/StudyTrackerDatabase_Impl;
+HSPLcom/nibanus/studytracker/core/database/StudyTrackerDatabase_Impl;->**(**)**
+HSPLcom/nibanus/studytracker/core/database/StudyTrackerDatabase_Impl$**;->**(**)**
+Lcom/nibanus/studytracker/core/database/dao/SubjectDao_Impl;
+HSPLcom/nibanus/studytracker/core/database/dao/SubjectDao_Impl;->**(**)**
+Lcom/nibanus/studytracker/core/database/dao/RollupDao_Impl;
+HSPLcom/nibanus/studytracker/core/database/dao/RollupDao_Impl;->**(**)**
+Lcom/nibanus/studytracker/core/database/dao/TodoDao_Impl;
+HSPLcom/nibanus/studytracker/core/database/dao/TodoDao_Impl;->**(**)**
+Lcom/nibanus/studytracker/core/database/dao/DDayGoalDao_Impl;
+HSPLcom/nibanus/studytracker/core/database/dao/DDayGoalDao_Impl;->**(**)**
+Lcom/nibanus/studytracker/core/database/dao/RestDayDao_Impl;
+HSPLcom/nibanus/studytracker/core/database/dao/RestDayDao_Impl;->**(**)**
+Lcom/nibanus/studytracker/core/database/dao/ThemeDao_Impl;
+HSPLcom/nibanus/studytracker/core/database/dao/ThemeDao_Impl;->**(**)**
+Lcom/nibanus/studytracker/core/database/dao/ActiveTimerDao_Impl;
+HSPLcom/nibanus/studytracker/core/database/dao/ActiveTimerDao_Impl;->**(**)**
+Lcom/nibanus/studytracker/core/database/dao/StudySessionDao_Impl;
+HSPLcom/nibanus/studytracker/core/database/dao/StudySessionDao_Impl;->**(**)**
+Lcom/nibanus/studytracker/core/database/preferences/UserPreferencesRepository;
+HSPLcom/nibanus/studytracker/core/database/preferences/UserPreferencesRepository;->**(**)**
+HSPLcom/nibanus/studytracker/core/database/preferences/UserPreferencesRepository$**;->**(**)**
+Lcom/nibanus/studytracker/core/database/seed/StarterDataSeeder;
+HSPLcom/nibanus/studytracker/core/database/seed/StarterDataSeeder;->**(**)**
+Lcom/nibanus/studytracker/core/database/mapper/DatabaseMappersKt;
+HSPLcom/nibanus/studytracker/core/database/mapper/DatabaseMappersKt;->**(**)**
+Lcom/nibanus/studytracker/data/RoomStudyTrackerRepository;
+HSPLcom/nibanus/studytracker/data/RoomStudyTrackerRepository;->**(**)**
+HSPLcom/nibanus/studytracker/data/RoomStudyTrackerRepository$**;->**(**)**
+Lcom/nibanus/studytracker/data/StudyDayKeyTickerKt;
+HSPLcom/nibanus/studytracker/data/StudyDayKeyTickerKt;->**(**)**
+
+# ==============================================================================
+# 4. Design System, StudyTrackerTheme, Theme Resolution & FrostedSurface
+# ==============================================================================
+Lcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerThemeKt;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerThemeKt;->**(**)**
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerThemeKt$**;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerThemeTokens;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerThemeTokens;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerColorsKt;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerColorsKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerPalette;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerPalette;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerShapes;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerShapes;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerShapesKt;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerShapesKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerSpacing;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerSpacing;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerTypography;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerTypography;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerTypographyKt;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/StudyTrackerTypographyKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/theme/SubjectPaletteKt;
+HSPLcom/nibanus/studytracker/core/designsystem/theme/SubjectPaletteKt;->**(**)**
+Lcom/nibanus/studytracker/ui/ThemeResolverKt;
+HSPLcom/nibanus/studytracker/ui/ThemeResolverKt;->**(**)**
+Lcom/nibanus/studytracker/ui/ResolvedAppTheme;
+HSPLcom/nibanus/studytracker/ui/ResolvedAppTheme;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/components/FrostedSurfaceKt;
+HSPLcom/nibanus/studytracker/core/designsystem/components/FrostedSurfaceKt;->**(**)**
+HSPLcom/nibanus/studytracker/core/designsystem/components/FrostedSurfaceKt$**;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/components/AgslSurfaceEffectsKt;
+HSPLcom/nibanus/studytracker/core/designsystem/components/AgslSurfaceEffectsKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/components/ConicalActivityRingKt;
+HSPLcom/nibanus/studytracker/core/designsystem/components/ConicalActivityRingKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/components/RollingTabularTextKt;
+HSPLcom/nibanus/studytracker/core/designsystem/components/RollingTabularTextKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/components/SegmentedPillBarKt;
+HSPLcom/nibanus/studytracker/core/designsystem/components/SegmentedPillBarKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/components/HairlineDividerKt;
+HSPLcom/nibanus/studytracker/core/designsystem/components/HairlineDividerKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/components/HoldToConfirmButtonKt;
+HSPLcom/nibanus/studytracker/core/designsystem/components/HoldToConfirmButtonKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/motion/StudyTrackerMotion;
+HSPLcom/nibanus/studytracker/core/designsystem/motion/StudyTrackerMotion;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/motion/StudyTrackerMotionKt;
+HSPLcom/nibanus/studytracker/core/designsystem/motion/StudyTrackerMotionKt;->**(**)**
+Lcom/nibanus/studytracker/core/designsystem/haptics/AndroidHapticEngine;
+HSPLcom/nibanus/studytracker/core/designsystem/haptics/AndroidHapticEngine;->**(**)**
+
+# ==============================================================================
+# 5. MainShell & Today Home Startup Critical Path
+# ==============================================================================
+Lcom/nibanus/studytracker/ui/MainShellKt;
+HSPLcom/nibanus/studytracker/ui/MainShellKt;->**(**)**
+HSPLcom/nibanus/studytracker/ui/MainShellKt$**;->**(**)**
+Lcom/nibanus/studytracker/ui/AppTab;
+HSPLcom/nibanus/studytracker/ui/AppTab;->**(**)**
+Lcom/nibanus/studytracker/feature/timer/TodayScreenKt;
+HSPLcom/nibanus/studytracker/feature/timer/TodayScreenKt;->**(**)**
+HSPLcom/nibanus/studytracker/feature/timer/TodayScreenKt$**;->**(**)**
+Lcom/nibanus/studytracker/feature/timer/TodayViewModel;
+HSPLcom/nibanus/studytracker/feature/timer/TodayViewModel;->**(**)**
+HSPLcom/nibanus/studytracker/feature/timer/TodayViewModel$**;->**(**)**
+Lcom/nibanus/studytracker/feature/timer/TodayUiState;
+HSPLcom/nibanus/studytracker/feature/timer/TodayUiState;->**(**)**
+Lcom/nibanus/studytracker/feature/timer/LivingChronometerCapsuleKt;
+HSPLcom/nibanus/studytracker/feature/timer/LivingChronometerCapsuleKt;->**(**)**
+HSPLcom/nibanus/studytracker/feature/timer/LivingChronometerCapsuleKt$**;->**(**)**
+Lcom/nibanus/studytracker/feature/timer/TimerLeafComponentsKt;
+HSPLcom/nibanus/studytracker/feature/timer/TimerLeafComponentsKt;->**(**)**
+HSPLcom/nibanus/studytracker/feature/timer/TimerLeafComponentsKt$**;->**(**)**
+Lcom/nibanus/studytracker/feature/planner/TodayPlannerSectionKt;
+HSPLcom/nibanus/studytracker/feature/planner/TodayPlannerSectionKt;->**(**)**
+
+# ==============================================================================
+# 6. Core Domain Models & Deterministic Calculators
+# ==============================================================================
+Lcom/nibanus/studytracker/core/model/StudyDayKey;
+HSPLcom/nibanus/studytracker/core/model/StudyDayKey;->**(**)**
+Lcom/nibanus/studytracker/core/model/DurationFormatter;
+HSPLcom/nibanus/studytracker/core/model/DurationFormatter;->**(**)**
+Lcom/nibanus/studytracker/core/model/Subject;
+HSPLcom/nibanus/studytracker/core/model/Subject;->**(**)**
+Lcom/nibanus/studytracker/core/model/SubjectTodayProgress;
+HSPLcom/nibanus/studytracker/core/model/SubjectTodayProgress;->**(**)**
+Lcom/nibanus/studytracker/core/model/UserPreferences;
+HSPLcom/nibanus/studytracker/core/model/UserPreferences;->**(**)**
+Lcom/nibanus/studytracker/core/model/DailySubjectRollup;
+HSPLcom/nibanus/studytracker/core/model/DailySubjectRollup;->**(**)**
+Lcom/nibanus/studytracker/core/model/Todo;
+HSPLcom/nibanus/studytracker/core/model/Todo;->**(**)**
+Lcom/nibanus/studytracker/core/model/DDayGoal;
+HSPLcom/nibanus/studytracker/core/model/DDayGoal;->**(**)**
+Lcom/nibanus/studytracker/core/model/theme/StarterThemes;
+HSPLcom/nibanus/studytracker/core/model/theme/StarterThemes;->**(**)**
+Lcom/nibanus/studytracker/core/model/theme/ThemeSpecV1;
+HSPLcom/nibanus/studytracker/core/model/theme/ThemeSpecV1;->**(**)**
+Lcom/nibanus/studytracker/core/model/theme/OklchContrastSolver;
+HSPLcom/nibanus/studytracker/core/model/theme/OklchContrastSolver;->**(**)**
+
+# ==============================================================================
+# 7. FocusModeScreen, Timeline, Insights & Studio Hot Paths (Hot + Post-Startup)
+# ==============================================================================
+Lcom/nibanus/studytracker/feature/timer/FocusModeScreenKt;
+HPLcom/nibanus/studytracker/feature/timer/FocusModeScreenKt;->**(**)**
+HPLcom/nibanus/studytracker/feature/timer/FocusModeScreenKt$**;->**(**)**
+
+Lcom/nibanus/studytracker/feature/timeline/TimelineScreenKt;
+HPLcom/nibanus/studytracker/feature/timeline/TimelineScreenKt;->**(**)**
+HPLcom/nibanus/studytracker/feature/timeline/TimelineScreenKt$**;->**(**)**
+Lcom/nibanus/studytracker/feature/timeline/TimelineViewModel;
+HPLcom/nibanus/studytracker/feature/timeline/TimelineViewModel;->**(**)**
+HPLcom/nibanus/studytracker/feature/timeline/TimelineViewModel$**;->**(**)**
+Lcom/nibanus/studytracker/feature/timeline/ContinuousTimelineCanvasKt;
+HPLcom/nibanus/studytracker/feature/timeline/ContinuousTimelineCanvasKt;->**(**)**
+HPLcom/nibanus/studytracker/feature/timeline/ContinuousTimelineCanvasKt$**;->**(**)**
+Lcom/nibanus/studytracker/feature/timeline/TenMinuteGridViewKt;
+HPLcom/nibanus/studytracker/feature/timeline/TenMinuteGridViewKt;->**(**)**
+HPLcom/nibanus/studytracker/feature/timeline/TenMinuteGridViewKt$**;->**(**)**
+Lcom/nibanus/studytracker/core/model/TimelineGridCalculator;
+HPLcom/nibanus/studytracker/core/model/TimelineGridCalculator;->**(**)**
+
+Lcom/nibanus/studytracker/feature/insights/InsightsScreenKt;
+HPLcom/nibanus/studytracker/feature/insights/InsightsScreenKt;->**(**)**
+HPLcom/nibanus/studytracker/feature/insights/InsightsScreenKt$**;->**(**)**
+Lcom/nibanus/studytracker/feature/insights/InsightsViewModel;
+HPLcom/nibanus/studytracker/feature/insights/InsightsViewModel;->**(**)**
+HPLcom/nibanus/studytracker/feature/insights/InsightsViewModel$**;->**(**)**
+Lcom/nibanus/studytracker/feature/insights/ContributionHeatmapCanvasKt;
+HPLcom/nibanus/studytracker/feature/insights/ContributionHeatmapCanvasKt;->**(**)**
+HPLcom/nibanus/studytracker/feature/insights/ContributionHeatmapCanvasKt$**;->**(**)**
+Lcom/nibanus/studytracker/feature/insights/StudyTrendChartCanvasKt;
+HPLcom/nibanus/studytracker/feature/insights/StudyTrendChartCanvasKt;->**(**)**
+HPLcom/nibanus/studytracker/feature/insights/StudyTrendChartCanvasKt$**;->**(**)**
+Lcom/nibanus/studytracker/core/model/analytics/AnalyticsCalculator;
+HPLcom/nibanus/studytracker/core/model/analytics/AnalyticsCalculator;->**(**)**
+
+Lcom/nibanus/studytracker/feature/studio/StudioScreenKt;
+HPLcom/nibanus/studytracker/feature/studio/StudioScreenKt;->**(**)**
+HPLcom/nibanus/studytracker/feature/studio/StudioScreenKt$**;->**(**)**
+Lcom/nibanus/studytracker/feature/studio/StudioViewModel;
+HPLcom/nibanus/studytracker/feature/studio/StudioViewModel;->**(**)**
+HPLcom/nibanus/studytracker/feature/studio/StudioViewModel$**;->**(**)**
+Lcom/nibanus/studytracker/feature/studio/StudioLivePreviewKt;
+HPLcom/nibanus/studytracker/feature/studio/StudioLivePreviewKt;->**(**)**
+Lcom/nibanus/studytracker/feature/studio/StudioEditorTabsKt;
+HPLcom/nibanus/studytracker/feature/studio/StudioEditorTabsKt;->**(**)**
+Lcom/nibanus/studytracker/core/model/theme/ThemeCodec;
+HPLcom/nibanus/studytracker/core/model/theme/ThemeCodec;->**(**)**

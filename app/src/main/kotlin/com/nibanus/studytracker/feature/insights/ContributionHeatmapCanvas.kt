@@ -11,6 +11,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
@@ -44,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nibanus.studytracker.core.designsystem.haptics.LocalHapticEngine
 import com.nibanus.studytracker.core.designsystem.motion.StudyTrackerMotion
@@ -53,6 +57,7 @@ import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.analytics.ContributionHeatmap
 import com.nibanus.studytracker.core.model.analytics.HeatmapCell
 import com.nibanus.studytracker.core.model.analytics.HeatmapMode
+import com.nibanus.studytracker.ui.formatSpokenDuration
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
@@ -130,6 +135,23 @@ fun ContributionHeatmapCanvas(
         )
     }
 
+    val heatmapSummary = remember(heatmap, cells) {
+        val totalMs = cells.sumOf { it.activeMs }
+        val peakCell = cells.maxByOrNull { it.activeMs }
+        val restPhrase = if (heatmap.restDaysCount > 0) {
+            ", ${heatmap.restDaysCount} rest ${if (heatmap.restDaysCount == 1) "day" else "days"}"
+        } else {
+            ""
+        }
+        val peakPhrase = if (peakCell != null && peakCell.activeMs > 0L) {
+            val peakDate = peakCell.dayKey.toLocalDate().format(HEATMAP_INSPECT_DATE_FORMAT)
+            ", peak $peakDate ${formatSpokenDuration(peakCell.activeMs, includeSeconds = false)}"
+        } else {
+            ""
+        }
+        "16-week consistency heatmap: ${heatmap.activeDaysCount} active days totaling ${formatSpokenDuration(totalMs, includeSeconds = false)}$restPhrase$peakPhrase. Tap or slide across tiles to inspect individual days."
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -137,7 +159,7 @@ fun ContributionHeatmapCanvas(
         // Header row: title + active day count + compact Goal | Adaptive toggle.
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
@@ -148,6 +170,8 @@ fun ContributionHeatmapCanvas(
                     text = "Consistency Calendar",
                     style = typography.title,
                     color = palette.inkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 val restSuffix = if (heatmap.restDaysCount > 0) {
                     " · ${heatmap.restDaysCount} rest"
@@ -158,6 +182,8 @@ fun ContributionHeatmapCanvas(
                     text = "${heatmap.activeDaysCount} active days · 16 weeks$restSuffix",
                     style = typography.caption,
                     color = palette.inkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -173,8 +199,7 @@ fun ContributionHeatmapCanvas(
                 .fillMaxWidth()
                 .height(148.dp)
                 .semantics {
-                    contentDescription =
-                        "16-week study consistency heatmap, ${heatmap.activeDaysCount} active days"
+                    contentDescription = heatmapSummary
                 }
                 .pointerInput(cells, startWeekdayOffset, touchSlopPx) {
                     if (cells.isEmpty()) return@pointerInput
@@ -495,14 +520,19 @@ private fun HeatmapModeOption(
 
     Box(
         modifier = Modifier
-            .heightIn(min = 32.dp)
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 34.dp)
             .clip(shapes.pill)
             .background(bgColor, shapes.pill)
-            .semantics { selected = isSelected }
+            .semantics {
+                selected = isSelected
+                contentDescription = "$label heatmap scaling mode"
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Tab,
+                onClickLabel = "Use $label heatmap scaling",
                 onClick = onClick,
             )
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -513,10 +543,12 @@ private fun HeatmapModeOption(
             style = typography.caption,
             color = textColor,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeatmapFooterReadout(
     heatmap: ContributionHeatmap,
@@ -563,14 +595,16 @@ private fun HeatmapFooterReadout(
                 text = "$dateText · $durationText · $detailSuffix",
                 style = typography.bodyCompact,
                 color = palette.inkPrimary,
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     } else {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             // Rest day legend indicator
             Row(

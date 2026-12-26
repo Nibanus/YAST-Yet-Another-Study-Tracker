@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nibanus.studytracker.core.designsystem.components.FrostedSurface
 import com.nibanus.studytracker.core.designsystem.components.LocalHazeState
@@ -54,6 +56,7 @@ import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.model.analytics.AnalyticsPeriod
 import com.nibanus.studytracker.core.model.analytics.PeriodSeriesBucket
+import com.nibanus.studytracker.ui.formatSpokenDuration
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
@@ -64,6 +67,10 @@ private val TOOLTIP_DAY_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault())
 private val TOOLTIP_MONTH_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
+private val A11Y_WEEKDAY_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())
+private val A11Y_DATE_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMMM d", Locale.getDefault())
 
 private val ChartMorphSpring = spring<Float>(
     dampingRatio = 1.0f,
@@ -149,9 +156,36 @@ fun StudyTrendChartCanvas(
         computeNiceYAxisMaxMs(peak, period)
     }
 
-    val chartAccessibilityDesc = remember(buckets, period) {
+    val chartAccessibilityDesc = remember(buckets, period, dailyGoalMs, showGoalLine) {
+        val periodName = period.name.lowercase(Locale.US)
         val total = buckets.sumOf { it.totalActiveMs }
-        "${period.name.lowercase(Locale.US)} study trend chart, total ${DurationFormatter.formatCompact(total)}"
+        if (total <= 0L) {
+            "Study trend for $periodName: no study sessions recorded."
+        } else {
+            val totalSpoken = formatSpokenDuration(total, includeSeconds = false)
+            val peak = buckets.maxByOrNull { it.totalActiveMs }
+            val peakPhrase = if (peak != null && peak.totalActiveMs > 0L) {
+                val peakLabel = when (period) {
+                    AnalyticsPeriod.DAY -> {
+                        val hr = peak.label.toIntOrNull() ?: 0
+                        String.format(Locale.US, "%02d:00", hr)
+                    }
+                    AnalyticsPeriod.WEEK -> peak.startDayKey.toLocalDate().format(A11Y_WEEKDAY_FORMAT)
+                    AnalyticsPeriod.MONTH -> peak.startDayKey.toLocalDate().format(A11Y_DATE_FORMAT)
+                    AnalyticsPeriod.YEAR -> peak.startDayKey.toLocalDate().format(TOOLTIP_MONTH_FORMAT)
+                }
+                ", peak $peakLabel ${formatSpokenDuration(peak.totalActiveMs, includeSeconds = false)}"
+            } else {
+                ""
+            }
+            val goalPhrase = if (showGoalLine && dailyGoalMs > 0L) {
+                val metDays = buckets.count { it.totalActiveMs >= dailyGoalMs }
+                if (metDays > 0) ", $metDays ${if (metDays == 1) "day" else "days"} met daily goal" else ""
+            } else {
+                ""
+            }
+            "Study trend for $periodName: total $totalSpoken$peakPhrase$goalPhrase. Touch and slide horizontally to inspect individual bars."
+        }
     }
 
     Column(
@@ -576,7 +610,7 @@ private fun TrendTooltipRail(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp),
+            .heightIn(min = 42.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         val maxWidthPx = constraints.maxWidth.toFloat()
@@ -586,7 +620,8 @@ private fun TrendTooltipRail(
                 text = "Touch & slide across bars to inspect",
                 style = typography.caption,
                 color = palette.inkTertiary,
-                maxLines = 1,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         } else {
             var tooltipWidthPx by remember { mutableIntStateOf(0) }
@@ -622,6 +657,7 @@ private fun TrendTooltipRail(
                         style = typography.caption,
                         color = palette.inkSecondary,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "·",
@@ -633,6 +669,7 @@ private fun TrendTooltipRail(
                         style = typography.label.copy(fontFeatureSettings = "tnum, lnum"),
                         color = palette.inkPrimary,
                         maxLines = 1,
+                        softWrap = false,
                     )
                     if (comparisonText != null) {
                         Text(
@@ -645,6 +682,7 @@ private fun TrendTooltipRail(
                             style = typography.caption,
                             color = if (comparisonText.startsWith("+")) palette.positive else palette.inkSecondary,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

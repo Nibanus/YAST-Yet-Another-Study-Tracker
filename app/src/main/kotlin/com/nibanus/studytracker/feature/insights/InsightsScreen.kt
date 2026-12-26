@@ -12,7 +12,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,7 +37,9 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -43,11 +49,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +81,7 @@ import com.nibanus.studytracker.core.model.analytics.HeatmapMode
 import com.nibanus.studytracker.core.model.analytics.MomentumMetrics
 import com.nibanus.studytracker.core.model.analytics.PeriodBreakdown
 import com.nibanus.studytracker.core.model.analytics.SubjectShare
+import com.nibanus.studytracker.ui.formatSpokenDuration
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -154,13 +164,16 @@ internal fun InsightsScreenContent(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "Insights",
                         style = typography.headline,
                         color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
 
                     AnimatedVisibility(
@@ -355,15 +368,18 @@ private fun TodayJumpChip(onClick: () -> Unit) {
 
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 36.dp)
             .tactilePressScale(interactionSource = interactionSource)
             .clip(shapes.pill)
             .background(palette.accentContainer, shapes.pill)
             .border(0.5.dp, palette.accent.copy(alpha = 0.35f), shapes.pill)
+            .semantics { contentDescription = "Jump to current period" }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
+                onClickLabel = "Jump to current period",
                 onClick = {
                     haptic.modeDetent()
                     onClick()
@@ -421,6 +437,10 @@ private fun RangeStepperRow(
             color = palette.inkPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp),
         )
 
         StepperIconButton(
@@ -559,6 +579,7 @@ private fun SubjectFilterChip(
 
     Row(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 38.dp)
             .tactilePressScale(interactionSource = interactionSource)
             .clip(shapes.chip)
@@ -569,6 +590,7 @@ private fun SubjectFilterChip(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Tab,
+                onClickLabel = if (isSelected) "Clear $label filter" else "Filter insights by $label",
                 onClick = onClick,
             )
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -610,6 +632,7 @@ private fun HeroSummaryCard(
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
+    val density = LocalDensity.current
 
     val goalPercent = (goalProgress * 100f).roundToInt()
     val totalFormatted = remember(breakdown.totalActiveMs) {
@@ -618,116 +641,155 @@ private fun HeroSummaryCard(
     val endRingColor = remember(accentColor, palette.isDark) {
         lerp(accentColor, Color.White, if (palette.isDark) 0.28f else 0.18f)
     }
+    val clampedRingDensity = remember(density) {
+        Density(density = density.density, fontScale = density.fontScale.coerceAtMost(1.20f))
+    }
+    val ringSummary = "Period goal ring: $goalPercent percent complete, " +
+        "${formatSpokenDuration(breakdown.totalActiveMs, includeSeconds = false)} of " +
+        formatSpokenDuration(periodGoalMs, includeSeconds = false)
 
     InsightsCardSurface {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ConicalActivityRing(
-                    progress = goalProgress,
-                    size = 144.dp,
-                    strokeWidth = 14.dp,
-                    startColor = accentColor,
-                    endColor = endRingColor,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stackHeroVertically = density.fontScale >= 1.35f && maxWidth < 360.dp
+
+                val ringComposable: @Composable () -> Unit = {
+                    ConicalActivityRing(
+                        progress = goalProgress,
+                        size = if (stackHeroVertically) 132.dp else 144.dp,
+                        strokeWidth = 14.dp,
+                        startColor = accentColor,
+                        endColor = endRingColor,
+                        modifier = Modifier.semantics(mergeDescendants = true) {
+                            contentDescription = ringSummary
+                        },
                     ) {
-                        Text(
-                            text = "$goalPercent%",
-                            style = typography.metric.copy(fontSize = 24.sp),
-                            color = palette.inkPrimary,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "of ${DurationFormatter.formatCompact(periodGoalMs)}",
-                            style = typography.caption,
-                            color = palette.inkSecondary,
-                            maxLines = 1,
-                        )
+                        CompositionLocalProvider(LocalDensity provides clampedRingDensity) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "$goalPercent%",
+                                    style = typography.metric.copy(fontSize = 24.sp),
+                                    color = palette.inkPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                Text(
+                                    text = "of ${DurationFormatter.formatCompact(periodGoalMs)}",
+                                    style = typography.caption,
+                                    color = palette.inkSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                     }
                 }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "${periodDisplayLabel(period).uppercase(Locale.US)} TOTAL",
-                        style = typography.caption,
-                        color = palette.inkTertiary,
-                    )
-
-                    RollingTabularText(
-                        textProvider = { totalFormatted },
-                        style = typography.metric,
-                        color = palette.inkPrimary,
-                        autoSizeMinFontSize = 20.sp,
-                    )
-
-                    // Prior-period delta pill (calm positive green or neutral inkSecondary — zero guilt red).
-                    if (breakdown.priorPeriodActiveMs > 0L) {
-                        val deltaSigned = DurationFormatter.formatSignedDelta(breakdown.deltaMs)
-                        val pctText = breakdown.deltaPercent?.let { pct ->
-                            val rounded = pct.roundToInt()
-                            if (rounded > 0) " · +$rounded%" else " · $rounded%"
-                        } ?: ""
-                        val isPositive = breakdown.deltaMs >= 0L
+                val summaryColumn: @Composable (Modifier) -> Unit = { colModifier ->
+                    Column(
+                        modifier = colModifier,
+                        horizontalAlignment = if (stackHeroVertically) Alignment.CenterHorizontally else Alignment.Start,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            text = "$deltaSigned$pctText vs prev",
+                            text = "${periodDisplayLabel(period).uppercase(Locale.US)} TOTAL",
                             style = typography.caption,
-                            color = if (isPositive) palette.positive else palette.inkSecondary,
+                            color = palette.inkTertiary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    }
 
-                    // Rest-Day-aware Current / Best Streak pill
-                    if (momentum != null) {
-                        Row(
-                            modifier = Modifier
-                                .clip(shapes.chip)
-                                .background(palette.elevated, shapes.chip)
-                                .border(0.5.dp, palette.hairline, shapes.chip)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (momentum.currentStreakDays > 0) palette.positive else palette.inkTertiary,
-                                        CircleShape,
-                                    ),
-                            )
+                        RollingTabularText(
+                            textProvider = { totalFormatted },
+                            style = typography.metric,
+                            color = palette.inkPrimary,
+                            autoSizeMinFontSize = 20.sp,
+                        )
+
+                        // Prior-period delta pill (calm positive green or neutral inkSecondary — zero guilt red).
+                        if (breakdown.priorPeriodActiveMs > 0L) {
+                            val deltaSigned = DurationFormatter.formatSignedDelta(breakdown.deltaMs)
+                            val pctText = breakdown.deltaPercent?.let { pct ->
+                                val rounded = pct.roundToInt()
+                                if (rounded > 0) " · +$rounded%" else " · $rounded%"
+                            } ?: ""
+                            val isPositive = breakdown.deltaMs >= 0L
                             Text(
-                                text = "${momentum.currentStreakDays}d streak · Best ${momentum.longestStreakDays}d",
+                                text = "$deltaSigned$pctText vs prev",
                                 style = typography.caption,
-                                color = palette.inkPrimary,
-                                maxLines = 1,
+                                color = if (isPositive) palette.positive else palette.inkSecondary,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+
+                        // Rest-Day-aware Current / Best Streak pill
+                        if (momentum != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(shapes.chip)
+                                    .background(palette.elevated, shapes.chip)
+                                    .border(0.5.dp, palette.hairline, shapes.chip)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (momentum.currentStreakDays > 0) palette.positive else palette.inkTertiary,
+                                            CircleShape,
+                                        ),
+                                )
+                                Text(
+                                    text = "${momentum.currentStreakDays}d streak · Best ${momentum.longestStreakDays}d",
+                                    style = typography.caption,
+                                    color = palette.inkPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (stackHeroVertically) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        ringComposable()
+                        summaryColumn(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ringComposable()
+                        summaryColumn(Modifier.weight(1f))
                     }
                 }
             }
 
             HairlineDivider()
 
-            // 3-column tabular KPI strip
+            // 3-column tabular KPI strip (IntrinsicSize.Min prevents clipping at 1.5x font scale)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp),
+                    .height(IntrinsicSize.Min)
+                    .heightIn(min = 42.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -774,12 +836,14 @@ private fun HeroKpiColumn(
             style = typography.capsuleTimer,
             color = palette.inkPrimary,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = label,
             style = typography.caption,
             color = palette.inkTertiary,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -809,13 +873,16 @@ private fun StudyTrendAndMomentumCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "Study Trend",
                     style = typography.title,
                     color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
 
                 if (showSmaLegend) {
@@ -833,6 +900,7 @@ private fun StudyTrendAndMomentumCard(
                             text = "7d SMA",
                             style = typography.caption,
                             color = palette.inkSecondary,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -914,8 +982,8 @@ private fun MomentumStatPill(
             .clip(shapes.chip)
             .background(palette.elevated, shapes.chip)
             .border(0.5.dp, palette.hairline, shapes.chip)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -923,12 +991,15 @@ private fun MomentumStatPill(
             style = typography.caption,
             color = palette.inkTertiary,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
         Text(
             text = value,
             style = typography.label.copy(fontFeatureSettings = "tnum, lnum"),
             color = valueColor,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -954,6 +1025,11 @@ private fun SubjectBreakdownCard(
         StudyTrackerThemeTokens.subjectColorFor(share.colorSlotIndex).accent
     }
 
+    val distributionSummary = remember(shares) {
+        val topParts = shares.take(3).joinToString(", ") { "${it.subjectName} ${it.sharePercent} percent" }
+        "Subject distribution across ${shares.size} ${if (shares.size == 1) "subject" else "subjects"}: $topParts"
+    }
+
     InsightsCardSurface {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -961,19 +1037,23 @@ private fun SubjectBreakdownCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "Subject Breakdown",
                     style = typography.title,
                     color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
 
                 if (selectedSubjectId != null) {
                     val interactionSource = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(shapes.pill)
                             .background(palette.elevated, shapes.pill)
                             .border(0.5.dp, palette.hairline, shapes.pill)
@@ -981,12 +1061,13 @@ private fun SubjectBreakdownCard(
                                 interactionSource = interactionSource,
                                 indication = null,
                                 role = Role.Button,
+                                onClickLabel = "Clear subject filter",
                                 onClick = {
                                     haptic.subtleTap()
                                     onClearFilter()
                                 },
                             )
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -994,10 +1075,11 @@ private fun SubjectBreakdownCard(
                             text = "Clear filter",
                             style = typography.caption,
                             color = palette.inkSecondary,
+                            maxLines = 1,
                         )
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear subject filter",
+                            contentDescription = null,
                             tint = palette.inkSecondary,
                             modifier = Modifier.size(13.dp),
                         )
@@ -1007,6 +1089,8 @@ private fun SubjectBreakdownCard(
                         text = "Tap row to filter",
                         style = typography.caption,
                         color = palette.inkTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1015,7 +1099,8 @@ private fun SubjectBreakdownCard(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp),
+                    .height(10.dp)
+                    .semantics { contentDescription = distributionSummary },
             ) {
                 val gapPx = 2.dp.toPx()
                 val visibleCount = shares.size
@@ -1087,12 +1172,14 @@ private fun SubjectBreakdownRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .clip(shapes.chip)
             .background(rowBg, shapes.chip)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
+                onClickLabel = if (isSelected) "Clear ${share.subjectName} filter" else "Filter insights by ${share.subjectName}",
                 onClick = onClick,
             )
             .padding(vertical = 11.dp, horizontal = 4.dp),
@@ -1121,11 +1208,15 @@ private fun SubjectBreakdownRow(
                 text = DurationFormatter.formatCompact(share.activeMs),
                 style = typography.capsuleTimer,
                 color = palette.inkPrimary,
+                maxLines = 1,
+                softWrap = false,
             )
             Text(
                 text = "${share.sharePercent}%",
                 style = typography.bodyCompact,
                 color = palette.inkSecondary,
+                maxLines = 1,
+                softWrap = false,
             )
         }
 
@@ -1187,26 +1278,31 @@ private fun FocusQualityGridCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "Focus Quality",
                     style = typography.title,
                     color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = "${focusQuality.totalSegments} blocks",
                     style = typography.caption,
                     color = palette.inkTertiary,
+                    maxLines = 1,
                 )
             }
 
-            // Row 1: Median Block | Longest Uninterrupted
+            // Row 1: Median Block | Longest Uninterrupted (IntrinsicSize.Min prevents 1.5x clipping)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp),
+                    .height(IntrinsicSize.Min)
+                    .heightIn(min = 64.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -1231,7 +1327,8 @@ private fun FocusQualityGridCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(72.dp),
+                    .height(IntrinsicSize.Min)
+                    .heightIn(min = 72.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -1244,18 +1341,23 @@ private fun FocusQualityGridCard(
                         style = typography.caption,
                         color = palette.inkTertiary,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "$dwr25Pct% ≥25m",
                         style = typography.sectionLabel.copy(fontFeatureSettings = "tnum, lnum"),
                         color = palette.inkPrimary,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     // Micro proportional deep-work bar
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp),
+                            .height(4.dp)
+                            .semantics {
+                                contentDescription = "Deep work ratio: $dwr25Pct percent at least 25 minutes, $dwr45Pct percent at least 45 minutes"
+                            },
                     ) {
                         val corner = size.height / 2f
                         drawStudySquircle(
@@ -1344,11 +1446,13 @@ private fun FocusQualityCell(
  * Progress bar, completed vs remaining hours, required daily pace vs 7d rolling pace,
  * and crisp signed delta (`+0.4h/d ahead` / `-0.3h/d behind`).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DDayPaceCard(readout: DDayPaceReadout) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
     val shapes = StudyTrackerThemeTokens.shapes
+    val wrapHeader = LocalDensity.current.fontScale >= 1.3f
 
     val countdownLabel = when {
         readout.daysLeft > 0 -> "D-${readout.daysLeft}"
@@ -1357,52 +1461,98 @@ private fun DDayPaceCard(readout: DDayPaceReadout) {
     }
     val statusTint = if (readout.isOnTrack) palette.positive else palette.warning
     val statusContainer = statusTint.copy(alpha = if (palette.isDark) 0.16f else 0.12f)
+    val progressPct = (readout.progressFraction * 100f).roundToInt().coerceIn(0, 100)
 
     InsightsCardSurface {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(shapes.chip)
-                        .background(palette.accentContainer, shapes.chip)
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
+            if (wrapHeader) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(shapes.chip)
+                            .background(palette.accentContainer, shapes.chip)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = countdownLabel,
+                            style = typography.caption,
+                            color = palette.accent,
+                            maxLines = 1,
+                        )
+                    }
+
                     Text(
-                        text = countdownLabel,
-                        style = typography.caption,
-                        color = palette.accent,
-                        maxLines = 1,
+                        text = readout.title,
+                        style = typography.sectionLabel,
+                        color = palette.inkPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .clip(shapes.chip)
+                            .background(statusContainer, shapes.chip)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = readout.formattedPaceDelta,
+                            style = typography.caption,
+                            color = statusTint,
+                            maxLines = 1,
+                        )
+                    }
                 }
-
-                Text(
-                    text = readout.title,
-                    style = typography.sectionLabel,
-                    color = palette.inkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-
-                Box(
-                    modifier = Modifier
-                        .clip(shapes.chip)
-                        .background(statusContainer, shapes.chip)
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(shapes.chip)
+                            .background(palette.accentContainer, shapes.chip)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = countdownLabel,
+                            style = typography.caption,
+                            color = palette.accent,
+                            maxLines = 1,
+                        )
+                    }
+
                     Text(
-                        text = readout.formattedPaceDelta,
-                        style = typography.caption,
-                        color = statusTint,
+                        text = readout.title,
+                        style = typography.sectionLabel,
+                        color = palette.inkPrimary,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .clip(shapes.chip)
+                            .background(statusContainer, shapes.chip)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = readout.formattedPaceDelta,
+                            style = typography.caption,
+                            color = statusTint,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
@@ -1410,7 +1560,10 @@ private fun DDayPaceCard(readout: DDayPaceReadout) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp),
+                    .height(8.dp)
+                    .semantics {
+                        contentDescription = "${readout.title} progress: $progressPct percent of target hours completed"
+                    },
             ) {
                 val corner = size.height / 2f
                 drawStudySquircle(
@@ -1430,7 +1583,7 @@ private fun DDayPaceCard(readout: DDayPaceReadout) {
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1442,11 +1595,15 @@ private fun DDayPaceCard(readout: DDayPaceReadout) {
                     ),
                     style = typography.bodyCompact,
                     color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = String.format(Locale.US, "%.1fh left", readout.remainingHours),
                     style = typography.caption,
                     color = palette.inkSecondary,
+                    maxLines = 1,
                 )
             }
 
@@ -1455,7 +1612,8 @@ private fun DDayPaceCard(readout: DDayPaceReadout) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp),
+                    .height(IntrinsicSize.Min)
+                    .heightIn(min = 42.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
