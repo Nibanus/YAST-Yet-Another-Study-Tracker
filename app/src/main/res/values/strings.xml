@@ -7,5 +7,16 @@
     <string name="widget_today_command_description">Today\'s study total, multi-subject progress bar, pinned D-Day, and 4 quick-start subjects.</string>
     <string name="widget_heatmap_strip_label">YAST · Consistency Strip</string>
     <string name="widget_heatmap_strip_description">4-week consistency heatmap, weekly consistency %, forgiving streak, and today\'s total.</string>
+    <string name="widget_monthly_calendar_label">YAST · Study Calendar</string>
+    <string name="widget_monthly_calendar_description">Monthly study calendar with daily HH:MM durations, heat shading, and month navigation.</string>
+    <string name="widget_study_totals_pill_label">YAST · Study Totals</string>
+    <string name="widget_study_totals_pill_description">Today, This Week, and This Month study totals in a compact frosted pill.</string>
+    <string name="widget_habit_tracker_label">YAST · Daily Habits</string>
+    <string name="widget_habit_tracker_description">1-tap daily habit check-off list with weekly progress.</string>
+    <string name="widget_totals_today">Today</string>
+    <string name="widget_totals_week">This Week</string>
+    <string name="widget_totals_month">This Month</string>
+    <string name="widget_habits_title">Habits</string>
+    <string name="widget_habits_empty">No active habits · Tap to add</string>
     <string name="tile_quick_timer_label">YAST Timer</string>
 </resources>

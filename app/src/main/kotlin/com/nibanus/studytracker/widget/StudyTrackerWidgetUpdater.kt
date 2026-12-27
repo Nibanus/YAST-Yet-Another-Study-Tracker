@@ -10,12 +10,17 @@ import com.nibanus.studytracker.core.model.RestDay
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.ThemeAppearanceMode
+import com.nibanus.studytracker.core.model.analytics.MonthlyCalendarGridBuilder
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
 import com.nibanus.studytracker.core.timer.TimerEngine
 import com.nibanus.studytracker.data.StudyTrackerRepository
 import com.nibanus.studytracker.data.observeCurrentStudyDayKey
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -63,15 +68,28 @@ class StudyTrackerWidgetUpdater @Inject constructor(
             }.distinctUntilChanged()
 
             val dayWindowDataFlow = currentDayKeyFlow.flatMapLatest { dayKey ->
-                val windowStart = dayKey.minusDays((WidgetSnapshotBuilder.HEATMAP_TOTAL_DAYS - 1).toLong())
+                val heatmapStart = dayKey.minusDays((WidgetSnapshotBuilder.HEATMAP_TOTAL_DAYS - 1).toLong())
+                val (periodStart, periodEnd) = MonthlyCalendarGridBuilder.periodTotalsQueryRange(dayKey)
+                val rollupStart = if (periodStart < heatmapStart) periodStart else heatmapStart
+                val rollupEnd = if (periodEnd > dayKey) periodEnd else dayKey
+
+                val todayDate = dayKey.toLocalDate()
+                val weekMonday = todayDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                val weekStart = StudyDayKey.fromLocalDate(weekMonday)
+                val weekEnd = StudyDayKey.fromLocalDate(weekMonday.plusDays(6))
+
                 combine(
-                    repository.observeDailyRollupsInRange(windowStart, dayKey),
-                    repository.observeRestDaysInRange(windowStart, dayKey),
-                ) { rollups, restDays ->
+                    repository.observeDailyRollupsInRange(rollupStart, rollupEnd),
+                    repository.observeRestDaysInRange(heatmapStart, dayKey),
+                    repository.observeActiveHabits(),
+                    repository.observeHabitLogsInRange(weekStart, weekEnd),
+                ) { rollups, restDays, activeHabits, weekHabitLogs ->
                     DayWindowData(
                         todayKey = dayKey,
                         windowRollups = rollups,
                         windowRestDays = restDays,
+                        activeHabits = activeHabits,
+                        weekHabitLogs = weekHabitLogs,
                     )
                 }
             }
@@ -139,12 +157,35 @@ class StudyTrackerWidgetUpdater @Inject constructor(
                 HeatmapStripWidget().updateAll(context)
             }
         }
+
+        runCatching {
+            val calendarIds = manager.getGlanceIds(MonthlyCalendarWidget::class.java)
+            if (calendarIds.isNotEmpty()) {
+                MonthlyCalendarWidget().updateAll(context)
+            }
+        }
+
+        runCatching {
+            val totalsPillIds = manager.getGlanceIds(StudyTotalsPillWidget::class.java)
+            if (totalsPillIds.isNotEmpty()) {
+                StudyTotalsPillWidget().updateAll(context)
+            }
+        }
+
+        runCatching {
+            val habitIds = manager.getGlanceIds(HabitTrackerWidget::class.java)
+            if (habitIds.isNotEmpty()) {
+                HabitTrackerWidget().updateAll(context)
+            }
+        }
     }
 
     private data class DayWindowData(
         val todayKey: StudyDayKey,
         val windowRollups: List<DailySubjectRollup>,
         val windowRestDays: List<RestDay>,
+        val activeHabits: List<Habit>,
+        val weekHabitLogs: List<HabitLog>,
     )
 
     private data class WidgetPreferenceKey(

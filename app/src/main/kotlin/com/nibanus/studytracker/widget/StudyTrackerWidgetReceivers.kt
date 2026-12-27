@@ -23,3 +23,24 @@ class TodayCommandCenterWidgetReceiver : GlanceAppWidgetReceiver() {
 class HeatmapStripWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = HeatmapStripWidget()
 }
+
+/**
+ * BroadcastReceiver hosting the 4x4 (resizable to 4x3) [MonthlyCalendarWidget].
+ */
+class MonthlyCalendarWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = MonthlyCalendarWidget()
+}
+
+/**
+ * BroadcastReceiver hosting the 4x1 3-Column [StudyTotalsPillWidget].
+ */
+class StudyTotalsPillWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = StudyTotalsPillWidget()
+}
+
+/**
+ * BroadcastReceiver hosting the 4x2 interactive [HabitTrackerWidget].
+ */
+class HabitTrackerWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = HabitTrackerWidget()
+}

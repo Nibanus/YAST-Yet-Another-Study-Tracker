@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_monthly_calendar_label">YAST · Lịch học tháng</string>
+    <string name="widget_monthly_calendar_description">Lịch học theo tháng hiển thị thời lượng HH:MM mỗi ngày và điều hướng tháng.</string>
+    <string name="widget_study_totals_pill_label">YAST · Tổng thời gian học</string>
+    <string name="widget_study_totals_pill_description">Tổng thời gian học Hôm nay, Tuần này và Tháng này.</string>
+    <string name="widget_habit_tracker_label">YAST · Thói quen</string>
+    <string name="widget_habit_tracker_description">Đánh dấu nhanh thói quen hằng ngày ngay trên màn hình chính.</string>
+    <string name="widget_totals_today">Hôm nay</string>
+    <string name="widget_totals_week">Tuần này</string>
+    <string name="widget_totals_month">Tháng này</string>
+    <string name="widget_habits_title">Thói quen</string>
+    <string name="widget_habits_empty">Chưa có thói quen · Chạm để thêm</string>
+</resources>

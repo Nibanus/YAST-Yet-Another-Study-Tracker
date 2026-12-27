@@ -9,6 +9,8 @@ import com.nibanus.studytracker.core.database.entity.DDayGoalEntity
 import com.nibanus.studytracker.core.database.entity.DailyCheckInEntity
 import com.nibanus.studytracker.core.database.entity.DailyDurationBucketEntity
 import com.nibanus.studytracker.core.database.entity.DailySubjectRollupEntity
+import com.nibanus.studytracker.core.database.entity.HabitEntity
+import com.nibanus.studytracker.core.database.entity.HabitLogEntity
 import com.nibanus.studytracker.core.database.entity.HourlyActivityRollupEntity
 import com.nibanus.studytracker.core.database.entity.RestDayEntity
 import com.nibanus.studytracker.core.database.entity.SessionPauseEntity
@@ -40,6 +42,9 @@ import com.nibanus.studytracker.core.model.Tag
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.TimerStatus
 import com.nibanus.studytracker.core.model.Todo
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitIcon
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.model.theme.ThemeCodec
 import com.nibanus.studytracker.core.model.theme.ThemeDecodeResult
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
@@ -444,6 +449,64 @@ fun CustomSound.toEntity(): CustomSoundEntity = CustomSoundEntity(
     filePath = filePath,
     durationMs = durationMs.coerceAtLeast(0L),
     createdAtMs = createdAtUtcMs,
+)
+
+fun HabitEntity.toModel(): Habit = Habit(
+    id = id,
+    title = title,
+    colorSlotIndex = colorSlotIndex,
+    icon = HabitIcon.fromKey(iconKey),
+    targetDaysPerWeek = targetDaysPerWeek.coerceIn(
+        Habit.MIN_TARGET_DAYS_PER_WEEK,
+        Habit.MAX_TARGET_DAYS_PER_WEEK,
+    ),
+    scheduleMask = RecurrenceMask.normalize(scheduleMask),
+    dailyTargetCount = dailyTargetCount.coerceIn(
+        Habit.MIN_DAILY_TARGET_COUNT,
+        Habit.MAX_DAILY_TARGET_COUNT,
+    ),
+    isArchived = isArchived,
+    sortOrder = sortOrder,
+    createdAtUtcMs = createdAtMs,
+    updatedAtUtcMs = updatedAtMs,
+    deletedAtUtcMs = deletedAtMs,
+)
+
+fun Habit.toEntity(): HabitEntity = HabitEntity(
+    id = id,
+    title = title.trim(),
+    colorSlotIndex = colorSlotIndex.coerceAtLeast(0),
+    iconKey = icon.name,
+    targetDaysPerWeek = targetDaysPerWeek.coerceIn(
+        Habit.MIN_TARGET_DAYS_PER_WEEK,
+        Habit.MAX_TARGET_DAYS_PER_WEEK,
+    ),
+    scheduleMask = RecurrenceMask.normalize(scheduleMask),
+    dailyTargetCount = dailyTargetCount.coerceIn(
+        Habit.MIN_DAILY_TARGET_COUNT,
+        Habit.MAX_DAILY_TARGET_COUNT,
+    ),
+    isArchived = isArchived,
+    sortOrder = sortOrder,
+    createdAtMs = createdAtUtcMs,
+    updatedAtMs = updatedAtUtcMs,
+    deletedAtMs = deletedAtUtcMs,
+)
+
+fun HabitLogEntity.toModel(): HabitLog = HabitLog(
+    habitId = habitId,
+    studyDayKey = StudyDayKey(studyDayKey),
+    completedCount = completedCount.coerceAtLeast(0),
+    note = note,
+    updatedAtUtcMs = updatedAtMs,
+)
+
+fun HabitLog.toEntity(): HabitLogEntity = HabitLogEntity(
+    habitId = habitId,
+    studyDayKey = studyDayKey.value,
+    completedCount = completedCount.coerceAtLeast(0),
+    note = note?.trim()?.takeIf { it.isNotEmpty() },
+    updatedAtMs = updatedAtUtcMs,
 )
 
 fun StudySessionWithPausesAndTags.toModel(): SessionWithDetails = SessionWithDetails(

@@ -12,7 +12,15 @@ import com.nibanus.studytracker.core.model.TimerStatus
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.analytics.AnalyticsCalculator
 import com.nibanus.studytracker.core.model.analytics.HeatmapMode
+import com.nibanus.studytracker.core.model.analytics.MonthlyCalendarGridBuilder
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitCalculator
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.timer.LiveTimerState
+import java.time.DayOfWeek
+import java.time.YearMonth
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -32,6 +40,7 @@ object WidgetSnapshotBuilder {
     const val HEATMAP_WEEK_ROWS: Int = 4
     const val HEATMAP_DAYS_PER_WEEK: Int = 7
     const val HEATMAP_TOTAL_DAYS: Int = HEATMAP_WEEK_ROWS * HEATMAP_DAYS_PER_WEEK
+    const val MAX_WIDGET_HABITS: Int = 4
     private const val OVERFLOW_COLOR_SLOT: Int = 11 // Neutral Slate OKLCH slot
 
     /**
@@ -354,6 +363,170 @@ object WidgetSnapshotBuilder {
             weeks = weeks,
             recentSevenDays = recentSevenDays,
             hasAnyActivity = heatmap.activeDaysCount > 0 || todayTotalMs > 0L,
+        )
+    }
+
+    /**
+     * Shifts `(year, month)` by [deltaMonths] cleanly across year boundaries (e.g. `2026.12 + 1 -> 2027.01`,
+     * `2026.01 - 1 -> 2025.12`).
+     */
+    fun shiftYearMonth(year: Int, month: Int, deltaMonths: Int): Pair<Int, Int> {
+        val safeMonth = month.coerceIn(1, 12)
+        val shifted = YearMonth.of(year, safeMonth).plusMonths(deltaMonths.toLong())
+        return shifted.year to shifted.monthValue
+    }
+
+    /**
+     * Localized Monday-first short weekday labels via `DayOfWeek.getDisplayName(TextStyle.SHORT, locale)`
+     * so English displays `Mon..Sun` and Vietnamese displays `T2..CN` automatically.
+     */
+    fun localizedWeekdayLabels(locale: Locale = Locale.getDefault()): List<String> =
+        DayOfWeek.entries.map { it.getDisplayName(TextStyle.SHORT, locale) }
+
+    /**
+     * Builds the immutable [MonthlyCalendarWidgetState] for the 4x4 Monthly Study Calendar widget,
+     * folding any active live session into [todayKey] when visible.
+     */
+    fun buildMonthlyCalendarState(
+        displayYear: Int,
+        displayMonth: Int,
+        todayKey: StudyDayKey,
+        dailyTotalsMs: Map<StudyDayKey, Long>,
+        liveTimerState: LiveTimerState,
+        preferences: UserPreferences,
+        nowElapsedMs: Long,
+        locale: Locale = Locale.getDefault(),
+    ): MonthlyCalendarWidgetState {
+        val safeMonth = displayMonth.coerceIn(1, 12)
+        val activeElapsedMs = resolveLiveActiveElapsedMs(liveTimerState, nowElapsedMs)
+        val liveTodayContributionMs = resolveLiveTodayContributionMs(liveTimerState, todayKey, activeElapsedMs)
+
+        val effectiveTotals = if (liveTodayContributionMs > 0L) {
+            val merged = HashMap<StudyDayKey, Long>(dailyTotalsMs.size + 1)
+            merged.putAll(dailyTotalsMs)
+            merged[todayKey] = (merged[todayKey] ?: 0L).coerceAtLeast(0L) + liveTodayContributionMs
+            merged
+        } else {
+            dailyTotalsMs
+        }
+
+        val dailyGoalMs = preferences.dailyTotalGoalSec.coerceAtLeast(0).toLong() * 1_000L
+        val grid = MonthlyCalendarGridBuilder.build(
+            year = displayYear,
+            month = safeMonth,
+            todayKey = todayKey,
+            dailyTotalsMs = effectiveTotals,
+            dailyGoalMs = dailyGoalMs,
+        )
+
+        return MonthlyCalendarWidgetState(
+            year = grid.year,
+            month = grid.month,
+            headerLabel = grid.headerLabel,
+            isViewingCurrentMonth = grid.year == todayKey.year && grid.month == todayKey.month,
+            weekdayLabels = localizedWeekdayLabels(locale),
+            grid = grid,
+        )
+    }
+
+    /**
+     * Builds the immutable [StudyTotalsPillWidgetState] for the 4x1 3-Column Study Totals Pill widget
+     * (`Today | This Week | This Month` in `HH:MM:SS`), including any live active session elapsed time.
+     */
+    fun buildStudyTotalsPillState(
+        todayKey: StudyDayKey,
+        dailyTotalsMs: Map<StudyDayKey, Long>,
+        liveTimerState: LiveTimerState,
+        nowElapsedMs: Long,
+    ): StudyTotalsPillWidgetState {
+        val phase = resolvePhase(liveTimerState)
+        val activeElapsedMs = resolveLiveActiveElapsedMs(liveTimerState, nowElapsedMs)
+        val liveTodayContributionMs = resolveLiveTodayContributionMs(liveTimerState, todayKey, activeElapsedMs)
+
+        val totals = MonthlyCalendarGridBuilder.computePeriodTotalsMs(
+            todayKey = todayKey,
+            dailyTotalsMs = dailyTotalsMs,
+            liveActiveMs = liveTodayContributionMs,
+        )
+
+        return StudyTotalsPillWidgetState(
+            todayKey = todayKey,
+            totals = totals,
+            isTimerActive = phase.isActive,
+        )
+    }
+
+    /**
+     * Builds the immutable [HabitTrackerWidgetState] for the 4x2 interactive Habit Check-Off widget,
+     * surfacing up to [MAX_WIDGET_HABITS] active habits with weekly ratios and 1-tap check-off state.
+     */
+    fun buildHabitTrackerState(
+        habits: List<Habit>,
+        weekLogs: List<HabitLog>,
+        todayKey: StudyDayKey,
+    ): HabitTrackerWidgetState {
+        val activeHabits = habits
+            .filter { !it.isArchived && it.deletedAtUtcMs == null }
+            .sortedWith(
+                compareBy<Habit> { it.sortOrder }
+                    .thenBy { it.createdAtUtcMs }
+                    .thenBy { it.id },
+            )
+
+        if (activeHabits.isEmpty()) {
+            return HabitTrackerWidgetState(
+                todayKey = todayKey,
+                totalActiveHabits = 0,
+                completedTodayCount = 0,
+                headerProgressLabel = "0 / 0",
+                items = emptyList(),
+                isEmpty = true,
+            )
+        }
+
+        val statsByHabitId = HashMap<String, com.nibanus.studytracker.core.model.habit.HabitStats>(activeHabits.size)
+        var completedTodayTotal = 0
+        for (habit in activeHabits) {
+            val stats = HabitCalculator.computeStats(
+                habit = habit,
+                logs = weekLogs,
+                selectedDayKey = todayKey,
+            )
+            statsByHabitId[habit.id] = stats
+            if (stats.isCompletedOnSelectedDay) {
+                completedTodayTotal += 1
+            }
+        }
+
+        val items = activeHabits.take(MAX_WIDGET_HABITS).map { habit ->
+            val stats = statsByHabitId.getValue(habit.id)
+            val slot = normalizeSubjectSlotIndex(habit.colorSlotIndex)
+            val dailyTarget = habit.dailyTargetCount.coerceAtLeast(Habit.MIN_DAILY_TARGET_COUNT)
+            val isMultiCount = dailyTarget > 1
+            WidgetHabitItem(
+                habitId = habit.id,
+                title = habit.title,
+                colorSlotIndex = slot,
+                darkColorArgb = subjectAccentArgb(slot, isDark = true),
+                lightColorArgb = subjectAccentArgb(slot, isDark = false),
+                completedTodayCount = stats.countOnSelectedDay,
+                dailyTargetCount = dailyTarget,
+                isMultiCount = isMultiCount,
+                isCompletedToday = stats.isCompletedOnSelectedDay,
+                completedDaysThisWeek = stats.completedDaysThisWeek,
+                targetDaysPerWeek = stats.targetDaysPerWeek,
+                weeklyRatioLabel = "${stats.completedDaysThisWeek}/${stats.targetDaysPerWeek}",
+                todayCountLabel = if (isMultiCount) "${stats.countOnSelectedDay}/$dailyTarget" else null,
+            )
+        }
+
+        return HabitTrackerWidgetState(
+            todayKey = todayKey,
+            totalActiveHabits = activeHabits.size,
+            completedTodayCount = completedTodayTotal,
+            headerProgressLabel = "$completedTodayTotal / ${activeHabits.size}",
+            items = items,
+            isEmpty = false,
         )
     }
 

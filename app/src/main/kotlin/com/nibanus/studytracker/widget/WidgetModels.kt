@@ -1,6 +1,8 @@
 package com.nibanus.studytracker.widget
 
 import com.nibanus.studytracker.core.model.StudyDayKey
+import com.nibanus.studytracker.core.model.analytics.MonthlyCalendarGrid
+import com.nibanus.studytracker.core.model.analytics.StudyPeriodTotals
 
 /**
  * Discrete runtime timer phase rendered by home screen widgets.
@@ -149,4 +151,70 @@ data class HeatmapStripWidgetState(
     /** Most recent 7 days (the final row of [weeks], ending on [todayKey]) for 4x1 compact mode. */
     val recentSevenDays: List<WidgetHeatmapCell>,
     val hasAnyActivity: Boolean,
+)
+
+/**
+ * Immutable snapshot driving the 4x4 (resizable down to 4x3) [MonthlyCalendarWidget].
+ */
+data class MonthlyCalendarWidgetState(
+    val year: Int,
+    val month: Int,
+    val headerLabel: String,
+    val isViewingCurrentMonth: Boolean,
+    val weekdayLabels: List<String>,
+    val grid: MonthlyCalendarGrid,
+)
+
+/**
+ * Immutable snapshot driving the 4x1 3-column [StudyTotalsPillWidget]
+ * (`Today | This Week | This Month`).
+ */
+data class StudyTotalsPillWidgetState(
+    val todayKey: StudyDayKey,
+    val totals: StudyPeriodTotals,
+    val isTimerActive: Boolean,
+) {
+    val formattedToday: String
+        get() = totals.formattedTodayHhMmSs
+
+    val formattedWeek: String
+        get() = totals.formattedWeekHhMmSs
+
+    val formattedMonth: String
+        get() = totals.formattedMonthHhMmSs
+}
+
+/**
+ * Single habit row rendered inside the 4x2 interactive [HabitTrackerWidget].
+ */
+data class WidgetHabitItem(
+    val habitId: String,
+    val title: String,
+    val colorSlotIndex: Int,
+    val darkColorArgb: Int,
+    val lightColorArgb: Int,
+    val completedTodayCount: Int,
+    val dailyTargetCount: Int,
+    val isMultiCount: Boolean,
+    val isCompletedToday: Boolean,
+    val completedDaysThisWeek: Int,
+    val targetDaysPerWeek: Int,
+    /** e.g. `"4/5"` */
+    val weeklyRatioLabel: String,
+    /** For multi-count habits e.g. `"2/8"`, or `null` for single-tap boolean habits. */
+    val todayCountLabel: String?,
+)
+
+/**
+ * Immutable snapshot driving the 4x2 interactive [HabitTrackerWidget].
+ */
+data class HabitTrackerWidgetState(
+    val todayKey: StudyDayKey,
+    val totalActiveHabits: Int,
+    val completedTodayCount: Int,
+    /** e.g. `"3 / 4"` */
+    val headerProgressLabel: String,
+    /** Up to 4 active habits ordered deterministically. */
+    val items: List<WidgetHabitItem>,
+    val isEmpty: Boolean,
 )

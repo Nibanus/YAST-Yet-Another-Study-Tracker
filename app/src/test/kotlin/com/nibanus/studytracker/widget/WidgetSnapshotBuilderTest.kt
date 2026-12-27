@@ -10,7 +10,10 @@ import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.TimerStatus
 import com.nibanus.studytracker.core.model.UserPreferences
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.timer.LiveTimerState
+import java.util.Locale
 import org.junit.Test
 
 class WidgetSnapshotBuilderTest {
@@ -668,5 +671,281 @@ class WidgetSnapshotBuilderTest {
         assertThat(byDay.getValue(todayKey.minusDays(2)).intensityLevel).isEqualTo(2)
         assertThat(byDay.getValue(todayKey.minusDays(1)).intensityLevel).isEqualTo(3)
         assertThat(byDay.getValue(todayKey).intensityLevel).isEqualTo(4)
+    }
+
+    // -------------------------------------------------------------------------
+    // Wave 7B: Monthly Study Calendar, 3-Column Totals Pill & Habit Check-Off
+    // -------------------------------------------------------------------------
+
+    private fun habit(
+        id: String,
+        title: String,
+        slot: Int = 0,
+        sortOrder: Int = 0,
+        targetDaysPerWeek: Int = 5,
+        dailyTargetCount: Int = 1,
+        isArchived: Boolean = false,
+        deletedAtUtcMs: Long? = null,
+    ): Habit = Habit(
+        id = id,
+        title = title,
+        colorSlotIndex = slot,
+        targetDaysPerWeek = targetDaysPerWeek,
+        dailyTargetCount = dailyTargetCount,
+        isArchived = isArchived,
+        sortOrder = sortOrder,
+        createdAtUtcMs = 1_000L + sortOrder,
+        updatedAtUtcMs = 1_000L + sortOrder,
+        deletedAtUtcMs = deletedAtUtcMs,
+    )
+
+    private fun habitLog(
+        habitId: String,
+        dayKey: StudyDayKey,
+        count: Int = 1,
+    ): HabitLog = HabitLog(
+        habitId = habitId,
+        studyDayKey = dayKey,
+        completedCount = count,
+        updatedAtUtcMs = 2_000L,
+    )
+
+    @Test
+    fun monthlyCalendar_shiftYearMonthStepsCleanlyAcrossDecAndJanBoundaries() {
+        assertThat(WidgetSnapshotBuilder.shiftYearMonth(2026, 12, +1)).isEqualTo(2027 to 1)
+        assertThat(WidgetSnapshotBuilder.shiftYearMonth(2026, 1, -1)).isEqualTo(2025 to 12)
+        assertThat(WidgetSnapshotBuilder.shiftYearMonth(2026, 12, -1)).isEqualTo(2026 to 11)
+        assertThat(WidgetSnapshotBuilder.shiftYearMonth(2026, 6, +12)).isEqualTo(2027 to 6)
+    }
+
+    @Test
+    fun monthlyCalendar_computesHeatLevelsTodayFlagHhMmLabelsAndLiveSessionContribution() {
+        // Daily goal = 4h (240m):
+        // level 1 < 84m, level 2 = 84..167m, level 3 = 168..239m, level 4 >= 240m
+        val day10 = StudyDayKey(20261210)
+        val day11 = StudyDayKey(20261211)
+        val day12 = StudyDayKey(20261212)
+        val day13 = StudyDayKey(20261213)
+        val day14 = StudyDayKey(20261214)
+
+        val dailyTotals = mapOf(
+            day10 to 30_000L,           // 30s -> "00:01", level 1
+            day11 to 22 * 60_000L,      // 22m -> "00:22", level 1
+            day12 to 101 * 60_000L,     // 1h 41m -> "01:41", level 2
+            day13 to 180 * 60_000L,     // 3h 00m -> "03:00", level 3
+            day14 to 250 * 60_000L,     // 4h 10m -> "04:10", level 4
+            todayKey to 53 * 60_000L,   // 53m committed today
+        )
+
+        // +60m live running session today -> 1h 53m ("01:53", level 2)
+        val liveRunning = LiveTimerState(
+            status = TimerStatus.RUNNING,
+            mode = TimerMode.STOPWATCH,
+            sessionId = "cal-live",
+            subjectId = "s1",
+            subjectName = "Calculus",
+            anchorElapsedMs = 10_000L,
+            accumulatedActiveMs = 0L,
+            studyDayKey = todayKey,
+        )
+
+        val state = WidgetSnapshotBuilder.buildMonthlyCalendarState(
+            displayYear = 2026,
+            displayMonth = 12,
+            todayKey = todayKey,
+            dailyTotalsMs = dailyTotals,
+            liveTimerState = liveRunning,
+            preferences = defaultPrefs,
+            nowElapsedMs = 10_000L + 60 * 60_000L,
+            locale = Locale.US,
+        )
+
+        assertThat(state.headerLabel).isEqualTo("2026.12")
+        assertThat(state.isViewingCurrentMonth).isTrue()
+        assertThat(state.weekdayLabels).containsExactly("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").inOrder()
+        assertThat(state.grid.weeks.size).isIn(5..6)
+        state.grid.weeks.forEach { row -> assertThat(row).hasSize(7) }
+
+        val byDay = state.grid.weeks.flatten().associateBy { it.dayKey }
+        assertThat(byDay.values.count { it.isToday }).isEqualTo(1)
+        assertThat(byDay.getValue(todayKey).isToday).isTrue()
+        assertThat(byDay.getValue(todayKey).formattedHhMm).isEqualTo("01:53")
+        assertThat(byDay.getValue(todayKey).intensityLevel).isEqualTo(2)
+
+        assertThat(byDay.getValue(day10).formattedHhMm).isEqualTo("00:01")
+        assertThat(byDay.getValue(day10).intensityLevel).isEqualTo(1)
+        assertThat(byDay.getValue(day11).formattedHhMm).isEqualTo("00:22")
+        assertThat(byDay.getValue(day11).intensityLevel).isEqualTo(1)
+        assertThat(byDay.getValue(day12).formattedHhMm).isEqualTo("01:41")
+        assertThat(byDay.getValue(day12).intensityLevel).isEqualTo(2)
+        assertThat(byDay.getValue(day13).formattedHhMm).isEqualTo("03:00")
+        assertThat(byDay.getValue(day13).intensityLevel).isEqualTo(3)
+        assertThat(byDay.getValue(day14).formattedHhMm).isEqualTo("04:10")
+        assertThat(byDay.getValue(day14).intensityLevel).isEqualTo(4)
+
+        // Unstudied day has null formattedHhMm and level 0
+        val emptyDay = StudyDayKey(20261205)
+        assertThat(byDay.getValue(emptyDay).formattedHhMm).isNull()
+        assertThat(byDay.getValue(emptyDay).intensityLevel).isEqualTo(0)
+
+        // Browsing a different month (2027.01) marks isViewingCurrentMonth = false
+        val nextMonthState = WidgetSnapshotBuilder.buildMonthlyCalendarState(
+            displayYear = 2027,
+            displayMonth = 1,
+            todayKey = todayKey,
+            dailyTotalsMs = emptyMap(),
+            liveTimerState = LiveTimerState.IDLE,
+            preferences = defaultPrefs,
+            nowElapsedMs = 0L,
+            locale = Locale.US,
+        )
+        assertThat(nextMonthState.headerLabel).isEqualTo("2027.01")
+        assertThat(nextMonthState.isViewingCurrentMonth).isFalse()
+        assertThat(nextMonthState.grid.weeks.flatten().none { it.isToday }).isTrue()
+    }
+
+    @Test
+    fun studyTotalsPill_formatsTodayWeekMonthHhMmSsAndIncludesLiveActiveTime() {
+        // 2026-12-26 is Saturday; ISO week is Mon Dec 21 .. Sun Dec 27; month is Dec 1 .. Dec 31.
+        val earlierInMonth = StudyDayKey(20261205) // in month, outside ISO week
+        val earlierInWeek = StudyDayKey(20261222)  // Tuesday, in ISO week and month
+        val dailyTotals = mapOf(
+            earlierInMonth to (3 * 3600_000L + 10 * 60_000L), // 03:10:00
+            earlierInWeek to (2 * 3600_000L + 15 * 60_000L + 5_000L), // 02:15:05
+            todayKey to (45 * 60_000L + 30_000L), // 00:45:30 committed today
+        )
+
+        // +1h 05m 12s live active session today
+        val liveRunning = LiveTimerState(
+            status = TimerStatus.RUNNING,
+            mode = TimerMode.STOPWATCH,
+            sessionId = "pill-live",
+            subjectId = "s1",
+            subjectName = "Calculus",
+            anchorElapsedMs = 5_000L,
+            accumulatedActiveMs = 60 * 60_000L, // 1h prior accumulated
+            studyDayKey = todayKey,
+        )
+        val nowElapsed = 5_000L + (5 * 60_000L + 12_000L) // +5m 12s live -> 1h 05m 12s live total
+
+        val state = WidgetSnapshotBuilder.buildStudyTotalsPillState(
+            todayKey = todayKey,
+            dailyTotalsMs = dailyTotals,
+            liveTimerState = liveRunning,
+            nowElapsedMs = nowElapsed,
+        )
+
+        // Today: 00:45:30 + 01:05:12 = 01:50:42
+        // Week:  01:50:42 + 02:15:05 = 04:05:47
+        // Month: 04:05:47 + 03:10:00 = 07:15:47
+        assertThat(state.isTimerActive).isTrue()
+        assertThat(state.formattedToday).isEqualTo("01:50:42")
+        assertThat(state.formattedWeek).isEqualTo("04:05:47")
+        assertThat(state.formattedMonth).isEqualTo("07:15:47")
+    }
+
+    @Test
+    fun studyTotalsPill_handlesCrossMonthIsoWeekWithoutInflatingMonthTotal() {
+        // 2026-12-02 is Wednesday; ISO week starts Mon 2026-11-30!
+        val dec2 = StudyDayKey(20261202)
+        val nov30 = StudyDayKey(20261130) // In ISO week, NOT in December!
+
+        val dailyTotals = mapOf(
+            nov30 to 2 * 3600_000L, // 02:00:00 in Nov (week only)
+            dec2 to 1 * 3600_000L,  // 01:00:00 in Dec (today + week + month)
+        )
+
+        val state = WidgetSnapshotBuilder.buildStudyTotalsPillState(
+            todayKey = dec2,
+            dailyTotalsMs = dailyTotals,
+            liveTimerState = LiveTimerState.IDLE,
+            nowElapsedMs = 0L,
+        )
+
+        assertThat(state.isTimerActive).isFalse()
+        assertThat(state.formattedToday).isEqualTo("01:00:00")
+        assertThat(state.formattedWeek).isEqualTo("03:00:00")
+        assertThat(state.formattedMonth).isEqualTo("01:00:00")
+    }
+
+    @Test
+    fun habitTracker_capsAtTopFourComputesDoneCountMultiCountLabelsAndExcludesArchived() {
+        val h1 = habit("h1", "Read 30m", slot = 0, sortOrder = 0, targetDaysPerWeek = 5, dailyTargetCount = 1)
+        val h2 = habit("h2", "Drink Water", slot = 2, sortOrder = 1, targetDaysPerWeek = 7, dailyTargetCount = 8)
+        val h3 = habit("h3", "Archived Habit", slot = 3, sortOrder = 2, isArchived = true)
+        val h4 = habit("h4", "Anki Deck", slot = 4, sortOrder = 3, targetDaysPerWeek = 6, dailyTargetCount = 1)
+        val h5 = habit("h5", "Walk Outside", slot = 5, sortOrder = 4, targetDaysPerWeek = 4, dailyTargetCount = 1)
+        val h6 = habit("h6", "Fifth Active", slot = 6, sortOrder = 5, targetDaysPerWeek = 5, dailyTargetCount = 1)
+
+        val mon = StudyDayKey(20261221)
+        val tue = StudyDayKey(20261222)
+        val wed = StudyDayKey(20261223)
+        val thu = StudyDayKey(20261224)
+
+        val logs = listOf(
+            // h1 (boolean): done Mon, Tue, Wed, today (4/5 weekly, completed today)
+            habitLog("h1", mon, 1),
+            habitLog("h1", tue, 1),
+            habitLog("h1", wed, 1),
+            habitLog("h1", todayKey, 1),
+            // h2 (multi-count target 8): 2/8 today (not yet completed), completed 8/8 on Mon & Tue (2/7 weekly)
+            habitLog("h2", mon, 8),
+            habitLog("h2", tue, 8),
+            habitLog("h2", todayKey, 2),
+            // h4 (boolean): completed today (1/6 weekly)
+            habitLog("h4", todayKey, 1),
+            // h5 (boolean): not done today, done Thu (1/4 weekly)
+            habitLog("h5", thu, 1),
+            // h6 (boolean, 5th active habit): completed today -> counts toward header "3 / 5"!
+            habitLog("h6", todayKey, 1),
+        )
+
+        val state = WidgetSnapshotBuilder.buildHabitTrackerState(
+            habits = listOf(h1, h2, h3, h4, h5, h6),
+            weekLogs = logs,
+            todayKey = todayKey,
+        )
+
+        assertThat(state.isEmpty).isFalse()
+        assertThat(state.totalActiveHabits).isEqualTo(5)
+        assertThat(state.completedTodayCount).isEqualTo(3)
+        assertThat(state.headerProgressLabel).isEqualTo("3 / 5")
+        assertThat(state.items).hasSize(4)
+        assertThat(state.items.map { it.habitId }).containsExactly("h1", "h2", "h4", "h5").inOrder()
+
+        // Boolean habit h1: todayCountLabel is null, completed today, weekly "4/5"
+        val item1 = state.items[0]
+        assertThat(item1.isMultiCount).isFalse()
+        assertThat(item1.isCompletedToday).isTrue()
+        assertThat(item1.todayCountLabel).isNull()
+        assertThat(item1.weeklyRatioLabel).isEqualTo("4/5")
+        assertThat(item1.darkColorArgb).isEqualTo(subjectColorForSlot(0, isDark = true).accent.toArgb())
+
+        // Multi-count habit h2: todayCountLabel is "2/8", not completed yet, weekly "2/7"
+        val item2 = state.items[1]
+        assertThat(item2.isMultiCount).isTrue()
+        assertThat(item2.isCompletedToday).isFalse()
+        assertThat(item2.todayCountLabel).isEqualTo("2/8")
+        assertThat(item2.weeklyRatioLabel).isEqualTo("2/7")
+    }
+
+    @Test
+    fun habitTracker_emptyOrAllArchivedHabitsDegradeGracefully() {
+        val archived = listOf(
+            habit("h1", "Old Habit", isArchived = true),
+            habit("h2", "Deleted Habit", deletedAtUtcMs = 9_999L),
+        )
+
+        val state = WidgetSnapshotBuilder.buildHabitTrackerState(
+            habits = archived,
+            weekLogs = emptyList(),
+            todayKey = todayKey,
+        )
+
+        assertThat(state.isEmpty).isTrue()
+        assertThat(state.totalActiveHabits).isEqualTo(0)
+        assertThat(state.completedTodayCount).isEqualTo(0)
+        assertThat(state.headerProgressLabel).isEqualTo("0 / 0")
+        assertThat(state.items).isEmpty()
     }
 }

@@ -1,5 +1,6 @@
 package com.nibanus.studytracker.core.database.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -11,6 +12,16 @@ import com.nibanus.studytracker.core.database.entity.DailySubjectRollupEntity
 import com.nibanus.studytracker.core.database.entity.HourlyActivityRollupEntity
 import com.nibanus.studytracker.core.database.entity.RollupMetadataEntity
 import kotlinx.coroutines.flow.Flow
+
+/**
+ * Lightweight aggregate projection of total active study duration per logical study day.
+ */
+data class DailyTotalRow(
+    @ColumnInfo(name = "study_day_key")
+    val studyDayKey: Int,
+    @ColumnInfo(name = "total_active_ms")
+    val totalActiveMs: Long,
+)
 
 @Dao
 interface RollupDao {
@@ -52,6 +63,28 @@ interface RollupDao {
         """,
     )
     suspend fun getDailyRollupsInRange(startDayKey: Int, endDayKey: Int): List<DailySubjectRollupEntity>
+
+    @Query(
+        """
+        SELECT study_day_key, COALESCE(SUM(total_active_ms), 0) AS total_active_ms
+        FROM daily_subject_rollups
+        WHERE study_day_key BETWEEN :startDayKey AND :endDayKey
+        GROUP BY study_day_key
+        ORDER BY study_day_key ASC
+        """,
+    )
+    fun observeDailyTotalsInRange(startDayKey: Int, endDayKey: Int): Flow<List<DailyTotalRow>>
+
+    @Query(
+        """
+        SELECT study_day_key, COALESCE(SUM(total_active_ms), 0) AS total_active_ms
+        FROM daily_subject_rollups
+        WHERE study_day_key BETWEEN :startDayKey AND :endDayKey
+        GROUP BY study_day_key
+        ORDER BY study_day_key ASC
+        """,
+    )
+    suspend fun getDailyTotalsInRange(startDayKey: Int, endDayKey: Int): List<DailyTotalRow>
 
     @Query(
         """

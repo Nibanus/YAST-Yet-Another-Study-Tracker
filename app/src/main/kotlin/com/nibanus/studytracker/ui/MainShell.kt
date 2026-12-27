@@ -41,6 +41,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewTimeline
@@ -83,6 +84,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -100,6 +102,8 @@ import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
 import com.nibanus.studytracker.core.model.DurationFormatter
 import com.nibanus.studytracker.core.timer.TimerEvent
+import com.nibanus.studytracker.feature.habits.HabitsScreen
+import com.nibanus.studytracker.feature.habits.HabitsViewModel
 import com.nibanus.studytracker.feature.insights.InsightsScreen
 import com.nibanus.studytracker.feature.insights.InsightsViewModel
 import com.nibanus.studytracker.feature.studio.StudioScreen
@@ -121,6 +125,7 @@ enum class AppTab(
     val icon: ImageVector,
 ) {
     TODAY("Today", Icons.Rounded.Timer),
+    HABITS("Habits", Icons.Rounded.CheckCircleOutline),
     TIMELINE("Timeline", Icons.Rounded.ViewTimeline),
     INSIGHTS("Insights", Icons.Rounded.BarChart),
     STUDIO("Studio", Icons.Rounded.Tune),
@@ -131,7 +136,7 @@ private val FLOATING_RAIL_OUTER_MARGIN = 12.dp
 private val FLOATING_RAIL_CONTENT_START_CLEARANCE = 100.dp
 
 /**
- * Root 4-tab adaptive application shell (`03-design-system-ux.md` §3.1) hosting:
+ * Root 5-tab adaptive application shell (`03-design-system-ux.md` §3.1) hosting:
  * - **Compact width (`< 600.dp`):** sleek Satin-Glass [FloatingBottomNavBar] (`58.dp` min height,
  *   draw-phase sliding `SpringDetent` pill) + [LivingChronometerCapsule] `8.dp` above.
  * - **Medium/Expanded width (`>= 600.dp`):** Satin-Glass [FloatingNavigationRail] docked on the
@@ -140,8 +145,8 @@ private val FLOATING_RAIL_CONTENT_START_CLEARANCE = 100.dp
  * - [SharedTransitionLayout] seamlessly morphing [LivingChronometerCapsule] <-> [FocusModeScreen].
  * - Contextual Android 13+ `POST_NOTIFICATIONS` request triggered ONLY on the user's first tap of Start.
  * - Strict tab-scoped state collection: collects ONLY `todayUiState` & `liveTimerState` at root;
- *   `Timeline`, `Insights`, and `Studio` collect their ViewModels strictly inside their active tab
- *   routes so Today interactions NEVER trigger background cross-tab recompositions.
+ *   `Habits`, `Timeline`, `Insights`, and `Studio` collect their ViewModels strictly inside their
+ *   active tab routes so Today interactions NEVER trigger background cross-tab recompositions.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -405,6 +410,11 @@ fun MainAppShell(
                                                     onDailyTotalGoalSecChange = todayViewModel::setDailyTotalGoalSec,
                                                 )
 
+                                                AppTab.HABITS -> HabitsTabRoute(
+                                                    isActiveProvider = isVisibleProvider,
+                                                    bottomContentPadding = bottomChromeClearance,
+                                                )
+
                                                 AppTab.TIMELINE -> TimelineTabRoute(
                                                     isActiveProvider = isVisibleProvider,
                                                     bottomContentPadding = bottomChromeClearance,
@@ -579,6 +589,20 @@ private fun <T> StateFlow<T>.collectAsStateWhileActive(
  * warm in composition and measurement for `< 1 ms` tab returns.
  */
 @Composable
+private fun HabitsTabRoute(
+    isActiveProvider: () -> Boolean,
+    bottomContentPadding: Dp,
+    habitsViewModel: HabitsViewModel = hiltViewModel(),
+) {
+    val habitsUiState by habitsViewModel.uiState.collectAsStateWhileActive(isActiveProvider)
+    HabitsScreen(
+        uiState = habitsUiState,
+        bottomContentPadding = bottomContentPadding,
+        viewModel = habitsViewModel,
+    )
+}
+
+@Composable
 private fun TimelineTabRoute(
     isActiveProvider: () -> Boolean,
     bottomContentPadding: Dp,
@@ -629,7 +653,7 @@ private fun StudioTabRoute(
 }
 
 /**
- * Bounded floating 4-tab navigation dock rendered inside an isolated [Modifier.graphicsLayer]
+ * Bounded floating 5-tab navigation dock rendered inside an isolated [Modifier.graphicsLayer]
  * `RenderNode` + Satin Glass [FrostedSurface] (`58.dp` min height, `>= 48.dp` hit targets) with
  * a zero-allocation `drawWithCache` sliding [StudyTrackerMotion.SpringDetent] pill indicator.
  */
@@ -660,6 +684,13 @@ private fun FloatingBottomNavBar(
     val indicatorFill = palette.accentContainer
     val indicatorSpecularTop = palette.specularTopEdge
     val indicatorHairline = palette.hairline
+    val navBarLabelStyle = remember(typography.navLabel) {
+        typography.navLabel.copy(
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp,
+            letterSpacing = 0.sp,
+        )
+    }
 
     FrostedSurface(
         hazeState = hazeState,
@@ -750,19 +781,19 @@ private fun FloatingBottomNavBar(
                         ) {
                             onSelectTab(tab)
                         }
-                        .padding(horizontal = 2.dp, vertical = 3.dp),
+                        .padding(horizontal = 1.dp, vertical = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = null,
                         tint = iconTint,
-                        modifier = Modifier.size(21.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = tab.label,
-                        style = typography.navLabel,
+                        style = navBarLabelStyle,
                         color = labelColor,
                         maxLines = 1,
                         softWrap = false,
@@ -806,7 +837,14 @@ private fun FloatingNavigationRail(
     val indicatorFill = palette.accentContainer
     val indicatorSpecularTop = palette.specularTopEdge
     val indicatorHairline = palette.hairline
-    val itemMinHeight = if (isCompactHeight) 52.dp else 64.dp
+    val itemMinHeight = if (isCompactHeight) 48.dp else 56.dp
+    val railLabelStyle = remember(typography.navLabel) {
+        typography.navLabel.copy(
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp,
+            letterSpacing = 0.sp,
+        )
+    }
 
     FrostedSurface(
         hazeState = hazeState,
@@ -904,11 +942,11 @@ private fun FloatingNavigationRail(
                         imageVector = tab.icon,
                         contentDescription = null,
                         tint = iconTint,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                     Text(
                         text = tab.label,
-                        style = typography.navLabel,
+                        style = railLabelStyle,
                         color = labelColor,
                         maxLines = 1,
                         softWrap = false,

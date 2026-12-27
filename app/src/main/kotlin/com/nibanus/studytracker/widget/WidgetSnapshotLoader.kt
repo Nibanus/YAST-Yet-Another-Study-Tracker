@@ -3,7 +3,10 @@ package com.nibanus.studytracker.widget
 import android.content.Context
 import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.UserPreferences
+import com.nibanus.studytracker.core.model.analytics.MonthlyCalendarGridBuilder
 import dagger.hilt.android.EntryPointAccessors
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -85,6 +88,125 @@ internal object WidgetSnapshotLoader {
                 preferences = preferences,
                 todayKey = todayKey,
                 nowElapsedMs = clock.elapsedRealtimeMs(),
+            )
+        }
+
+    suspend fun loadMonthlyCalendarState(
+        context: Context,
+        requestedYear: Int?,
+        requestedMonth: Int?,
+    ): MonthlyCalendarWidgetState =
+        withContext(Dispatchers.IO) {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                WidgetEntryPoint::class.java,
+            )
+            val timerEngine = entryPoint.timerEngine()
+            val repository = entryPoint.repository()
+            val clock = entryPoint.clock()
+
+            runCatching { timerEngine.recoverOnStartupOrBoot() }
+
+            val preferences = runCatching { repository.preferences.first() }
+                .getOrDefault(UserPreferences())
+            val liveState = timerEngine.liveState.value
+            val todayKey = liveState.studyDayKey ?: StudyDayKey.fromInstant(
+                instantUtcMs = clock.currentWallUtcMs(),
+                zoneId = clock.systemZoneId(),
+                dayResetMinutes = preferences.dayResetMinutes,
+            )
+
+            val displayYear = requestedYear?.takeIf { it in 1970..2100 } ?: todayKey.year
+            val displayMonth = requestedMonth?.takeIf { it in 1..12 } ?: todayKey.month
+
+            val (rangeStart, rangeEnd) = MonthlyCalendarGridBuilder.gridDateRange(
+                year = displayYear,
+                month = displayMonth,
+            )
+            val dailyTotals = runCatching {
+                repository.getDailyTotalsInRange(rangeStart, rangeEnd)
+            }.getOrDefault(emptyMap())
+
+            WidgetSnapshotBuilder.buildMonthlyCalendarState(
+                displayYear = displayYear,
+                displayMonth = displayMonth,
+                todayKey = todayKey,
+                dailyTotalsMs = dailyTotals,
+                liveTimerState = liveState,
+                preferences = preferences,
+                nowElapsedMs = clock.elapsedRealtimeMs(),
+            )
+        }
+
+    suspend fun loadStudyTotalsPillState(context: Context): StudyTotalsPillWidgetState =
+        withContext(Dispatchers.IO) {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                WidgetEntryPoint::class.java,
+            )
+            val timerEngine = entryPoint.timerEngine()
+            val repository = entryPoint.repository()
+            val clock = entryPoint.clock()
+
+            runCatching { timerEngine.recoverOnStartupOrBoot() }
+
+            val preferences = runCatching { repository.preferences.first() }
+                .getOrDefault(UserPreferences())
+            val liveState = timerEngine.liveState.value
+            val todayKey = liveState.studyDayKey ?: StudyDayKey.fromInstant(
+                instantUtcMs = clock.currentWallUtcMs(),
+                zoneId = clock.systemZoneId(),
+                dayResetMinutes = preferences.dayResetMinutes,
+            )
+
+            val (rangeStart, rangeEnd) = MonthlyCalendarGridBuilder.periodTotalsQueryRange(todayKey)
+            val dailyTotals = runCatching {
+                repository.getDailyTotalsInRange(rangeStart, rangeEnd)
+            }.getOrDefault(emptyMap())
+
+            WidgetSnapshotBuilder.buildStudyTotalsPillState(
+                todayKey = todayKey,
+                dailyTotalsMs = dailyTotals,
+                liveTimerState = liveState,
+                nowElapsedMs = clock.elapsedRealtimeMs(),
+            )
+        }
+
+    suspend fun loadHabitTrackerState(context: Context): HabitTrackerWidgetState =
+        withContext(Dispatchers.IO) {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                WidgetEntryPoint::class.java,
+            )
+            val timerEngine = entryPoint.timerEngine()
+            val repository = entryPoint.repository()
+            val clock = entryPoint.clock()
+
+            runCatching { timerEngine.recoverOnStartupOrBoot() }
+
+            val preferences = runCatching { repository.preferences.first() }
+                .getOrDefault(UserPreferences())
+            val liveState = timerEngine.liveState.value
+            val todayKey = liveState.studyDayKey ?: StudyDayKey.fromInstant(
+                instantUtcMs = clock.currentWallUtcMs(),
+                zoneId = clock.systemZoneId(),
+                dayResetMinutes = preferences.dayResetMinutes,
+            )
+
+            val todayDate = todayKey.toLocalDate()
+            val weekMonday = todayDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            val weekStart = StudyDayKey.fromLocalDate(weekMonday)
+            val weekEnd = StudyDayKey.fromLocalDate(weekMonday.plusDays(6))
+
+            val activeHabits = runCatching { repository.observeActiveHabits().first() }
+                .getOrDefault(emptyList())
+            val weekLogs = runCatching { repository.getHabitLogsInRange(weekStart, weekEnd) }
+                .getOrDefault(emptyList())
+
+            WidgetSnapshotBuilder.buildHabitTrackerState(
+                habits = activeHabits,
+                weekLogs = weekLogs,
+                todayKey = todayKey,
             )
         }
 

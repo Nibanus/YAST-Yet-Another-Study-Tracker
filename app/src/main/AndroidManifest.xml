@@ -66,6 +66,42 @@
                 android:resource="@xml/widget_heatmap_strip_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.MonthlyCalendarWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_monthly_calendar_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_monthly_calendar_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.StudyTotalsPillWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_study_totals_pill_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_study_totals_pill_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.HabitTrackerWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_habit_tracker_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_habit_tracker_info" />
+        </receiver>
+
         <service
             android:name=".tile.YastQuickTimerTileService"
             android:exported="true"

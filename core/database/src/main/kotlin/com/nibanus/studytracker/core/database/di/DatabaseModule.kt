@@ -16,6 +16,7 @@ import com.nibanus.studytracker.core.database.dao.ActiveTimerDao
 import com.nibanus.studytracker.core.database.dao.CustomSoundDao
 import com.nibanus.studytracker.core.database.dao.DDayGoalDao
 import com.nibanus.studytracker.core.database.dao.DailyCheckInDao
+import com.nibanus.studytracker.core.database.dao.HabitDao
 import com.nibanus.studytracker.core.database.dao.RestDayDao
 import com.nibanus.studytracker.core.database.dao.RollupDao
 import com.nibanus.studytracker.core.database.dao.StudySessionDao
@@ -106,4 +107,7 @@ object DatabaseModule {
     @Provides
     fun provideCustomSoundDao(database: StudyTrackerDatabase): CustomSoundDao =
         database.customSoundDao()
+
+    @Provides
+    fun provideHabitDao(database: StudyTrackerDatabase): HabitDao = database.habitDao()
 }

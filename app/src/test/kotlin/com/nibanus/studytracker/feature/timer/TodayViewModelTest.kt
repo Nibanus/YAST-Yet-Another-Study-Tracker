@@ -34,6 +34,8 @@ import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.UuidV7
 import com.nibanus.studytracker.core.model.analytics.PlannedChapterItem
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -1587,6 +1589,26 @@ private class InMemoryStudyStore(
     override suspend fun setAutoBackupFrequencyDays(days: Int) { _preferences.update { it.copy(autoBackupFrequencyDays = days) } }
     override suspend fun setLastAutoBackupUtcMs(utcMs: Long) { _preferences.update { it.copy(lastAutoBackupUtcMs = utcMs) } }
     override suspend fun setLastStudiedSubjectId(subjectId: String?) { _preferences.update { it.copy(lastStudiedSubjectId = subjectId) } }
+
+    override fun observeActiveHabits(): Flow<List<Habit>> = MutableStateFlow(emptyList())
+    override fun observeArchivedHabits(): Flow<List<Habit>> = MutableStateFlow(emptyList())
+    override fun observeHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<HabitLog>> = MutableStateFlow(emptyList())
+    override suspend fun getHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<HabitLog> = emptyList()
+    override suspend fun upsertHabit(habit: Habit) = Unit
+    override suspend fun setHabitArchived(habitId: String, archived: Boolean) = Unit
+    override suspend fun deleteHabit(habitId: String) = Unit
+    override suspend fun toggleOrIncrementHabit(habitId: String, dayKey: StudyDayKey): Int = 0
+    override suspend fun setHabitLogCount(habitId: String, dayKey: StudyDayKey, count: Int, note: String?) = Unit
+    override fun observeDailyTotalsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<Map<StudyDayKey, Long>> =
+        _rollups.map { list ->
+            list.filter { it.studyDayKey in startKey..endKey }
+                .groupBy { it.studyDayKey }
+                .mapValues { (_, items) -> items.sumOf { it.totalActiveMs } }
+        }
+    override suspend fun getDailyTotalsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Map<StudyDayKey, Long> =
+        _rollups.value.filter { it.studyDayKey in startKey..endKey }
+            .groupBy { it.studyDayKey }
+            .mapValues { (_, items) -> items.sumOf { it.totalActiveMs } }
 
     // TimerPersistencePort
 

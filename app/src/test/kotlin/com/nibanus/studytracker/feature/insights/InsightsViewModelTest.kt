@@ -30,6 +30,8 @@ import com.nibanus.studytracker.core.model.UuidV7
 import com.nibanus.studytracker.core.model.analytics.AnalyticsPeriod
 import com.nibanus.studytracker.core.model.analytics.HeatmapMode
 import com.nibanus.studytracker.core.model.analytics.PlannedChapterItem
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import com.nibanus.studytracker.core.timer.MonotonicClock
 import com.nibanus.studytracker.data.StudyTrackerRepository
@@ -1001,5 +1003,24 @@ class InsightsViewModelTest {
         override suspend fun setAutoBackupFrequencyDays(days: Int) = Unit
         override suspend fun setLastAutoBackupUtcMs(utcMs: Long) = Unit
         override suspend fun setLastStudiedSubjectId(subjectId: String?) = Unit
+        override fun observeActiveHabits(): Flow<List<Habit>> = flowOf(emptyList())
+        override fun observeArchivedHabits(): Flow<List<Habit>> = flowOf(emptyList())
+        override fun observeHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<HabitLog>> = flowOf(emptyList())
+        override suspend fun getHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<HabitLog> = emptyList()
+        override suspend fun upsertHabit(habit: Habit) = Unit
+        override suspend fun setHabitArchived(habitId: String, archived: Boolean) = Unit
+        override suspend fun deleteHabit(habitId: String) = Unit
+        override suspend fun toggleOrIncrementHabit(habitId: String, dayKey: StudyDayKey): Int = 0
+        override suspend fun setHabitLogCount(habitId: String, dayKey: StudyDayKey, count: Int, note: String?) = Unit
+        override fun observeDailyTotalsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<Map<StudyDayKey, Long>> =
+            rollupsFlow.map { list ->
+                list.filter { it.studyDayKey.value in startKey.value..endKey.value }
+                    .groupBy { it.studyDayKey }
+                    .mapValues { (_, items) -> items.sumOf { it.totalActiveMs } }
+            }
+        override suspend fun getDailyTotalsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Map<StudyDayKey, Long> =
+            rollupsFlow.value.filter { it.studyDayKey.value in startKey.value..endKey.value }
+                .groupBy { it.studyDayKey }
+                .mapValues { (_, items) -> items.sumOf { it.totalActiveMs } }
     }
 }

@@ -172,6 +172,92 @@ internal object WidgetThemeTokens {
         night = Color(0xFFE0EAFF),
     )
 
+    // Frosted translucent card surface matching YPT-style aesthetic over user wallpapers
+    val frostedSurface: GlanceColorProvider = ColorProvider(
+        day = Color(0xE8FFFFFF),
+        night = Color(0xE613161D),
+    )
+
+    val frostedDivider: GlanceColorProvider = ColorProvider(
+        day = Color(0x1F111318),
+        night = Color(0x26F5F7FA),
+    )
+
+    val frostedControlSurface: GlanceColorProvider = ColorProvider(
+        day = Color(0x14111318),
+        night = Color(0x1FF5F7FA),
+    )
+
+    // Monthly Study Calendar warm coral/peach heat levels & Today pill
+    val calendarTodayPill: GlanceColorProvider = ColorProvider(
+        day = Color(0xFFEF5350),
+        night = Color(0xFFEF5350),
+    )
+
+    val calendarTodayText: GlanceColorProvider = ColorProvider(
+        day = Color(0xFFFFFFFF),
+        night = Color(0xFFFFFFFF),
+    )
+
+    val calendarOutsideMonthInk: GlanceColorProvider = ColorProvider(
+        day = Color(0x66525B6C),
+        night = Color(0x669BA3B4),
+    )
+
+    val calendarWeekdayHeaderInk: GlanceColorProvider = ColorProvider(
+        day = Color(0xFF5A6273),
+        night = Color(0xFFA2AAB9),
+    )
+
+    val calendarHeatLevel0: GlanceColorProvider = ColorProvider(
+        day = Color(0x00000000),
+        night = Color(0x00000000),
+    )
+
+    val calendarHeatLevel1: GlanceColorProvider = ColorProvider(
+        day = Color(0xD8FFE6DC),
+        night = Color(0x3DFF8A65),
+    )
+
+    val calendarHeatLevel2: GlanceColorProvider = ColorProvider(
+        day = Color(0xE0FBC8B4),
+        night = Color(0x60EC6F52),
+    )
+
+    val calendarHeatLevel3: GlanceColorProvider = ColorProvider(
+        day = Color(0xE8F6A88E),
+        night = Color(0x88E25B44),
+    )
+
+    val calendarHeatLevel4: GlanceColorProvider = ColorProvider(
+        day = Color(0xF0EE8A70),
+        night = Color(0xADEF5350),
+    )
+
+    // Habit check-off frosted surfaces
+    val habitRowSurface: GlanceColorProvider = ColorProvider(
+        day = Color(0x88F2F4F8),
+        night = Color(0x801C212C),
+    )
+
+    val habitRowCompletedSurface: GlanceColorProvider = ColorProvider(
+        day = Color(0x9CEAF5EE),
+        night = Color(0x88172924),
+    )
+
+    val habitUncheckedSurface: GlanceColorProvider = ColorProvider(
+        day = Color(0x1A111318),
+        night = Color(0x24F5F7FA),
+    )
+
+    fun calendarHeatLevelColor(level: Int): GlanceColorProvider = when (level.coerceIn(0, 4)) {
+        0 -> calendarHeatLevel0
+        1 -> calendarHeatLevel1
+        2 -> calendarHeatLevel2
+        3 -> calendarHeatLevel3
+        else -> calendarHeatLevel4
+    }
+
     fun heatmapLevelColor(level: Int): GlanceColorProvider = when (level.coerceIn(0, 4)) {
         0 -> heatmapLevel0
         1 -> heatmapLevel1
@@ -188,9 +274,10 @@ internal object WidgetThemeTokens {
 }
 
 /**
- * Pre-rendered crisp anti-aliased alpha-mask bitmaps for Play / Pause / Stop widget controls.
+ * Pre-rendered crisp anti-aliased alpha-mask bitmaps for widget controls (Play / Pause / Stop /
+ * Chevrons / Refresh / Checkmark).
  *
- * Cached once per process (~9 KB total) and tinted dynamically via `ColorFilter.tint(ColorProvider)`
+ * Cached once per process and tinted dynamically via `ColorFilter.tint(ColorProvider)`
  * so icons stay razor-sharp in both light and dark modes across every Android 12–16 launcher
  * without relying on inconsistent OEM symbol/emoji fonts.
  */
@@ -236,6 +323,89 @@ internal object WidgetIconBitmaps {
                 style = Paint.Style.FILL
             }
             canvas.drawRoundRect(RectF(13f, 13f, 35f, 35f), 4.5f, 4.5f, paint)
+        }
+    }
+
+    val chevronLeft: Bitmap by lazy {
+        Bitmap.createBitmap(SIZE_PX, SIZE_PX, Bitmap.Config.ARGB_8888).apply {
+            val canvas = Canvas(this)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 5.5f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            val path = Path().apply {
+                moveTo(29f, 12f)
+                lineTo(17f, 24f)
+                lineTo(29f, 36f)
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    val chevronRight: Bitmap by lazy {
+        Bitmap.createBitmap(SIZE_PX, SIZE_PX, Bitmap.Config.ARGB_8888).apply {
+            val canvas = Canvas(this)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 5.5f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            val path = Path().apply {
+                moveTo(19f, 12f)
+                lineTo(31f, 24f)
+                lineTo(19f, 36f)
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    val refresh: Bitmap by lazy {
+        Bitmap.createBitmap(SIZE_PX, SIZE_PX, Bitmap.Config.ARGB_8888).apply {
+            val canvas = Canvas(this)
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 4.5f
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawArc(RectF(11f, 11f, 37f, 37f), -45f, 285f, false, strokePaint)
+
+            val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                style = Paint.Style.FILL
+                pathEffect = CornerPathEffect(1.5f)
+            }
+            val arrow = Path().apply {
+                moveTo(35f, 8f)
+                lineTo(39f, 20f)
+                lineTo(27f, 17f)
+                close()
+            }
+            canvas.drawPath(arrow, arrowPaint)
+        }
+    }
+
+    val check: Bitmap by lazy {
+        Bitmap.createBitmap(SIZE_PX, SIZE_PX, Bitmap.Config.ARGB_8888).apply {
+            val canvas = Canvas(this)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 6f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            val path = Path().apply {
+                moveTo(12f, 25f)
+                lineTo(21f, 34f)
+                lineTo(36f, 15f)
+            }
+            canvas.drawPath(path, paint)
         }
     }
 }

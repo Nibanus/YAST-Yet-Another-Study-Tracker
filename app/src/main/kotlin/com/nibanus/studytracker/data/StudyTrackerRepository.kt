@@ -3,12 +3,14 @@ package com.nibanus.studytracker.data
 import com.nibanus.studytracker.core.database.dao.CustomSoundDao
 import com.nibanus.studytracker.core.database.dao.DDayGoalDao
 import com.nibanus.studytracker.core.database.dao.DailyCheckInDao
+import com.nibanus.studytracker.core.database.dao.HabitDao
 import com.nibanus.studytracker.core.database.dao.RestDayDao
 import com.nibanus.studytracker.core.database.dao.RollupDao
 import com.nibanus.studytracker.core.database.dao.StudySessionDao
 import com.nibanus.studytracker.core.database.dao.SubjectDao
 import com.nibanus.studytracker.core.database.dao.ThemeDao
 import com.nibanus.studytracker.core.database.dao.TodoDao
+import com.nibanus.studytracker.core.database.entity.HabitLogEntity
 import com.nibanus.studytracker.core.database.export.DataPortabilityService
 import com.nibanus.studytracker.core.database.export.ExportStats
 import com.nibanus.studytracker.core.database.export.RestoreResult
@@ -39,6 +41,8 @@ import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.analytics.PlannedChapterItem
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import java.io.InputStream
 import java.io.OutputStream
@@ -113,6 +117,17 @@ interface StudyTrackerRepository {
     suspend fun upsertCustomSound(sound: CustomSound)
     suspend fun deleteCustomSound(soundId: String)
 
+    // Habits & Habit Logs
+    fun observeActiveHabits(): Flow<List<Habit>>
+    fun observeArchivedHabits(): Flow<List<Habit>>
+    fun observeHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<HabitLog>>
+    suspend fun getHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<HabitLog>
+    suspend fun upsertHabit(habit: Habit)
+    suspend fun setHabitArchived(habitId: String, archived: Boolean)
+    suspend fun deleteHabit(habitId: String)
+    suspend fun toggleOrIncrementHabit(habitId: String, dayKey: StudyDayKey): Int
+    suspend fun setHabitLogCount(habitId: String, dayKey: StudyDayKey, count: Int, note: String? = null)
+
     // Deterministic Chapter / Unit Schedule Planner
     suspend fun scheduleChapterTodos(
         subjectId: String,
@@ -123,6 +138,8 @@ interface StudyTrackerRepository {
     fun observeDailyRollupsForDay(dayKey: StudyDayKey): Flow<List<DailySubjectRollup>>
     fun observeDailyRollupsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<DailySubjectRollup>>
     suspend fun getDailyRollupsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<DailySubjectRollup>
+    fun observeDailyTotalsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<Map<StudyDayKey, Long>>
+    suspend fun getDailyTotalsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Map<StudyDayKey, Long>
     fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>>
     fun observeSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<StudySession>>
     suspend fun getSessionsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<StudySession>
@@ -233,6 +250,7 @@ class RoomStudyTrackerRepository @Inject constructor(
     private val restDayDao: RestDayDao,
     private val dailyCheckInDao: DailyCheckInDao,
     private val customSoundDao: CustomSoundDao,
+    private val habitDao: HabitDao,
     private val themeDao: ThemeDao,
     private val sessionEditorService: SessionEditorService,
     private val chapterScheduleService: ChapterScheduleService,
@@ -471,6 +489,78 @@ class RoomStudyTrackerRepository @Inject constructor(
         customSoundDao.delete(soundId)
     }
 
+    // Habits & Habit Logs
+
+    override fun observeActiveHabits(): Flow<List<Habit>> =
+        habitDao.observeActiveHabits().map { list -> list.map { it.toModel() } }
+
+    override fun observeArchivedHabits(): Flow<List<Habit>> =
+        habitDao.observeArchivedHabits().map { list -> list.map { it.toModel() } }
+
+    override fun observeHabitLogsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<List<HabitLog>> =
+        habitDao.observeLogsInRange(startKey.value, endKey.value)
+            .map { list -> list.map { it.toModel() } }
+
+    override suspend fun getHabitLogsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): List<HabitLog> =
+        habitDao.getLogsInRange(startKey.value, endKey.value).map { it.toModel() }
+
+    override suspend fun upsertHabit(habit: Habit) {
+        habitDao.upsertHabit(habit.toEntity())
+    }
+
+    override suspend fun setHabitArchived(habitId: String, archived: Boolean) {
+        habitDao.setArchived(
+            id = habitId,
+            isArchived = archived,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun deleteHabit(habitId: String) {
+        habitDao.softDeleteHabit(
+            id = habitId,
+            deletedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun toggleOrIncrementHabit(habitId: String, dayKey: StudyDayKey): Int {
+        val habit = habitDao.getHabitById(habitId) ?: return 0
+        return habitDao.toggleOrIncrementHabitLog(
+            habitId = habitId,
+            dayKey = dayKey.value,
+            dailyTargetCount = habit.dailyTargetCount,
+            nowMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun setHabitLogCount(
+        habitId: String,
+        dayKey: StudyDayKey,
+        count: Int,
+        note: String?,
+    ) {
+        if (count <= 0) {
+            habitDao.deleteLog(habitId = habitId, studyDayKey = dayKey.value)
+        } else {
+            val resolvedNote = note ?: habitDao.getLog(habitId = habitId, studyDayKey = dayKey.value)?.note
+            habitDao.upsertLog(
+                HabitLogEntity(
+                    habitId = habitId,
+                    studyDayKey = dayKey.value,
+                    completedCount = count.coerceAtMost(Habit.MAX_DAILY_TARGET_COUNT),
+                    note = resolvedNote?.trim()?.takeIf { it.isNotEmpty() },
+                    updatedAtMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
     // Deterministic Chapter / Unit Schedule Planner
 
     override suspend fun scheduleChapterTodos(
@@ -498,6 +588,30 @@ class RoomStudyTrackerRepository @Inject constructor(
         endKey: StudyDayKey,
     ): List<DailySubjectRollup> =
         rollupDao.getDailyRollupsInRange(startKey.value, endKey.value).map { it.toModel() }
+
+    override fun observeDailyTotalsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Flow<Map<StudyDayKey, Long>> =
+        rollupDao.observeDailyTotalsInRange(startKey.value, endKey.value).map { rows ->
+            buildMap(rows.size) {
+                for (row in rows) {
+                    put(StudyDayKey(row.studyDayKey), row.totalActiveMs)
+                }
+            }
+        }
+
+    override suspend fun getDailyTotalsInRange(
+        startKey: StudyDayKey,
+        endKey: StudyDayKey,
+    ): Map<StudyDayKey, Long> {
+        val rows = rollupDao.getDailyTotalsInRange(startKey.value, endKey.value)
+        return buildMap(rows.size) {
+            for (row in rows) {
+                put(StudyDayKey(row.studyDayKey), row.totalActiveMs)
+            }
+        }
+    }
 
     override fun observeSessionsForDay(dayKey: StudyDayKey): Flow<List<StudySession>> =
         studySessionDao.observeSessionsForDay(dayKey.value).map { list -> list.map { it.toModel() } }

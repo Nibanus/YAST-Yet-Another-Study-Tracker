@@ -128,6 +128,8 @@ class DataPortabilityService @Inject constructor(
                 .map { it.toModel() }
             val restDays = database.restDayDao().getAllRestDays().map { it.toModel() }
             val dailyCheckIns = database.dailyCheckInDao().getAllCheckIns().map { it.toModel() }
+            val habits = database.habitDao().getAllNonDeletedHabits().map { it.toModel() }
+            val habitLogs = database.habitDao().getAllLogs().map { it.toModel() }
             val customThemes = database.themeDao().getAllThemes()
                 .filter { !it.isBuiltin }
                 .mapNotNull { it.toThemeSpecOrNull() }
@@ -148,6 +150,8 @@ class DataPortabilityService @Inject constructor(
                 restDays = restDays,
                 customThemes = customThemes,
                 dailyCheckIns = dailyCheckIns,
+                habits = habits,
+                habitLogs = habitLogs,
             )
 
             DataPortabilityCodec.writeFullJson(exportPayload, outputStream)

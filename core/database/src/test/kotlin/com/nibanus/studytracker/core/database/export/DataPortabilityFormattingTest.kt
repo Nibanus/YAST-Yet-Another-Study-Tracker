@@ -15,6 +15,9 @@ import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.Tag
 import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.Todo
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitIcon
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.model.theme.StarterThemes
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -256,6 +259,26 @@ class DataPortabilityFormattingTest {
                     updatedAtUtcMs = 1_798_282_800_000L,
                 ),
             ),
+            habits = listOf(
+                Habit(
+                    id = "hab1",
+                    title = "Hydrate",
+                    colorSlotIndex = 1,
+                    icon = HabitIcon.WATER,
+                    targetDaysPerWeek = 5,
+                    dailyTargetCount = 8,
+                    createdAtUtcMs = 1_000L,
+                    updatedAtUtcMs = 1_000L,
+                ),
+            ),
+            habitLogs = listOf(
+                HabitLog(
+                    habitId = "hab1",
+                    studyDayKey = StudyDayKey(20261226),
+                    completedCount = 8,
+                    updatedAtUtcMs = 1_798_282_800_000L,
+                ),
+            ),
         )
 
         val out = ByteArrayOutputStream()
@@ -265,10 +288,12 @@ class DataPortabilityFormattingTest {
 
         val decoded = DataPortabilityCodec.readFullJson(ByteArrayInputStream(out.toByteArray()))
         assertThat(decoded).isEqualTo(payload)
-        assertThat(decoded.schemaVersion).isEqualTo(2)
+        assertThat(decoded.schemaVersion).isEqualTo(3)
         assertThat(decoded.appName).isEqualTo("Yet Another Study Tracker (YAST)")
         assertThat(decoded.sessions.single().session.focusFeel).isEqualTo(FocusFeel.STEADY)
         assertThat(decoded.dailyCheckIns).hasSize(1)
+        assertThat(decoded.habits).hasSize(1)
+        assertThat(decoded.habitLogs).hasSize(1)
     }
 
     @Test
@@ -287,9 +312,9 @@ class DataPortabilityFormattingTest {
             exportedAtUtcMs = 1_798_282_800_000L,
         )
 
-        // 1. Valid v2 .motbackup ZIP round-trip (default schemaVersion = 2)
-        assertThat(manifest.schemaVersion).isEqualTo(2)
-        val zipFile = tempFolder.newFile("valid_v2.motbackup")
+        // 1. Valid v3 .motbackup ZIP round-trip (default schemaVersion = 3)
+        assertThat(manifest.schemaVersion).isEqualTo(3)
+        val zipFile = tempFolder.newFile("valid_v3.motbackup")
         FileOutputStream(zipFile).use { out ->
             val stats = DataPortabilityCodec.writeMotBackupZip(fakeSqlite, manifest, out)
             assertThat(stats.rowCount).isEqualTo(42)
@@ -304,17 +329,19 @@ class DataPortabilityFormattingTest {
         assertThat(ready.manifest).isEqualTo(manifest)
         assertThat(ready.stagedSqliteFile.readBytes()).isEqualTo(dbBytes)
 
-        // 1b. Backward-compatible v1 .motbackup ZIP (schemaVersion = 1) is ALSO accepted cleanly!
-        val v1Manifest = manifest.copy(schemaVersion = 1)
-        val v1ZipFile = tempFolder.newFile("legacy_v1.motbackup")
-        FileOutputStream(v1ZipFile).use { out ->
-            DataPortabilityCodec.writeMotBackupZip(fakeSqlite, v1Manifest, out)
+        // 1b. Backward-compatible v1 & v2 .motbackup ZIPs are ALSO accepted cleanly!
+        for (legacyVer in listOf(1, 2)) {
+            val legacyManifest = manifest.copy(schemaVersion = legacyVer)
+            val legacyZipFile = tempFolder.newFile("legacy_v$legacyVer.motbackup")
+            FileOutputStream(legacyZipFile).use { out ->
+                DataPortabilityCodec.writeMotBackupZip(fakeSqlite, legacyManifest, out)
+            }
+            val stageLegacy = tempFolder.newFolder("stage_v$legacyVer")
+            val extractedLegacy = DataPortabilityCodec.extractAndVerifyBackup(legacyZipFile, stageLegacy)
+            assertThat(extractedLegacy).isInstanceOf(DataPortabilityCodec.StagedBackupExtraction.Ready::class.java)
+            assertThat((extractedLegacy as DataPortabilityCodec.StagedBackupExtraction.Ready).manifest?.schemaVersion)
+                .isEqualTo(legacyVer)
         }
-        val stageV1 = tempFolder.newFolder("stage_v1")
-        val extractedV1 = DataPortabilityCodec.extractAndVerifyBackup(v1ZipFile, stageV1)
-        assertThat(extractedV1).isInstanceOf(DataPortabilityCodec.StagedBackupExtraction.Ready::class.java)
-        assertThat((extractedV1 as DataPortabilityCodec.StagedBackupExtraction.Ready).manifest?.schemaVersion)
-            .isEqualTo(1)
 
         // 2. Raw .sqlite detection
         val stageRaw = tempFolder.newFolder("stage_raw")

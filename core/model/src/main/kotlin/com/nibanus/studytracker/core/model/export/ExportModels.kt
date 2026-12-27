@@ -9,6 +9,8 @@ import com.nibanus.studytracker.core.model.SubTopic
 import com.nibanus.studytracker.core.model.Subject
 import com.nibanus.studytracker.core.model.Tag
 import com.nibanus.studytracker.core.model.Todo
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
 import kotlinx.serialization.Serializable
 
@@ -34,9 +36,11 @@ data class StudyTrackerExportV1(
     val restDays: List<RestDay>,
     val customThemes: List<ThemeSpecV1>,
     val dailyCheckIns: List<DailyCheckIn> = emptyList(),
+    val habits: List<Habit> = emptyList(),
+    val habitLogs: List<HabitLog> = emptyList(),
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION: Int = 2
+        const val CURRENT_SCHEMA_VERSION: Int = 3
         const val APP_NAME: String = "Yet Another Study Tracker (YAST)"
     }
 }
@@ -69,7 +73,7 @@ data class BackupManifestV1(
 ) {
     companion object {
         const val CURRENT_FORMAT_VERSION: Int = 1
-        const val CURRENT_DB_SCHEMA_VERSION: Int = 2
+        const val CURRENT_DB_SCHEMA_VERSION: Int = 3
         const val APP_ID: String = "com.nibanus.studytracker"
         const val DATABASE_ENTRY_NAME: String = "studytracker.sqlite"
         const val LEGACY_DATABASE_ENTRY_NAME: String = "database.sqlite"

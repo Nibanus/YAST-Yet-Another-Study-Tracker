@@ -6,6 +6,7 @@ import com.nibanus.studytracker.core.database.dao.ActiveTimerDao
 import com.nibanus.studytracker.core.database.dao.CustomSoundDao
 import com.nibanus.studytracker.core.database.dao.DDayGoalDao
 import com.nibanus.studytracker.core.database.dao.DailyCheckInDao
+import com.nibanus.studytracker.core.database.dao.HabitDao
 import com.nibanus.studytracker.core.database.dao.RestDayDao
 import com.nibanus.studytracker.core.database.dao.RollupDao
 import com.nibanus.studytracker.core.database.dao.StudySessionDao
@@ -21,6 +22,8 @@ import com.nibanus.studytracker.core.database.entity.DDayGoalSubjectEntity
 import com.nibanus.studytracker.core.database.entity.DailyCheckInEntity
 import com.nibanus.studytracker.core.database.entity.DailyDurationBucketEntity
 import com.nibanus.studytracker.core.database.entity.DailySubjectRollupEntity
+import com.nibanus.studytracker.core.database.entity.HabitEntity
+import com.nibanus.studytracker.core.database.entity.HabitLogEntity
 import com.nibanus.studytracker.core.database.entity.HourlyActivityRollupEntity
 import com.nibanus.studytracker.core.database.entity.RestDayEntity
 import com.nibanus.studytracker.core.database.entity.RollupMetadataEntity
@@ -34,7 +37,7 @@ import com.nibanus.studytracker.core.database.entity.ThemeEntity
 import com.nibanus.studytracker.core.database.entity.TodoEntity
 
 /**
- * Local-first SQLite WAL database for Yet Another Study Tracker (YAST) (20 physical v2 tables).
+ * Local-first SQLite WAL database for Yet Another Study Tracker (YAST) (22 physical v3 tables).
  * Schema exports to `core/database/schemas/` via the `androidx.room` Gradle plugin.
  */
 @Database(
@@ -59,8 +62,10 @@ import com.nibanus.studytracker.core.database.entity.TodoEntity
         RollupMetadataEntity::class,
         DailyCheckInEntity::class,
         CustomSoundEntity::class,
+        HabitEntity::class,
+        HabitLogEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class StudyTrackerDatabase : RoomDatabase() {
@@ -74,6 +79,7 @@ abstract class StudyTrackerDatabase : RoomDatabase() {
     abstract fun restDayDao(): RestDayDao
     abstract fun dailyCheckInDao(): DailyCheckInDao
     abstract fun customSoundDao(): CustomSoundDao
+    abstract fun habitDao(): HabitDao
 
     companion object {
         const val DATABASE_NAME: String = "study_tracker.db"
