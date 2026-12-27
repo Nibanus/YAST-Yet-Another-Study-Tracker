@@ -17,4 +17,8 @@ data class DailyCheckInEntity(
     val note: String? = null,
     @ColumnInfo(name = "updated_at_ms")
     val updatedAtMs: Long,
+    @ColumnInfo(name = "bedtime_minutes")
+    val bedtimeMinutes: Int? = null,
+    @ColumnInfo(name = "wake_time_minutes")
+    val wakeTimeMinutes: Int? = null,
 )

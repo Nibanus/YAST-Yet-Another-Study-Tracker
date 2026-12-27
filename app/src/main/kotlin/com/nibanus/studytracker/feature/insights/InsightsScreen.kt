@@ -40,7 +40,10 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,13 +76,17 @@ import com.nibanus.studytracker.core.designsystem.motion.tactilePressScale
 import com.nibanus.studytracker.core.designsystem.theme.StudyTrackerThemeTokens
 import com.nibanus.studytracker.core.designsystem.theme.drawStudySquircle
 import com.nibanus.studytracker.core.model.DurationFormatter
+import com.nibanus.studytracker.core.model.StudyDayKey
 import com.nibanus.studytracker.core.model.analytics.AnalyticsPeriod
+import com.nibanus.studytracker.core.model.analytics.ChronicleDayRow
+import com.nibanus.studytracker.core.model.analytics.ChronicleMetricMode
 import com.nibanus.studytracker.core.model.analytics.DDayPaceReadout
 import com.nibanus.studytracker.core.model.analytics.FocusQualityMetrics
 import com.nibanus.studytracker.core.model.analytics.HeatmapMode
 import com.nibanus.studytracker.core.model.analytics.MomentumMetrics
 import com.nibanus.studytracker.core.model.analytics.PeriodBreakdown
 import com.nibanus.studytracker.core.model.analytics.SubjectShare
+import com.nibanus.studytracker.feature.timer.DailyCheckInSheet
 import com.nibanus.studytracker.ui.formatSpokenDuration
 import java.util.Locale
 import kotlin.math.abs
@@ -101,6 +108,7 @@ fun InsightsScreen(
     InsightsScreenContent(
         uiState = uiState,
         bottomContentPadding = bottomContentPadding,
+        onSelectViewMode = viewModel::selectViewMode,
         onSelectPeriod = viewModel::selectPeriod,
         onPreviousPeriod = viewModel::previousPeriod,
         onNextPeriod = viewModel::nextPeriod,
@@ -108,6 +116,12 @@ fun InsightsScreen(
         onSelectSubject = viewModel::selectSubject,
         onToggleSubject = viewModel::toggleSubjectFilter,
         onSetHeatmapMode = viewModel::setHeatmapMode,
+        onSelectChronicleMode = viewModel::selectChronicleMode,
+        onPreviousChronicleMonth = viewModel::previousChronicleMonth,
+        onNextChronicleMonth = viewModel::nextChronicleMonth,
+        onJumpToCurrentChronicleMonth = viewModel::jumpToCurrentChronicleMonth,
+        onSaveChronicleCheckIn = viewModel::saveChronicleDayCheckIn,
+        onDeleteChronicleCheckIn = viewModel::deleteChronicleDayCheckIn,
         modifier = modifier,
     )
 }
@@ -116,6 +130,7 @@ fun InsightsScreen(
 internal fun InsightsScreenContent(
     uiState: InsightsUiState,
     bottomContentPadding: Dp,
+    onSelectViewMode: (InsightsViewMode) -> Unit,
     onSelectPeriod: (AnalyticsPeriod) -> Unit,
     onPreviousPeriod: () -> Unit,
     onNextPeriod: () -> Unit,
@@ -123,6 +138,19 @@ internal fun InsightsScreenContent(
     onSelectSubject: (String?) -> Unit,
     onToggleSubject: (String) -> Unit,
     onSetHeatmapMode: (HeatmapMode) -> Unit,
+    onSelectChronicleMode: (ChronicleMetricMode) -> Unit,
+    onPreviousChronicleMonth: () -> Unit,
+    onNextChronicleMonth: () -> Unit,
+    onJumpToCurrentChronicleMonth: () -> Unit,
+    onSaveChronicleCheckIn: (
+        dayKey: StudyDayKey,
+        energyLevel: Int?,
+        sleepHoursTenths: Int?,
+        bedtimeMinutes: Int?,
+        wakeTimeMinutes: Int?,
+        note: String?,
+    ) -> Unit,
+    onDeleteChronicleCheckIn: (StudyDayKey) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = StudyTrackerThemeTokens.palette
@@ -141,24 +169,42 @@ internal fun InsightsScreenContent(
     val focusQuality = uiState.focusQuality
     val heatmap = uiState.heatmap
     val contextCorrelation = uiState.contextCorrelation
-    val horizontalMargin = spacing.screenHorizontal.coerceAtLeast(22.dp)
+    val overviewHorizontalMargin = spacing.screenHorizontal.coerceAtLeast(22.dp)
+    val chronicleCardHorizontalMargin = 16.dp
+
+    var selectedChronicleDayKeyValue by rememberSaveable { mutableStateOf<Int?>(null) }
+    val selectedChronicleDay = if (uiState.viewMode == InsightsViewMode.CHRONICLE) {
+        selectedChronicleDayKeyValue?.let { keyVal ->
+            uiState.chronicleReport?.days?.firstOrNull { it.dayKey.value == keyVal }
+        }
+    } else {
+        null
+    }
+
+    val showJumpToCurrentChip = when (uiState.viewMode) {
+        InsightsViewMode.OVERVIEW -> !uiState.isViewingCurrentPeriod
+        InsightsViewMode.CHRONICLE -> uiState.canNavigateNextChronicleMonth
+    }
+    val onJumpToCurrent: () -> Unit = when (uiState.viewMode) {
+        InsightsViewMode.OVERVIEW -> onJumpToToday
+        InsightsViewMode.CHRONICLE -> onJumpToCurrentChronicleMonth
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = horizontalMargin,
-            end = horizontalMargin,
             top = 20.dp,
             bottom = bottomContentPadding,
         ),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        // 1. Airy Header + Period Segmented Pill Bar + < Range > Stepper + Subject Filter Strip
+        // 1. Airy Header + Overview|Chronicle Toggle + Mode-Specific Controls
         item(key = "insights_header_controls") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
+                    .padding(horizontal = overviewHorizontalMargin)
                     .padding(bottom = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
@@ -177,175 +223,254 @@ internal fun InsightsScreenContent(
                     )
 
                     AnimatedVisibility(
-                        visible = !uiState.isViewingCurrentPeriod,
+                        visible = showJumpToCurrentChip,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(150)),
                     ) {
-                        TodayJumpChip(onClick = onJumpToToday)
+                        TodayJumpChip(onClick = onJumpToCurrent)
                     }
                 }
 
                 SegmentedPillBar(
-                    options = AnalyticsPeriod.entries,
-                    selectedOption = uiState.selectedPeriod,
-                    onOptionSelected = onSelectPeriod,
-                    labelProvider = ::periodDisplayLabel,
+                    options = InsightsViewMode.entries,
+                    selectedOption = uiState.viewMode,
+                    onOptionSelected = { mode ->
+                        if (mode != InsightsViewMode.CHRONICLE) {
+                            selectedChronicleDayKeyValue = null
+                        }
+                        onSelectViewMode(mode)
+                    },
+                    labelProvider = ::viewModeDisplayLabel,
                 )
 
-                RangeStepperRow(
-                    rangeLabel = uiState.rangeLabel,
-                    canNavigateNext = uiState.canNavigateNext,
-                    onPrevious = onPreviousPeriod,
-                    onNext = onNextPeriod,
-                )
+                when (uiState.viewMode) {
+                    InsightsViewMode.OVERVIEW -> {
+                        SegmentedPillBar(
+                            options = AnalyticsPeriod.entries,
+                            selectedOption = uiState.selectedPeriod,
+                            onOptionSelected = onSelectPeriod,
+                            labelProvider = ::periodDisplayLabel,
+                        )
 
-                if (uiState.filterSubjects.isNotEmpty()) {
-                    SubjectFilterStrip(
-                        subjects = uiState.filterSubjects,
-                        selectedSubjectId = uiState.selectedSubjectId,
-                        onSelectSubject = onSelectSubject,
-                    )
-                }
-            }
-        }
+                        RangeStepperRow(
+                            rangeLabel = uiState.rangeLabel,
+                            canNavigateNext = uiState.canNavigateNext,
+                            onPrevious = onPreviousPeriod,
+                            onNext = onNextPeriod,
+                        )
 
-        // 2. Empty state when zero study telemetry exists in the selected range
-        if (uiState.isLoaded && !uiState.hasAnyStudyInPeriod) {
-            item(key = "insights_empty_period") {
-                InsightsCardSurface {
-                    val emptyHeadline = if (uiState.selectedSubjectName != null) {
-                        "No ${uiState.selectedSubjectName} sessions"
-                    } else {
-                        "No study sessions in ${uiState.rangeLabel}"
+                        if (uiState.filterSubjects.isNotEmpty()) {
+                            SubjectFilterStrip(
+                                subjects = uiState.filterSubjects,
+                                selectedSubjectId = uiState.selectedSubjectId,
+                                onSelectSubject = onSelectSubject,
+                            )
+                        }
                     }
-                    val emptySupporting = if (uiState.selectedSubjectName != null) {
-                        "No sessions recorded for ${uiState.selectedSubjectName} during this ${periodLowerName(uiState.selectedPeriod)}."
-                    } else {
-                        "Complete a session on Today to populate deterministic rollups, focus-quality quantiles, and rolling trends."
+
+                    InsightsViewMode.CHRONICLE -> {
+                        RangeStepperRow(
+                            rangeLabel = uiState.chronicleMonthLabel,
+                            canNavigateNext = uiState.canNavigateNextChronicleMonth,
+                            onPrevious = onPreviousChronicleMonth,
+                            onNext = onNextChronicleMonth,
+                        )
+
+                        SegmentedPillBar(
+                            options = ChronicleMetricMode.entries,
+                            selectedOption = uiState.chronicleMode,
+                            onOptionSelected = onSelectChronicleMode,
+                            labelProvider = ::chronicleModeDisplayLabel,
+                        )
+
+                        if (uiState.chronicleMode == ChronicleMetricMode.STUDY &&
+                            uiState.filterSubjects.isNotEmpty()
+                        ) {
+                            SubjectFilterStrip(
+                                subjects = uiState.filterSubjects,
+                                selectedSubjectId = uiState.selectedSubjectId,
+                                onSelectSubject = onSelectSubject,
+                            )
+                        }
                     }
-                    GeometricEmptyState(
-                        headline = emptyHeadline,
-                        supportingText = emptySupporting,
-                        motif = EmptyStateMotif.INSIGHTS_SPARK,
-                        actionLabel = if (uiState.selectedSubjectId != null) {
-                            "Show All Subjects"
-                        } else if (!uiState.isViewingCurrentPeriod) {
-                            "Jump to Today"
-                        } else {
-                            null
+                }
+            }
+        }
+
+        if (uiState.viewMode == InsightsViewMode.CHRONICLE) {
+            val report = uiState.chronicleReport
+            if (report != null) {
+                item(key = "insights_monthly_chronicle") {
+                    MonthlyChronicleCard(
+                        report = report,
+                        activeAccentColor = activeAccentColor,
+                        selectedDayKey = selectedChronicleDay?.dayKey,
+                        onDayClick = { dayRow ->
+                            selectedChronicleDayKeyValue = dayRow.dayKey.value
                         },
-                        onActionClick = if (uiState.selectedSubjectId != null) {
-                            { onSelectSubject(null) }
-                        } else if (!uiState.isViewingCurrentPeriod) {
-                            onJumpToToday
+                        modifier = Modifier.padding(horizontal = chronicleCardHorizontalMargin),
+                    )
+                }
+            }
+        } else {
+            // 2. Empty state when zero study telemetry exists in the selected range
+            if (uiState.isLoaded && !uiState.hasAnyStudyInPeriod) {
+                item(key = "insights_empty_period") {
+                    InsightsCardSurface(
+                        modifier = Modifier.padding(horizontal = overviewHorizontalMargin),
+                    ) {
+                        val emptyHeadline = if (uiState.selectedSubjectName != null) {
+                            "No ${uiState.selectedSubjectName} sessions"
                         } else {
-                            null
-                        },
-                        accentColor = activeAccentColor,
-                    )
+                            "No study sessions in ${uiState.rangeLabel}"
+                        }
+                        val emptySupporting = if (uiState.selectedSubjectName != null) {
+                            "No sessions recorded for ${uiState.selectedSubjectName} during this ${periodLowerName(uiState.selectedPeriod)}."
+                        } else {
+                            "Complete a session on Today to populate deterministic rollups, focus-quality quantiles, and rolling trends."
+                        }
+                        GeometricEmptyState(
+                            headline = emptyHeadline,
+                            supportingText = emptySupporting,
+                            motif = EmptyStateMotif.INSIGHTS_SPARK,
+                            actionLabel = if (uiState.selectedSubjectId != null) {
+                                "Show All Subjects"
+                            } else if (!uiState.isViewingCurrentPeriod) {
+                                "Jump to Today"
+                            } else {
+                                null
+                            },
+                            onActionClick = if (uiState.selectedSubjectId != null) {
+                                { onSelectSubject(null) }
+                            } else if (!uiState.isViewingCurrentPeriod) {
+                                onJumpToToday
+                            } else {
+                                null
+                            },
+                            accentColor = activeAccentColor,
+                        )
+                    }
                 }
             }
-        }
 
-        // 3. Apple-Fitness Hero Summary Card (ConicalActivityRing 144.dp + Weekly Consistency + Forgiving Streak)
-        if (breakdown != null && uiState.hasAnyStudyInPeriod) {
-            item(key = "insights_hero_card") {
-                HeroSummaryCard(
-                    breakdown = breakdown,
-                    momentum = momentum,
-                    forgivingGraceDaysPerWeek = uiState.forgivingGraceDaysPerWeek,
-                    period = uiState.selectedPeriod,
-                    goalProgress = uiState.goalProgress,
-                    periodGoalMs = uiState.periodGoalMs,
-                    accentColor = activeAccentColor,
-                )
-            }
+            // 3. Apple-Fitness Hero Summary Card (ConicalActivityRing 144.dp + Weekly Consistency + Forgiving Streak)
+            if (breakdown != null && uiState.hasAnyStudyInPeriod) {
+                item(key = "insights_hero_card") {
+                    Box(modifier = Modifier.padding(horizontal = overviewHorizontalMargin)) {
+                        HeroSummaryCard(
+                            breakdown = breakdown,
+                            momentum = momentum,
+                            forgivingGraceDaysPerWeek = uiState.forgivingGraceDaysPerWeek,
+                            period = uiState.selectedPeriod,
+                            goalProgress = uiState.goalProgress,
+                            periodGoalMs = uiState.periodGoalMs,
+                            accentColor = activeAccentColor,
+                        )
+                    }
+                }
 
-            // 4. Interactive Study Trend & Rolling Momentum Card
-            item(key = "insights_trend_card") {
-                StudyTrendAndMomentumCard(
-                    breakdown = breakdown,
-                    momentum = momentum,
-                    period = uiState.selectedPeriod,
-                    dailyGoalMs = uiState.dailyGoalMs,
-                    seriesSma7Ms = uiState.seriesSma7Ms,
-                    accentColor = activeAccentColor,
-                )
-            }
+                // 4. Interactive Study Trend & Rolling Momentum Card
+                item(key = "insights_trend_card") {
+                    Box(modifier = Modifier.padding(horizontal = overviewHorizontalMargin)) {
+                        StudyTrendAndMomentumCard(
+                            breakdown = breakdown,
+                            momentum = momentum,
+                            period = uiState.selectedPeriod,
+                            dailyGoalMs = uiState.dailyGoalMs,
+                            seriesSma7Ms = uiState.seriesSma7Ms,
+                            accentColor = activeAccentColor,
+                        )
+                    }
+                }
 
-            // 5. Subject Breakdown Card (Multi-segment G2 bar + Hamilton exact-100% rows + 1-tap filter)
-            if (breakdown.subjectBreakdown.isNotEmpty()) {
-                item(key = "insights_subject_breakdown") {
-                    SubjectBreakdownCard(
-                        shares = breakdown.subjectBreakdown,
-                        selectedSubjectId = uiState.selectedSubjectId,
-                        onToggleSubject = onToggleSubject,
-                        onClearFilter = { onSelectSubject(null) },
-                    )
+                // 5. Subject Breakdown Card (Multi-segment G2 bar + Hamilton exact-100% rows + 1-tap filter)
+                if (breakdown.subjectBreakdown.isNotEmpty()) {
+                    item(key = "insights_subject_breakdown") {
+                        Box(modifier = Modifier.padding(horizontal = overviewHorizontalMargin)) {
+                            SubjectBreakdownCard(
+                                shares = breakdown.subjectBreakdown,
+                                selectedSubjectId = uiState.selectedSubjectId,
+                                onToggleSubject = onToggleSubject,
+                                onClearFilter = { onSelectSubject(null) },
+                            )
+                        }
+                    }
                 }
             }
-        }
 
-        // 6. Living Session Mosaic Card (up to 60 recent completed sessions in subject OKLCH hues)
-        if (uiState.mosaicTiles.isNotEmpty()) {
-            item(key = "insights_session_mosaic") {
-                SessionMosaicCard(
-                    tiles = uiState.mosaicTiles,
-                    subjectNameById = uiState.subjectNameById,
-                    subjectColorSlotById = uiState.subjectColorSlotById,
-                )
-            }
-        }
-
-        // 7. Personal Sleep / Energy & Focus Feel Pattern Card (100% deterministic, zero AI)
-        if (uiState.isLoaded && contextCorrelation != null) {
-            item(key = "insights_context_correlation") {
-                ContextCorrelationCard(
-                    summary = contextCorrelation,
-                    accentColor = activeAccentColor,
-                )
-            }
-        }
-
-        // 8. Contribution Calendar Heatmap (16-week / 112-day subject-filterable matrix)
-        if (heatmap != null && (uiState.hasAnyHistoricalStudy || heatmap.restDaysCount > 0)) {
-            item(key = "insights_heatmap_card") {
-                InsightsCardSurface {
-                    ContributionHeatmapCanvas(
-                        heatmap = heatmap,
-                        mode = uiState.heatmapMode,
-                        onModeChange = onSetHeatmapMode,
-                        tintColor = activeAccentColor,
-                    )
+            // 6. Living Session Mosaic Card (up to 60 recent completed sessions in subject OKLCH hues)
+            if (uiState.mosaicTiles.isNotEmpty()) {
+                item(key = "insights_session_mosaic") {
+                    Box(modifier = Modifier.padding(horizontal = overviewHorizontalMargin)) {
+                        SessionMosaicCard(
+                            tiles = uiState.mosaicTiles,
+                            subjectNameById = uiState.subjectNameById,
+                            subjectColorSlotById = uiState.subjectColorSlotById,
+                        )
+                    }
                 }
             }
-        }
 
-        // 7. Focus Quality 2x2 Editorial Grid
-        if (focusQuality != null && uiState.hasAnyStudyInPeriod) {
-            item(key = "insights_focus_quality") {
-                FocusQualityGridCard(
-                    focusQuality = focusQuality,
-                    accentColor = activeAccentColor,
-                )
+            // 7. Personal Sleep / Energy & Focus Feel Pattern Card (100% deterministic, zero AI)
+            if (uiState.isLoaded && contextCorrelation != null) {
+                item(key = "insights_context_correlation") {
+                    Box(modifier = Modifier.padding(horizontal = overviewHorizontalMargin)) {
+                        ContextCorrelationCard(
+                            summary = contextCorrelation,
+                            accentColor = activeAccentColor,
+                        )
+                    }
+                }
             }
-        }
 
-        // 8. D-Day Daily Pace Cards (shown whenever active D-Day goals have target hours)
-        if (uiState.dDayPaceReadouts.isNotEmpty()) {
-            item(key = "insights_dday_header") {
-                Text(
-                    text = "D-Day Daily Pace",
-                    style = typography.title,
-                    color = palette.inkPrimary,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+            // 8. Contribution Calendar Heatmap (16-week / 112-day subject-filterable matrix)
+            if (heatmap != null && (uiState.hasAnyHistoricalStudy || heatmap.restDaysCount > 0)) {
+                item(key = "insights_heatmap_card") {
+                    InsightsCardSurface(
+                        modifier = Modifier.padding(horizontal = overviewHorizontalMargin),
+                    ) {
+                        ContributionHeatmapCanvas(
+                            heatmap = heatmap,
+                            mode = uiState.heatmapMode,
+                            onModeChange = onSetHeatmapMode,
+                            tintColor = activeAccentColor,
+                        )
+                    }
+                }
             }
-            items(
-                items = uiState.dDayPaceReadouts,
-                key = { readout -> "dday_${readout.goalId}" },
-            ) { readout ->
-                DDayPaceCard(readout = readout)
+
+            // 9. Focus Quality 2x2 Editorial Grid
+            if (focusQuality != null && uiState.hasAnyStudyInPeriod) {
+                item(key = "insights_focus_quality") {
+                    Box(modifier = Modifier.padding(horizontal = overviewHorizontalMargin)) {
+                        FocusQualityGridCard(
+                            focusQuality = focusQuality,
+                            accentColor = activeAccentColor,
+                        )
+                    }
+                }
+            }
+
+            // 10. D-Day Daily Pace Cards (shown whenever active D-Day goals have target hours)
+            if (uiState.dDayPaceReadouts.isNotEmpty()) {
+                item(key = "insights_dday_header") {
+                    Text(
+                        text = "D-Day Daily Pace",
+                        style = typography.title,
+                        color = palette.inkPrimary,
+                        modifier = Modifier
+                            .padding(horizontal = overviewHorizontalMargin)
+                            .padding(top = 4.dp),
+                    )
+                }
+                items(
+                    items = uiState.dDayPaceReadouts,
+                    key = { readout -> "dday_${readout.goalId}" },
+                ) { readout ->
+                    Box(modifier = Modifier.padding(horizontal = overviewHorizontalMargin)) {
+                        DDayPaceCard(readout = readout)
+                    }
+                }
             }
         }
 
@@ -353,6 +478,24 @@ internal fun InsightsScreenContent(
         item(key = "insights_bottom_spacer") {
             Spacer(modifier = Modifier.height(4.dp))
         }
+    }
+
+    // Monthly Chronicle Day Check-In Sheet
+    if (selectedChronicleDay != null) {
+        val dayKey = selectedChronicleDay.dayKey
+        DailyCheckInSheet(
+            todayKey = dayKey,
+            existingCheckIn = uiState.chronicleCheckInsByDay[dayKey],
+            contextSummary = formatChronicleDayContextSummary(selectedChronicleDay),
+            defaultIncludeSleep = uiState.chronicleMode == ChronicleMetricMode.SLEEP,
+            onDismiss = { selectedChronicleDayKeyValue = null },
+            onSave = { energy, sleep, bedtime, wake, note ->
+                onSaveChronicleCheckIn(dayKey, energy, sleep, bedtime, wake, note)
+            },
+            onClear = {
+                onDeleteChronicleCheckIn(dayKey)
+            },
+        )
     }
 }
 
@@ -1675,6 +1818,33 @@ private fun DDayPaceCard(readout: DDayPaceReadout) {
             }
         }
     }
+}
+
+private fun viewModeDisplayLabel(mode: InsightsViewMode): String = when (mode) {
+    InsightsViewMode.OVERVIEW -> "Overview"
+    InsightsViewMode.CHRONICLE -> "Chronicle"
+}
+
+private fun chronicleModeDisplayLabel(mode: ChronicleMetricMode): String = when (mode) {
+    ChronicleMetricMode.STUDY -> "Study"
+    ChronicleMetricMode.SLEEP -> "Sleep"
+}
+
+internal fun formatChronicleDayContextSummary(row: ChronicleDayRow): String? {
+    val parts = ArrayList<String>(4)
+    if (row.studyDurationMs > 0L) {
+        parts += "Studied ${DurationFormatter.formatCompact(row.studyDurationMs, showSecondsUnderMinute = false)}"
+    }
+    if (row.totalActiveHabitsCount > 0 && row.completedHabitsCount > 0) {
+        parts += "${row.completedHabitsCount}/${row.totalActiveHabitsCount} habits"
+    }
+    if (row.isRestDay) {
+        parts += "Rest day"
+    }
+    if (row.dDayTitle != null) {
+        parts += "D-Day · ${row.dDayTitle}"
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 private fun periodDisplayLabel(period: AnalyticsPeriod): String = when (period) {

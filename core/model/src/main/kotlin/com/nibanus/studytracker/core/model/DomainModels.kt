@@ -1,5 +1,6 @@
 package com.nibanus.studytracker.core.model
 
+import java.util.Locale
 import kotlinx.serialization.Serializable
 
 /**
@@ -82,6 +83,8 @@ enum class FocusFeel(
  *
  * - [energyLevel]: optional `1..5` scale (`1` = drained, `5` = peak)
  * - [sleepHoursTenths]: optional sleep duration in tenths of an hour (e.g. `75` = `7.5h`)
+ * - [bedtimeMinutes]: optional clock minute-of-day (`0..1439`, e.g. `23:30` = `1410`, `01:30` = `90`)
+ * - [wakeTimeMinutes]: optional clock minute-of-day (`0..1439`, e.g. `08:00` = `480`)
  */
 @Serializable
 data class DailyCheckIn(
@@ -90,16 +93,56 @@ data class DailyCheckIn(
     val sleepHoursTenths: Int? = null,
     val note: String? = null,
     val updatedAtUtcMs: Long,
+    val bedtimeMinutes: Int? = null,
+    val wakeTimeMinutes: Int? = null,
 ) {
+    /**
+     * Effective sleep duration in tenths of an hour: returns [sleepHoursTenths] if explicitly
+     * recorded, otherwise derives it from [bedtimeMinutes] and [wakeTimeMinutes] when both are
+     * present, or `null` if neither is available.
+     */
+    val effectiveSleepHoursTenths: Int?
+        get() = sleepHoursTenths ?: if (bedtimeMinutes != null && wakeTimeMinutes != null) {
+            computeSleepTenthsFromClockMinutes(bedtimeMinutes, wakeTimeMinutes)
+        } else {
+            null
+        }
+
     /** Sleep duration in hours (`null` when unrecorded). */
     val sleepHours: Double?
-        get() = sleepHoursTenths?.let { it / 10.0 }
+        get() = effectiveSleepHoursTenths?.let { it / 10.0 }
 
     companion object {
         const val MIN_ENERGY_LEVEL: Int = 1
         const val MAX_ENERGY_LEVEL: Int = 5
         const val MIN_SLEEP_TENTHS: Int = 0
         const val MAX_SLEEP_TENTHS: Int = 240
+        const val MIN_CLOCK_MINUTE: Int = 0
+        const val MAX_CLOCK_MINUTE: Int = 1439
+
+        private const val MINUTES_PER_DAY: Int = 1_440
+
+        /**
+         * Computes sleep duration in tenths of an hour from clock minutes-of-day with overnight
+         * midnight wrap-around (`((wake - bedtime + 1440) % 1440)` rounded to nearest `0.1h`).
+         */
+        fun computeSleepTenthsFromClockMinutes(bedtimeMinutes: Int, wakeTimeMinutes: Int): Int {
+            val normalizedBed = bedtimeMinutes.mod(MINUTES_PER_DAY)
+            val normalizedWake = wakeTimeMinutes.mod(MINUTES_PER_DAY)
+            val diffMin = (normalizedWake - normalizedBed).mod(MINUTES_PER_DAY)
+            return ((diffMin * 10 + 30) / 60).coerceIn(MIN_SLEEP_TENTHS, MAX_SLEEP_TENTHS)
+        }
+
+        /**
+         * Formats a clock minute-of-day (normalized into `0..1439`) as 24-hour `"HH:mm"`
+         * (e.g. `90` -> `"01:30"`, `1425` -> `"23:45"`).
+         */
+        fun formatClockMinutes(minutes: Int): String {
+            val normalized = minutes.mod(MINUTES_PER_DAY)
+            val hours = normalized / 60
+            val mins = normalized % 60
+            return String.format(Locale.US, "%02d:%02d", hours, mins)
+        }
     }
 }
 

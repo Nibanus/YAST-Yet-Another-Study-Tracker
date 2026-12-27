@@ -155,7 +155,7 @@ fun TodayScreen(
     onWarningCueBeforeEndSecChange: ((Int) -> Unit)? = null,
     onWeeklyTargetDaysChange: ((Int) -> Unit)? = null,
     onForgivingGraceDaysChange: ((Int) -> Unit)? = null,
-    onSaveDailyCheckIn: ((energyLevel: Int?, sleepHoursTenths: Int?, note: String?) -> Unit)? = null,
+    onSaveDailyCheckIn: ((energyLevel: Int?, sleepHoursTenths: Int?, bedtimeMinutes: Int?, wakeTimeMinutes: Int?, note: String?) -> Unit)? = null,
     onDeleteDailyCheckIn: (() -> Unit)? = null,
     onSetSessionFocusFeel: ((sessionId: String, feel: FocusFeel) -> Unit)? = null,
     onDismissFocusFeelPrompt: (() -> Unit)? = null,
@@ -182,8 +182,16 @@ fun TodayScreen(
         ?: { todayViewModel?.setWeeklyTargetDays(it) }
     val effectiveGraceDaysChange: (Int) -> Unit = onForgivingGraceDaysChange
         ?: { todayViewModel?.setForgivingGraceDaysPerWeek(it) }
-    val effectiveSaveCheckIn: (Int?, Int?, String?) -> Unit = onSaveDailyCheckIn
-        ?: { energy, sleep, note -> todayViewModel?.saveDailyCheckIn(energy, sleep, note) }
+    val effectiveSaveCheckIn: (Int?, Int?, Int?, Int?, String?) -> Unit = onSaveDailyCheckIn
+        ?: { energy, sleep, bedtime, wake, note ->
+            todayViewModel?.saveDailyCheckIn(
+                energyLevel = energy,
+                sleepHoursTenths = sleep,
+                note = note,
+                bedtimeMinutes = bedtime,
+                wakeTimeMinutes = wake,
+            )
+        }
     val effectiveDeleteCheckIn: () -> Unit = onDeleteDailyCheckIn
         ?: { todayViewModel?.deleteDailyCheckIn() }
     val effectiveSetFocusFeel: (String, FocusFeel) -> Unit = onSetSessionFocusFeel

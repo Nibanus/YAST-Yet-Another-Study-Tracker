@@ -93,9 +93,29 @@ object DatabaseMigrations {
         }
     }
 
+    /**
+     * Exact SQL statements executed by [MIGRATION_3_4] (v3 -> v4):
+     * 1. Adds nullable `bedtime_minutes` (`0..1439` clock minute-of-day) column to `daily_checkins`
+     * 2. Adds nullable `wake_time_minutes` (`0..1439` clock minute-of-day) column to `daily_checkins`
+     */
+    val MIGRATION_3_4_STATEMENTS: List<String> = listOf(
+        "ALTER TABLE daily_checkins ADD COLUMN bedtime_minutes INTEGER DEFAULT NULL",
+        "ALTER TABLE daily_checkins ADD COLUMN wake_time_minutes INTEGER DEFAULT NULL",
+    )
+
+    /** Non-destructive Room migration from schema v3 to schema v4. */
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (statement in MIGRATION_3_4_STATEMENTS) {
+                db.execSQL(statement)
+            }
+        }
+    }
+
     /** Ordered list of all production schema migrations registered on [StudyTrackerDatabase]. */
     val ALL_MIGRATIONS: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
+        MIGRATION_3_4,
     )
 }

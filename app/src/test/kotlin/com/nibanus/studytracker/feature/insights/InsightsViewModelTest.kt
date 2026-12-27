@@ -28,6 +28,7 @@ import com.nibanus.studytracker.core.model.Todo
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.UuidV7
 import com.nibanus.studytracker.core.model.analytics.AnalyticsPeriod
+import com.nibanus.studytracker.core.model.analytics.ChronicleMetricMode
 import com.nibanus.studytracker.core.model.analytics.HeatmapMode
 import com.nibanus.studytracker.core.model.analytics.PlannedChapterItem
 import com.nibanus.studytracker.core.model.habit.Habit
@@ -38,6 +39,7 @@ import com.nibanus.studytracker.data.StudyTrackerRepository
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -668,6 +670,200 @@ class InsightsViewModelTest {
         }
     }
 
+    @Test
+    fun chronicleViewModeAndMetricMode_switchingOverviewChronicleAndStudySleep() = runTest(testDispatcher) {
+        val f = createFixture()
+        f.repo.seedRollup(makeRollup(dec26Key, mathSubject.id, activeMs = 3 * 3_600_000L))
+        f.repo.seedSegment(makeSegment(dec26Key, mathSubject.id, durationMs = 3 * 3_600_000L, startMinute = 540)) // 09:00 local
+        f.repo.seedHabit(
+            Habit(
+                id = "habit-1",
+                title = "Anki Review",
+                colorSlotIndex = 3,
+                dailyTargetCount = 1,
+                sortOrder = 0,
+                createdAtUtcMs = 1_000L,
+                updatedAtUtcMs = 1_000L,
+            ),
+        )
+        f.repo.seedHabitLog(
+            HabitLog(
+                habitId = "habit-1",
+                studyDayKey = dec26Key,
+                completedCount = 1,
+                updatedAtUtcMs = dec26TenAmUtcMs,
+            ),
+        )
+
+        f.viewModel.uiState.test {
+            var state = awaitUntil { it.isLoaded }
+            assertThat(state.viewMode).isEqualTo(InsightsViewMode.OVERVIEW)
+            assertThat(state.chronicleMode).isEqualTo(ChronicleMetricMode.STUDY)
+            assertThat(state.chronicleYearMonth).isEqualTo(YearMonth.of(2026, 12))
+
+            // Switch Overview -> Chronicle (Study mode)
+            f.viewModel.selectViewMode(InsightsViewMode.CHRONICLE)
+            state = awaitUntil { it.viewMode == InsightsViewMode.CHRONICLE }
+            val studyReport = state.chronicleReport!!
+            assertThat(studyReport.mode).isEqualTo(ChronicleMetricMode.STUDY)
+            assertThat(studyReport.year).isEqualTo(2026)
+            assertThat(studyReport.month).isEqualTo(12)
+            assertThat(studyReport.days).hasSize(31)
+            assertThat(studyReport.loggedDaysCount).isEqualTo(1)
+            assertThat(studyReport.primaryAverageLabel).isEqualTo("Avg start")
+            assertThat(studyReport.primaryAverageValue).isEqualTo("09:00")
+            val dec26Row = studyReport.days[25]
+            assertThat(dec26Row.dayKey).isEqualTo(dec26Key)
+            assertThat(dec26Row.studyDurationMs).isEqualTo(3 * 3_600_000L)
+            assertThat(dec26Row.completedHabitsCount).isEqualTo(1)
+            assertThat(dec26Row.habitCompletedColorSlots).containsExactly(3)
+            assertThat(formatChronicleDayContextSummary(dec26Row)).isEqualTo("Studied 3h · 1/1 habits")
+
+            // Switch Study -> Sleep mode
+            f.viewModel.selectChronicleMode(ChronicleMetricMode.SLEEP)
+            state = awaitUntil { it.chronicleMode == ChronicleMetricMode.SLEEP }
+            val sleepReport = state.chronicleReport!!
+            assertThat(sleepReport.mode).isEqualTo(ChronicleMetricMode.SLEEP)
+            assertThat(sleepReport.primaryAverageLabel).isEqualTo("Avg bedtime")
+            assertThat(sleepReport.secondaryAverageLabel).isEqualTo("Avg wake")
+            assertThat(sleepReport.loggedDaysCount).isEqualTo(0)
+
+            // Switch back Chronicle -> Overview
+            f.viewModel.selectViewMode(InsightsViewMode.OVERVIEW)
+            state = awaitUntil { it.viewMode == InsightsViewMode.OVERVIEW }
+            assertThat(state.viewMode).isEqualTo(InsightsViewMode.OVERVIEW)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun chronicleMonthNavigation_previousNextJumpToCurrentAndFutureClamp() = runTest(testDispatcher) {
+        val f = createFixture()
+        f.repo.seedRollup(makeRollup(dec26Key, mathSubject.id, activeMs = 2 * 3_600_000L))
+        f.repo.seedRollup(makeRollup(nov10Key, chemSubject.id, activeMs = 5 * 3_600_000L))
+        f.viewModel.selectViewMode(InsightsViewMode.CHRONICLE)
+
+        f.viewModel.uiState.test {
+            var state = awaitUntil { it.isLoaded && it.viewMode == InsightsViewMode.CHRONICLE }
+            assertThat(state.chronicleYearMonth).isEqualTo(YearMonth.of(2026, 12))
+            assertThat(state.canNavigateNextChronicleMonth).isFalse()
+
+            // Stepping forward on current month clamps cleanly
+            f.viewModel.nextChronicleMonth()
+
+            // Step back to November 2026 (30 days)
+            f.viewModel.previousChronicleMonth()
+            state = awaitUntil { it.chronicleYearMonth == YearMonth.of(2026, 11) }
+            assertThat(state.canNavigateNextChronicleMonth).isTrue()
+            val novReport = checkNotNull(state.chronicleReport)
+            assertThat(novReport.days).hasSize(30)
+            assertThat(novReport.loggedDaysCount).isEqualTo(1)
+            assertThat(novReport.days[9].studyDurationMs).isEqualTo(5 * 3_600_000L)
+
+            // Step back again to October 2026 (31 days, 0 logged)
+            f.viewModel.previousChronicleMonth()
+            state = awaitUntil { it.chronicleYearMonth == YearMonth.of(2026, 10) }
+            val octReport = checkNotNull(state.chronicleReport)
+            assertThat(octReport.days).hasSize(31)
+            assertThat(octReport.loggedDaysCount).isEqualTo(0)
+
+            // Step forward to November 2026
+            f.viewModel.nextChronicleMonth()
+            state = awaitUntil { it.chronicleYearMonth == YearMonth.of(2026, 11) }
+            assertThat(state.canNavigateNextChronicleMonth).isTrue()
+
+            // Jump back to current month (December 2026)
+            f.viewModel.jumpToCurrentChronicleMonth()
+            state = awaitUntil { it.chronicleYearMonth == YearMonth.of(2026, 12) }
+            assertThat(state.canNavigateNextChronicleMonth).isFalse()
+            assertThat(checkNotNull(state.chronicleReport).days[25].studyDurationMs).isEqualTo(2 * 3_600_000L)
+
+            // Rapid consecutive taps without awaiting intermediate uiState emissions must not drop steps
+            f.viewModel.previousChronicleMonth()
+            f.viewModel.previousChronicleMonth()
+            f.viewModel.previousChronicleMonth()
+            state = awaitUntil { it.chronicleYearMonth == YearMonth.of(2026, 9) }
+            assertThat(state.canNavigateNextChronicleMonth).isTrue()
+            f.viewModel.nextChronicleMonth()
+            f.viewModel.nextChronicleMonth()
+            state = awaitUntil { it.chronicleYearMonth == YearMonth.of(2026, 11) }
+            assertThat(state.canNavigateNextChronicleMonth).isTrue()
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun chronicleSaveAndDeleteDayCheckIn_updatesReportBedtimeAverageAndNoteReactively() = runTest(testDispatcher) {
+        val f = createFixture()
+        f.viewModel.selectViewMode(InsightsViewMode.CHRONICLE)
+        f.viewModel.selectChronicleMode(ChronicleMetricMode.SLEEP)
+
+        f.viewModel.uiState.test {
+            var state = awaitUntil {
+                it.isLoaded &&
+                    it.viewMode == InsightsViewMode.CHRONICLE &&
+                    it.chronicleMode == ChronicleMetricMode.SLEEP
+            }
+            val initialReport = checkNotNull(state.chronicleReport)
+            assertThat(initialReport.loggedDaysCount).isEqualTo(0)
+            assertThat(initialReport.primaryAverageValue).isEqualTo("—")
+
+            // Save Dec 25: bedtime 23:30 (1410), wake 07:30 (450), 8.0h sleep, note
+            f.viewModel.saveChronicleDayCheckIn(
+                dayKey = dec25Key,
+                energyLevel = 4,
+                sleepHoursTenths = 80,
+                bedtimeMinutes = 23 * 60 + 30,
+                wakeTimeMinutes = 7 * 60 + 30,
+                note = "Deep rest before exam",
+            )
+            state = awaitUntil { it.chronicleCheckInsByDay[dec25Key] != null }
+            val afterDec25 = checkNotNull(state.chronicleReport)
+            assertThat(afterDec25.loggedDaysCount).isEqualTo(1)
+            assertThat(afterDec25.primaryAverageValue).isEqualTo("23:30")
+            assertThat(afterDec25.secondaryAverageValue).isEqualTo("07:30")
+            val dec25Row = afterDec25.days[24]
+            assertThat(dec25Row.bedtimeMinutes).isEqualTo(1410)
+            assertThat(dec25Row.wakeTimeMinutes).isEqualTo(450)
+            assertThat(dec25Row.sleepHoursTenths).isEqualTo(80)
+            assertThat(dec25Row.note).isEqualTo("Deep rest before exam")
+
+            // Save Dec 26: bedtime 00:30 (30), wake 08:30 (510) -> circular avg bedtime = 00:00, avg wake = 08:00!
+            f.viewModel.saveChronicleDayCheckIn(
+                dayKey = dec26Key,
+                energyLevel = 5,
+                sleepHoursTenths = 80,
+                bedtimeMinutes = 30,
+                wakeTimeMinutes = 8 * 60 + 30,
+                note = "Finished chapter 9",
+            )
+            state = awaitUntil { it.chronicleCheckInsByDay[dec26Key] != null }
+            val afterDec26 = checkNotNull(state.chronicleReport)
+            assertThat(afterDec26.loggedDaysCount).isEqualTo(2)
+            assertThat(afterDec26.primaryAverageValue).isEqualTo("00:00")
+            assertThat(afterDec26.secondaryAverageValue).isEqualTo("08:00")
+            assertThat(afterDec26.days[25].note).isEqualTo("Finished chapter 9")
+
+            // Deleting Dec 25 check-in updates report reactively
+            f.viewModel.deleteChronicleDayCheckIn(dec25Key)
+            state = awaitUntil { it.chronicleCheckInsByDay[dec25Key] == null }
+            val afterDelete = checkNotNull(state.chronicleReport)
+            assertThat(afterDelete.loggedDaysCount).isEqualTo(1)
+            assertThat(afterDelete.primaryAverageValue).isEqualTo("00:30")
+            assertThat(afterDelete.days[24].note).isNull()
+
+            // Hit-testing helper sanity check
+            assertThat(hitTestChronicleRowIndex(tapY = 10f, headerPx = 22f, rowPx = 23f, rowCount = 31)).isEqualTo(-1)
+            assertThat(hitTestChronicleRowIndex(tapY = 25f, headerPx = 22f, rowPx = 23f, rowCount = 31)).isEqualTo(0)
+            assertThat(hitTestChronicleRowIndex(tapY = 22f + 25f * 23f + 5f, headerPx = 22f, rowPx = 23f, rowCount = 31)).isEqualTo(25)
+            assertThat(hitTestChronicleRowIndex(tapY = 22f + 31f * 23f + 1f, headerPx = 22f, rowPx = 23f, rowCount = 31)).isEqualTo(-1)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     private suspend fun app.cash.turbine.ReceiveTurbine<InsightsUiState>.awaitUntil(
         predicate: (InsightsUiState) -> Boolean,
     ): InsightsUiState {
@@ -765,6 +961,16 @@ class InsightsViewModelTest {
         private val dDayGoalsFlow = MutableStateFlow<List<DDayGoal>>(emptyList())
         private val checkInsFlow = MutableStateFlow<List<DailyCheckIn>>(emptyList())
         private val sessionsFlow = MutableStateFlow<List<StudySession>>(emptyList())
+        private val habitsFlow = MutableStateFlow<List<Habit>>(emptyList())
+        private val habitLogsFlow = MutableStateFlow<List<HabitLog>>(emptyList())
+
+        fun seedHabit(habit: Habit) {
+            habitsFlow.update { it + habit }
+        }
+
+        fun seedHabitLog(log: HabitLog) {
+            habitLogsFlow.update { it + log }
+        }
 
         fun seedRollup(rollup: DailySubjectRollup) {
             rollupsFlow.update { it + rollup }
@@ -1003,10 +1209,14 @@ class InsightsViewModelTest {
         override suspend fun setAutoBackupFrequencyDays(days: Int) = Unit
         override suspend fun setLastAutoBackupUtcMs(utcMs: Long) = Unit
         override suspend fun setLastStudiedSubjectId(subjectId: String?) = Unit
-        override fun observeActiveHabits(): Flow<List<Habit>> = flowOf(emptyList())
-        override fun observeArchivedHabits(): Flow<List<Habit>> = flowOf(emptyList())
-        override fun observeHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<HabitLog>> = flowOf(emptyList())
-        override suspend fun getHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<HabitLog> = emptyList()
+        override fun observeActiveHabits(): Flow<List<Habit>> =
+            habitsFlow.map { list -> list.filter { !it.isArchived && it.deletedAtUtcMs == null } }
+        override fun observeArchivedHabits(): Flow<List<Habit>> =
+            habitsFlow.map { list -> list.filter { it.isArchived && it.deletedAtUtcMs == null } }
+        override fun observeHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<HabitLog>> =
+            habitLogsFlow.map { list -> list.filter { it.studyDayKey.value in startKey.value..endKey.value } }
+        override suspend fun getHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): List<HabitLog> =
+            habitLogsFlow.value.filter { it.studyDayKey.value in startKey.value..endKey.value }
         override suspend fun upsertHabit(habit: Habit) = Unit
         override suspend fun setHabitArchived(habitId: String, archived: Boolean) = Unit
         override suspend fun deleteHabit(habitId: String) = Unit

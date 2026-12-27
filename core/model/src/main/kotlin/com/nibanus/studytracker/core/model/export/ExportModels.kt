@@ -40,7 +40,7 @@ data class StudyTrackerExportV1(
     val habitLogs: List<HabitLog> = emptyList(),
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION: Int = 3
+        const val CURRENT_SCHEMA_VERSION: Int = 4
         const val APP_NAME: String = "Yet Another Study Tracker (YAST)"
     }
 }
@@ -73,7 +73,7 @@ data class BackupManifestV1(
 ) {
     companion object {
         const val CURRENT_FORMAT_VERSION: Int = 1
-        const val CURRENT_DB_SCHEMA_VERSION: Int = 3
+        const val CURRENT_DB_SCHEMA_VERSION: Int = 4
         const val APP_ID: String = "com.nibanus.studytracker"
         const val DATABASE_ENTRY_NAME: String = "studytracker.sqlite"
         const val LEGACY_DATABASE_ENTRY_NAME: String = "database.sqlite"

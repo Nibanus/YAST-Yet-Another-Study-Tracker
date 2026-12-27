@@ -386,6 +386,8 @@ class TodayViewModelTest {
                 energyLevel = 4,
                 sleepHoursTenths = 75,
                 note = "Well rested",
+                bedtimeMinutes = 23 * 60 + 30,
+                wakeTimeMinutes = 7 * 60,
             )
             runCurrent()
             state = expectMostRecentItem()
@@ -393,8 +395,48 @@ class TodayViewModelTest {
             assertThat(state.todayCheckIn?.energyLevel).isEqualTo(4)
             assertThat(state.todayCheckIn?.sleepHoursTenths).isEqualTo(75)
             assertThat(state.todayCheckIn?.sleepHours).isEqualTo(7.5)
+            assertThat(state.todayCheckIn?.bedtimeMinutes).isEqualTo(23 * 60 + 30)
+            assertThat(state.todayCheckIn?.wakeTimeMinutes).isEqualTo(7 * 60)
             assertThat(state.todayCheckIn?.note).isEqualTo("Well rested")
             assertThat(formatDailyCheckInPillText(state.todayCheckIn)).isEqualTo("Energy 4/5 · 7.5h")
+
+            // Saving bedtime-only must NOT delete the check-in
+            f.viewModel.saveDailyCheckIn(
+                energyLevel = null,
+                sleepHoursTenths = null,
+                note = null,
+                bedtimeMinutes = 90,
+                wakeTimeMinutes = null,
+            )
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.todayCheckIn).isNotNull()
+            assertThat(state.todayCheckIn?.bedtimeMinutes).isEqualTo(90)
+            assertThat(state.todayCheckIn?.energyLevel).isNull()
+
+            // Saving all 5 fields null deletes the check-in cleanly
+            f.viewModel.saveDailyCheckIn(
+                energyLevel = null,
+                sleepHoursTenths = null,
+                note = null,
+                bedtimeMinutes = null,
+                wakeTimeMinutes = null,
+            )
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.todayCheckIn).isNull()
+
+            // Re-save wake-only and verify explicit deleteDailyCheckIn() clears it
+            f.viewModel.saveDailyCheckIn(
+                energyLevel = null,
+                sleepHoursTenths = null,
+                note = null,
+                bedtimeMinutes = null,
+                wakeTimeMinutes = 450,
+            )
+            runCurrent()
+            state = expectMostRecentItem()
+            assertThat(state.todayCheckIn?.wakeTimeMinutes).isEqualTo(450)
 
             f.viewModel.deleteDailyCheckIn()
             runCurrent()

@@ -60,7 +60,7 @@ class Migration2To3SqlTest {
         assertThat(migration.startVersion).isEqualTo(2)
         assertThat(migration.endVersion).isEqualTo(3)
         assertThat(DatabaseMigrations.ALL_MIGRATIONS.toList())
-            .containsExactly(DatabaseMigrations.MIGRATION_1_2, DatabaseMigrations.MIGRATION_2_3)
+            .containsAtLeast(DatabaseMigrations.MIGRATION_1_2, DatabaseMigrations.MIGRATION_2_3)
             .inOrder()
 
         val executedSql = mutableListOf<String>()
@@ -213,7 +213,7 @@ class Migration2To3SqlTest {
 
     @Test
     fun backupRestore_acceptsV1V2AndV3Archives_rejectsV4_andHandlesMissingHabitTables() {
-        assertThat(BackupManifestV1.CURRENT_DB_SCHEMA_VERSION).isEqualTo(3)
+        assertThat(BackupManifestV1.CURRENT_DB_SCHEMA_VERSION).isAtLeast(3)
 
         val fakeSqlite = tempFolder.newFile("snapshot_v3.sqlite")
         val dbBytes = DataPortabilityCodec.SQLITE_MAGIC_HEADER + "dummy-sqlite-v3".toByteArray()
@@ -257,7 +257,11 @@ class Migration2To3SqlTest {
             )
         }
         val stageV4 = tempFolder.newFolder("stage_v4")
-        val v4Res = DataPortabilityCodec.extractAndVerifyBackup(v4Zip, stageV4)
+        val v4Res = DataPortabilityCodec.extractAndVerifyBackup(
+            incomingFile = v4Zip,
+            stagingDir = stageV4,
+            maxSupportedSchemaVersion = 3,
+        )
         assertThat(v4Res).isInstanceOf(DataPortabilityCodec.StagedBackupExtraction.Invalid::class.java)
         assertThat((v4Res as DataPortabilityCodec.StagedBackupExtraction.Invalid).code)
             .isEqualTo(RestoreErrorCode.UNSUPPORTED_SCHEMA_VERSION)

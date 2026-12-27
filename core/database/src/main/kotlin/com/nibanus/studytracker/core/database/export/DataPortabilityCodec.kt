@@ -89,7 +89,7 @@ object DataPortabilityCodec {
         "study_day_key,date_iso,weekday,subject_name,active_seconds,paused_seconds,session_count,pause_count,deep_work_25m_seconds,deep_work_45m_seconds,longest_uninterrupted_seconds,energy_level,sleep_hours"
 
     const val DAILY_CHECKINS_CSV_HEADER: String =
-        "study_day_key,date_iso,energy_level,sleep_hours,note"
+        "study_day_key,date_iso,energy_level,sleep_hours,note,bedtime_hhmm,wake_time_hhmm"
 
     const val MAX_MANIFEST_BYTES: Int = 256 * 1024
     const val MAX_STAGED_DB_BYTES: Long = 512L * 1024L * 1024L
@@ -231,7 +231,7 @@ object DataPortabilityCodec {
             val subjectName = subjectsById[r.subjectId]?.name ?: r.subjectId
             val checkIn = checkInsByDay[r.studyDayKey]
             val energyStr = checkIn?.energyLevel?.toString().orEmpty()
-            val sleepStr = checkIn?.sleepHoursTenths
+            val sleepStr = checkIn?.effectiveSleepHoursTenths
                 ?.let { String.format(Locale.US, "%.1f", it / 10.0) }
                 .orEmpty()
             val row = formatCsvRow(
@@ -274,8 +274,14 @@ object DataPortabilityCodec {
 
         var rows = 0
         for (checkIn in checkIns) {
-            val sleepStr = checkIn.sleepHoursTenths
+            val sleepStr = checkIn.effectiveSleepHoursTenths
                 ?.let { String.format(Locale.US, "%.1f", it / 10.0) }
+                .orEmpty()
+            val bedtimeStr = checkIn.bedtimeMinutes
+                ?.let(DailyCheckIn::formatClockMinutes)
+                .orEmpty()
+            val wakeTimeStr = checkIn.wakeTimeMinutes
+                ?.let(DailyCheckIn::formatClockMinutes)
                 .orEmpty()
             val row = formatCsvRow(
                 listOf(
@@ -284,6 +290,8 @@ object DataPortabilityCodec {
                     checkIn.energyLevel?.toString().orEmpty(),
                     sleepStr,
                     checkIn.note.orEmpty(),
+                    bedtimeStr,
+                    wakeTimeStr,
                 ),
             )
             writer.write(row)

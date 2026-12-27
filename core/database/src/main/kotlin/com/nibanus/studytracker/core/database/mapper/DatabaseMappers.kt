@@ -425,6 +425,14 @@ fun DailyCheckInEntity.toModel(): DailyCheckIn = DailyCheckIn(
     sleepHoursTenths = sleepHoursTenths,
     note = note,
     updatedAtUtcMs = updatedAtMs,
+    bedtimeMinutes = bedtimeMinutes?.coerceIn(
+        DailyCheckIn.MIN_CLOCK_MINUTE,
+        DailyCheckIn.MAX_CLOCK_MINUTE,
+    ),
+    wakeTimeMinutes = wakeTimeMinutes?.coerceIn(
+        DailyCheckIn.MIN_CLOCK_MINUTE,
+        DailyCheckIn.MAX_CLOCK_MINUTE,
+    ),
 )
 
 fun DailyCheckIn.toEntity(): DailyCheckInEntity = DailyCheckInEntity(
@@ -433,6 +441,14 @@ fun DailyCheckIn.toEntity(): DailyCheckInEntity = DailyCheckInEntity(
     sleepHoursTenths = sleepHoursTenths?.coerceIn(DailyCheckIn.MIN_SLEEP_TENTHS, DailyCheckIn.MAX_SLEEP_TENTHS),
     note = note?.trim()?.takeIf { it.isNotEmpty() },
     updatedAtMs = updatedAtUtcMs,
+    bedtimeMinutes = bedtimeMinutes?.coerceIn(
+        DailyCheckIn.MIN_CLOCK_MINUTE,
+        DailyCheckIn.MAX_CLOCK_MINUTE,
+    ),
+    wakeTimeMinutes = wakeTimeMinutes?.coerceIn(
+        DailyCheckIn.MIN_CLOCK_MINUTE,
+        DailyCheckIn.MAX_CLOCK_MINUTE,
+    ),
 )
 
 fun CustomSoundEntity.toModel(): CustomSound = CustomSound(

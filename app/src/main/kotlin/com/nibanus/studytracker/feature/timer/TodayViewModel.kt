@@ -605,6 +605,8 @@ class TodayViewModel private constructor(
         energyLevel: Int?,
         sleepHoursTenths: Int?,
         note: String?,
+        bedtimeMinutes: Int? = null,
+        wakeTimeMinutes: Int? = null,
     ) {
         viewModelScope.launch {
             val todayKey = resolveCurrentTodayKey()
@@ -616,9 +618,22 @@ class TodayViewModel private constructor(
                 DailyCheckIn.MIN_SLEEP_TENTHS,
                 DailyCheckIn.MAX_SLEEP_TENTHS,
             )
+            val cleanedBedtime = bedtimeMinutes?.coerceIn(
+                DailyCheckIn.MIN_CLOCK_MINUTE,
+                DailyCheckIn.MAX_CLOCK_MINUTE,
+            )
+            val cleanedWakeTime = wakeTimeMinutes?.coerceIn(
+                DailyCheckIn.MIN_CLOCK_MINUTE,
+                DailyCheckIn.MAX_CLOCK_MINUTE,
+            )
             val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }?.take(160)
 
-            if (cleanedEnergy == null && cleanedSleep == null && cleanedNote == null) {
+            if (cleanedEnergy == null &&
+                cleanedSleep == null &&
+                cleanedBedtime == null &&
+                cleanedWakeTime == null &&
+                cleanedNote == null
+            ) {
                 repository.deleteDailyCheckIn(todayKey)
             } else {
                 repository.upsertDailyCheckIn(
@@ -628,6 +643,8 @@ class TodayViewModel private constructor(
                         sleepHoursTenths = cleanedSleep,
                         note = cleanedNote,
                         updatedAtUtcMs = clock.currentWallUtcMs(),
+                        bedtimeMinutes = cleanedBedtime,
+                        wakeTimeMinutes = cleanedWakeTime,
                     ),
                 )
             }

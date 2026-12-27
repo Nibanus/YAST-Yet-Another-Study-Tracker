@@ -17,6 +17,7 @@ import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.analytics.AnalyticsCalculator
 import com.nibanus.studytracker.core.model.analytics.AnalyticsDateRange
 import com.nibanus.studytracker.core.model.analytics.AnalyticsPeriod
+import com.nibanus.studytracker.core.model.analytics.ChronicleMetricMode
 import com.nibanus.studytracker.core.model.analytics.ContextCorrelationCalculator
 import com.nibanus.studytracker.core.model.analytics.ContextCorrelationSummary
 import com.nibanus.studytracker.core.model.analytics.ContributionHeatmap
@@ -24,9 +25,13 @@ import com.nibanus.studytracker.core.model.analytics.DDayPaceReadout
 import com.nibanus.studytracker.core.model.analytics.FocusQualityMetrics
 import com.nibanus.studytracker.core.model.analytics.HeatmapMode
 import com.nibanus.studytracker.core.model.analytics.MomentumMetrics
+import com.nibanus.studytracker.core.model.analytics.MonthlyChronicleCalculator
+import com.nibanus.studytracker.core.model.analytics.MonthlyChronicleReport
 import com.nibanus.studytracker.core.model.analytics.PeriodBreakdown
 import com.nibanus.studytracker.core.model.analytics.SessionMosaicCalculator
 import com.nibanus.studytracker.core.model.analytics.SessionMosaicTile
+import com.nibanus.studytracker.core.model.habit.Habit
+import com.nibanus.studytracker.core.model.habit.HabitLog
 import com.nibanus.studytracker.core.timer.MonotonicClock
 import com.nibanus.studytracker.data.StudyTrackerRepository
 import com.nibanus.studytracker.data.observeCurrentStudyDayKey
@@ -49,6 +54,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 private const val HEATMAP_WINDOW_DAYS: Long = 112L // 16 weeks * 7 days
 private const val MOMENTUM_MIN_HISTORY_DAYS: Long = 120L
@@ -61,6 +67,14 @@ private val RANGE_SHORT_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
 private val MONTH_YEAR_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
+
+/**
+ * Top-level view mode inside the Insights tab (`Overview` analytics hub vs `Chronicle` 1..31 ledger).
+ */
+enum class InsightsViewMode {
+    OVERVIEW,
+    CHRONICLE,
+}
 
 /**
  * Lightweight chip descriptor for the horizontal Subject Filter strip in Insights.
@@ -81,6 +95,7 @@ data class InsightsFilterSubject(
 data class InsightsUiState(
     val todayKey: StudyDayKey,
     val anchorDayKey: StudyDayKey = todayKey,
+    val viewMode: InsightsViewMode = InsightsViewMode.OVERVIEW,
     val selectedPeriod: AnalyticsPeriod = AnalyticsPeriod.WEEK,
     val rangeLabel: String = "",
     val canNavigateNext: Boolean = false,
@@ -104,6 +119,12 @@ data class InsightsUiState(
     val dDayPaceReadouts: List<DDayPaceReadout> = emptyList(),
     val subjectNameById: Map<String, String> = emptyMap(),
     val subjectColorSlotById: Map<String, Int> = emptyMap(),
+    val chronicleMode: ChronicleMetricMode = ChronicleMetricMode.STUDY,
+    val chronicleYearMonth: YearMonth = YearMonth.of(todayKey.year, todayKey.month),
+    val chronicleMonthLabel: String = "",
+    val canNavigateNextChronicleMonth: Boolean = false,
+    val chronicleReport: MonthlyChronicleReport? = null,
+    val chronicleCheckInsByDay: Map<StudyDayKey, DailyCheckIn> = emptyMap(),
     val isLoaded: Boolean = false,
 ) {
     val isViewingCurrentPeriod: Boolean
@@ -116,11 +137,27 @@ data class InsightsUiState(
         get() = (heatmap?.activeDaysCount ?: 0) > 0 || hasAnyStudyInPeriod
 }
 
-private data class InsightsControls(
+private data class OverviewControls(
     val selectedPeriod: AnalyticsPeriod,
     val anchorOverride: StudyDayKey?,
     val selectedSubjectId: String?,
     val heatmapMode: HeatmapMode,
+)
+
+private data class ChronicleControls(
+    val viewMode: InsightsViewMode,
+    val chronicleMode: ChronicleMetricMode,
+    val chronicleMonthOverride: YearMonth?,
+)
+
+private data class InsightsControls(
+    val viewMode: InsightsViewMode,
+    val selectedPeriod: AnalyticsPeriod,
+    val anchorOverride: StudyDayKey?,
+    val selectedSubjectId: String?,
+    val heatmapMode: HeatmapMode,
+    val chronicleMode: ChronicleMetricMode,
+    val chronicleMonthOverride: YearMonth?,
 )
 
 private data class InsightsQueryWindow(
@@ -130,7 +167,12 @@ private data class InsightsQueryWindow(
     val priorRange: AnalyticsDateRange,
     val heatmapStartKey: StudyDayKey,
     val historyStartKey: StudyDayKey,
+    val historyEndKey: StudyDayKey,
+    val segmentStartKey: StudyDayKey,
     val segmentEndKey: StudyDayKey,
+    val effectiveChronicleYearMonth: YearMonth,
+    val chronicleStartKey: StudyDayKey,
+    val chronicleEndKey: StudyDayKey,
     val controls: InsightsControls,
     val preferences: UserPreferences,
     val activeGoals: List<DDayGoal>,
@@ -148,6 +190,8 @@ private data class InsightsContextData(
     val dailyCheckIns: List<DailyCheckIn>,
     val sessionsInRange: List<StudySession>,
     val recentSessions: List<StudySession>,
+    val activeHabits: List<Habit>,
+    val chronicleHabitLogs: List<HabitLog>,
 )
 
 private data class InsightsObservedData(
@@ -160,6 +204,8 @@ private data class InsightsObservedData(
     val dailyCheckIns: List<DailyCheckIn>,
     val sessionsInRange: List<StudySession>,
     val recentSessions: List<StudySession>,
+    val activeHabits: List<Habit>,
+    val chronicleHabitLogs: List<HabitLog>,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -180,24 +226,54 @@ class InsightsViewModel(
         computationDispatcher = Dispatchers.Default,
     )
 
+    private val viewModeState = MutableStateFlow(InsightsViewMode.OVERVIEW)
     private val selectedPeriodState = MutableStateFlow(AnalyticsPeriod.WEEK)
     private val anchorOverrideState = MutableStateFlow<StudyDayKey?>(null)
     private val selectedSubjectIdState = MutableStateFlow<String?>(null)
     private val heatmapModeState = MutableStateFlow(HeatmapMode.GOAL_RELATIVE)
+    private val chronicleModeState = MutableStateFlow(ChronicleMetricMode.STUDY)
+    private val chronicleMonthOverrideState = MutableStateFlow<YearMonth?>(null)
 
     private val todayKeyFlow = observeCurrentStudyDayKey(repository.preferences, clock)
 
-    private val controlsFlow = combine(
+    private val overviewControlsFlow = combine(
         selectedPeriodState,
         anchorOverrideState,
         selectedSubjectIdState,
         heatmapModeState,
     ) { period, anchorOverride, subjectId, heatmapMode ->
-        InsightsControls(
+        OverviewControls(
             selectedPeriod = period,
             anchorOverride = anchorOverride,
             selectedSubjectId = subjectId,
             heatmapMode = heatmapMode,
+        )
+    }
+
+    private val chronicleControlsFlow = combine(
+        viewModeState,
+        chronicleModeState,
+        chronicleMonthOverrideState,
+    ) { viewMode, chronicleMode, chronicleMonthOverride ->
+        ChronicleControls(
+            viewMode = viewMode,
+            chronicleMode = chronicleMode,
+            chronicleMonthOverride = chronicleMonthOverride,
+        )
+    }
+
+    private val controlsFlow = combine(
+        overviewControlsFlow,
+        chronicleControlsFlow,
+    ) { overview, chronicle ->
+        InsightsControls(
+            viewMode = chronicle.viewMode,
+            selectedPeriod = overview.selectedPeriod,
+            anchorOverride = overview.anchorOverride,
+            selectedSubjectId = overview.selectedSubjectId,
+            heatmapMode = overview.heatmapMode,
+            chronicleMode = chronicle.chronicleMode,
+            chronicleMonthOverride = chronicle.chronicleMonthOverride,
         )
     }
 
@@ -216,11 +292,19 @@ class InsightsViewModel(
         val momentumFloorKey = todayKey.minusDays(MOMENTUM_MIN_HISTORY_DAYS)
         val periodSmaLookbackKey = activeRange.startDayKey.minusDays(35L)
 
+        val currentChronicleYm = YearMonth.of(todayKey.year, todayKey.month)
+        val effectiveChronicleYm = controls.chronicleMonthOverride
+            ?.let { if (it > currentChronicleYm) currentChronicleYm else it }
+            ?: currentChronicleYm
+        val chronicleStartKey = StudyDayKey.fromLocalDate(effectiveChronicleYm.atDay(1))
+        val chronicleEndKey = StudyDayKey.fromLocalDate(effectiveChronicleYm.atEndOfMonth())
+
         var historyStartKey = minOf(
             priorRange.startDayKey,
             heatmapStartKey,
             momentumFloorKey,
             periodSmaLookbackKey,
+            chronicleStartKey,
         )
         for (goal in activeGoals) {
             val targetHours = goal.targetTotalHours
@@ -228,7 +312,17 @@ class InsightsViewModel(
                 historyStartKey = goal.startDayKey
             }
         }
-        val segmentEndKey = minOf(activeRange.endDayKey, todayKey)
+        val historyEndKey = maxOf(todayKey, chronicleEndKey)
+
+        val segmentStartKey: StudyDayKey
+        val segmentEndKey: StudyDayKey
+        if (controls.viewMode == InsightsViewMode.CHRONICLE) {
+            segmentStartKey = chronicleStartKey
+            segmentEndKey = minOf(chronicleEndKey, todayKey)
+        } else {
+            segmentStartKey = activeRange.startDayKey
+            segmentEndKey = minOf(activeRange.endDayKey, todayKey)
+        }
 
         InsightsQueryWindow(
             todayKey = todayKey,
@@ -237,7 +331,12 @@ class InsightsViewModel(
             priorRange = priorRange,
             heatmapStartKey = heatmapStartKey,
             historyStartKey = historyStartKey,
+            historyEndKey = historyEndKey,
+            segmentStartKey = segmentStartKey,
             segmentEndKey = segmentEndKey,
+            effectiveChronicleYearMonth = effectiveChronicleYm,
+            chronicleStartKey = chronicleStartKey,
+            chronicleEndKey = chronicleEndKey,
             controls = controls,
             preferences = prefs,
             activeGoals = activeGoals,
@@ -247,11 +346,11 @@ class InsightsViewModel(
     private val observedDataFlow = queryWindowFlow.flatMapLatest { window ->
         val rollupsFlow = repository.observeDailyRollupsInRange(
             startKey = window.historyStartKey,
-            endKey = window.todayKey,
+            endKey = window.historyEndKey,
         )
-        val segmentsFlow = if (window.activeRange.startDayKey <= window.segmentEndKey) {
+        val segmentsFlow = if (window.segmentStartKey <= window.segmentEndKey) {
             repository.observeActiveSegmentsInRange(
-                startKey = window.activeRange.startDayKey,
+                startKey = window.segmentStartKey,
                 endKey = window.segmentEndKey,
             )
         } else {
@@ -267,12 +366,12 @@ class InsightsViewModel(
         }
         val restDaysFlow = repository.observeRestDaysInRange(
             startKey = window.historyStartKey,
-            endKey = window.todayKey,
+            endKey = window.historyEndKey,
         )
         val subjectsFlow = repository.observeAllSubjects()
         val dailyCheckInsFlow = repository.observeDailyCheckInsInRange(
             startKey = window.historyStartKey,
-            endKey = window.todayKey,
+            endKey = window.historyEndKey,
         )
         val sessionsInRangeFlow = repository.observeSessionsInRange(
             startKey = window.historyStartKey,
@@ -280,6 +379,11 @@ class InsightsViewModel(
         )
         val recentSessionsFlow = repository.observeRecentSessions(
             limit = SessionMosaicCalculator.DEFAULT_MAX_TILES,
+        )
+        val activeHabitsFlow = repository.observeActiveHabits()
+        val chronicleHabitLogsFlow = repository.observeHabitLogsInRange(
+            startKey = window.chronicleStartKey,
+            endKey = window.chronicleEndKey,
         )
 
         val coreFlow = combine(
@@ -302,11 +406,15 @@ class InsightsViewModel(
             dailyCheckInsFlow,
             sessionsInRangeFlow,
             recentSessionsFlow,
-        ) { checkIns, sessionsInRange, recentSessions ->
+            activeHabitsFlow,
+            chronicleHabitLogsFlow,
+        ) { checkIns, sessionsInRange, recentSessions, activeHabits, habitLogs ->
             InsightsContextData(
                 dailyCheckIns = checkIns,
                 sessionsInRange = sessionsInRange,
                 recentSessions = recentSessions,
+                activeHabits = activeHabits,
+                chronicleHabitLogs = habitLogs,
             )
         }
 
@@ -321,6 +429,8 @@ class InsightsViewModel(
                 dailyCheckIns = ctx.dailyCheckIns,
                 sessionsInRange = ctx.sessionsInRange,
                 recentSessions = ctx.recentSessions,
+                activeHabits = ctx.activeHabits,
+                chronicleHabitLogs = ctx.chronicleHabitLogs,
             )
         }
     }
@@ -333,6 +443,96 @@ class InsightsViewModel(
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = initialUiState(),
         )
+
+    fun selectViewMode(mode: InsightsViewMode) {
+        viewModeState.value = mode
+    }
+
+    fun selectChronicleMode(mode: ChronicleMetricMode) {
+        chronicleModeState.value = mode
+    }
+
+    fun previousChronicleMonth() {
+        val todayYm = currentTodayYearMonth()
+        chronicleMonthOverrideState.update { currentOverride ->
+            val baseYm = currentOverride?.let { if (it > todayYm) todayYm else it } ?: todayYm
+            baseYm.minusMonths(1)
+        }
+    }
+
+    fun nextChronicleMonth() {
+        val todayYm = currentTodayYearMonth()
+        chronicleMonthOverrideState.update { currentOverride ->
+            val baseYm = currentOverride?.let { if (it > todayYm) todayYm else it } ?: todayYm
+            val nextYm = baseYm.plusMonths(1)
+            if (nextYm >= todayYm) null else nextYm
+        }
+    }
+
+    private fun currentTodayYearMonth(): YearMonth {
+        val today = uiState.value.todayKey
+        return YearMonth.of(today.year, today.month)
+    }
+
+    fun jumpToCurrentChronicleMonth() {
+        chronicleMonthOverrideState.value = null
+    }
+
+    fun saveChronicleDayCheckIn(
+        dayKey: StudyDayKey,
+        energyLevel: Int?,
+        sleepHoursTenths: Int?,
+        bedtimeMinutes: Int?,
+        wakeTimeMinutes: Int?,
+        note: String?,
+    ) {
+        viewModelScope.launch {
+            val cleanedEnergy = energyLevel?.coerceIn(
+                DailyCheckIn.MIN_ENERGY_LEVEL,
+                DailyCheckIn.MAX_ENERGY_LEVEL,
+            )
+            val cleanedSleep = sleepHoursTenths?.coerceIn(
+                DailyCheckIn.MIN_SLEEP_TENTHS,
+                DailyCheckIn.MAX_SLEEP_TENTHS,
+            )
+            val cleanedBedtime = bedtimeMinutes?.coerceIn(
+                DailyCheckIn.MIN_CLOCK_MINUTE,
+                DailyCheckIn.MAX_CLOCK_MINUTE,
+            )
+            val cleanedWakeTime = wakeTimeMinutes?.coerceIn(
+                DailyCheckIn.MIN_CLOCK_MINUTE,
+                DailyCheckIn.MAX_CLOCK_MINUTE,
+            )
+            val cleanedNote = note?.trim()?.takeIf { it.isNotEmpty() }?.take(160)
+
+            if (cleanedEnergy == null &&
+                cleanedSleep == null &&
+                cleanedBedtime == null &&
+                cleanedWakeTime == null &&
+                cleanedNote == null
+            ) {
+                repository.deleteDailyCheckIn(dayKey)
+            } else {
+                repository.upsertDailyCheckIn(
+                    DailyCheckIn(
+                        studyDayKey = dayKey,
+                        energyLevel = cleanedEnergy,
+                        sleepHoursTenths = cleanedSleep,
+                        note = cleanedNote,
+                        updatedAtUtcMs = clock.currentWallUtcMs(),
+                        bedtimeMinutes = cleanedBedtime,
+                        wakeTimeMinutes = cleanedWakeTime,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun deleteChronicleDayCheckIn(dayKey: StudyDayKey) {
+        viewModelScope.launch {
+            repository.deleteDailyCheckIn(dayKey)
+        }
+    }
 
     fun selectPeriod(period: AnalyticsPeriod) {
         selectedPeriodState.value = period
@@ -389,12 +589,18 @@ class InsightsViewModel(
             dayResetMinutes = TimerDefaults.DEFAULT_DAY_RESET_MINUTES,
         )
         val initialRange = AnalyticsCalculator.dateRangeForPeriod(today, AnalyticsPeriod.WEEK)
+        val initialChronicleYm = YearMonth.of(today.year, today.month)
         return InsightsUiState(
             todayKey = today,
             anchorDayKey = today,
+            viewMode = InsightsViewMode.OVERVIEW,
             selectedPeriod = AnalyticsPeriod.WEEK,
             rangeLabel = formatRangeLabel(initialRange, today),
             canNavigateNext = false,
+            chronicleMode = ChronicleMetricMode.STUDY,
+            chronicleYearMonth = initialChronicleYm,
+            chronicleMonthLabel = initialChronicleYm.atDay(1).format(MONTH_YEAR_FORMAT),
+            canNavigateNextChronicleMonth = false,
             isLoaded = false,
         )
     }
@@ -584,9 +790,47 @@ class InsightsViewModel(
                 )
             }
 
+        // Hobonichi-style 1..31 Monthly Chronicle projection
+        val currentChronicleYm = YearMonth.of(todayKey.year, todayKey.month)
+        val chronicleSubjectFilterId = if (controls.chronicleMode == ChronicleMetricMode.STUDY) {
+            activeSubjectFilterId
+        } else {
+            null
+        }
+        val chronicleReport = MonthlyChronicleCalculator.compute(
+            yearMonth = window.effectiveChronicleYearMonth,
+            todayKey = todayKey,
+            mode = controls.chronicleMode,
+            rollups = data.rollups,
+            activeSegments = data.activeSegments,
+            subjectsById = subjectsById,
+            checkIns = data.dailyCheckIns,
+            habits = data.activeHabits,
+            habitLogs = data.chronicleHabitLogs,
+            restDayKeys = restDayKeys,
+            activeGoals = window.activeGoals,
+            dailyGoalMs = effectiveDailyGoalMs,
+            dayResetMinutes = prefs.dayResetMinutes,
+            zoneId = clock.systemZoneId(),
+            subjectFilterId = chronicleSubjectFilterId,
+        )
+        val chronicleCheckInsByDay = buildMap<StudyDayKey, DailyCheckIn> {
+            for (checkIn in data.dailyCheckIns) {
+                if (checkIn.studyDayKey >= window.chronicleStartKey &&
+                    checkIn.studyDayKey <= window.chronicleEndKey
+                ) {
+                    val existing = this[checkIn.studyDayKey]
+                    if (existing == null || checkIn.updatedAtUtcMs >= existing.updatedAtUtcMs) {
+                        put(checkIn.studyDayKey, checkIn)
+                    }
+                }
+            }
+        }
+
         return InsightsUiState(
             todayKey = todayKey,
             anchorDayKey = window.effectiveAnchorKey,
+            viewMode = controls.viewMode,
             selectedPeriod = controls.selectedPeriod,
             rangeLabel = formatRangeLabel(activeRange, todayKey),
             canNavigateNext = activeRange.endDayKey < todayKey,
@@ -609,6 +853,12 @@ class InsightsViewModel(
             dDayPaceReadouts = dDayPaceReadouts,
             subjectNameById = subjectNameById,
             subjectColorSlotById = subjectColorSlotById,
+            chronicleMode = controls.chronicleMode,
+            chronicleYearMonth = window.effectiveChronicleYearMonth,
+            chronicleMonthLabel = window.effectiveChronicleYearMonth.atDay(1).format(MONTH_YEAR_FORMAT),
+            canNavigateNextChronicleMonth = window.effectiveChronicleYearMonth < currentChronicleYm,
+            chronicleReport = chronicleReport,
+            chronicleCheckInsByDay = chronicleCheckInsByDay,
             isLoaded = true,
         )
     }

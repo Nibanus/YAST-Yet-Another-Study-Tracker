@@ -118,6 +118,15 @@ class DataPortabilityFormattingTest {
             sleepHoursTenths = 75,
             note = "Well rested, ready",
             updatedAtUtcMs = 1_798_282_800_000L,
+            bedtimeMinutes = 23 * 60 + 30, // 23:30
+            wakeTimeMinutes = 7 * 60,      // 07:00
+        )
+        val checkInWithoutClockTimes = DailyCheckIn(
+            studyDayKey = StudyDayKey(20261227),
+            energyLevel = 3,
+            sleepHoursTenths = 65,
+            note = null,
+            updatedAtUtcMs = 1_798_369_200_000L,
         )
         val rollup = DailySubjectRollup(
             studyDayKey = StudyDayKey(20261226),
@@ -147,13 +156,17 @@ class DataPortabilityFormattingTest {
         assertThat(dailyText).startsWith(DataPortabilityCodec.DAILY_SUMMARY_CSV_HEADER + "\r\n")
         assertThat(dailyText).contains("20261226,2026-12-26,Saturday,\"Chemistry, \"\"Organic\"\"\",3300,300,1,1,2400,0,2400,4,7.5")
 
-        // Dedicated Daily Check-Ins CSV
+        // Dedicated Daily Check-Ins CSV (including bedtime_hhmm & wake_time_hhmm columns)
         val checkInsOut = ByteArrayOutputStream()
-        val checkInsStats = DataPortabilityCodec.writeDailyCheckInsCsv(listOf(checkIn), checkInsOut)
+        val checkInsStats = DataPortabilityCodec.writeDailyCheckInsCsv(
+            listOf(checkIn, checkInWithoutClockTimes),
+            checkInsOut,
+        )
         val checkInsText = String(checkInsOut.toByteArray(), StandardCharsets.UTF_8)
-        assertThat(checkInsStats.rowCount).isEqualTo(1)
+        assertThat(checkInsStats.rowCount).isEqualTo(2)
         assertThat(checkInsText).startsWith(DataPortabilityCodec.DAILY_CHECKINS_CSV_HEADER + "\r\n")
-        assertThat(checkInsText).contains("20261226,2026-12-26,4,7.5,\"Well rested, ready\"")
+        assertThat(checkInsText).contains("20261226,2026-12-26,4,7.5,\"Well rested, ready\",23:30,07:00\r\n")
+        assertThat(checkInsText).contains("20261227,2026-12-27,3,6.5,,,\r\n")
     }
 
     @Test
@@ -257,6 +270,8 @@ class DataPortabilityFormattingTest {
                     sleepHoursTenths = 80,
                     note = "Sharp morning",
                     updatedAtUtcMs = 1_798_282_800_000L,
+                    bedtimeMinutes = 23 * 60 + 45,
+                    wakeTimeMinutes = 7 * 60 + 45,
                 ),
             ),
             habits = listOf(
@@ -288,7 +303,7 @@ class DataPortabilityFormattingTest {
 
         val decoded = DataPortabilityCodec.readFullJson(ByteArrayInputStream(out.toByteArray()))
         assertThat(decoded).isEqualTo(payload)
-        assertThat(decoded.schemaVersion).isEqualTo(3)
+        assertThat(decoded.schemaVersion).isEqualTo(4)
         assertThat(decoded.appName).isEqualTo("Yet Another Study Tracker (YAST)")
         assertThat(decoded.sessions.single().session.focusFeel).isEqualTo(FocusFeel.STEADY)
         assertThat(decoded.dailyCheckIns).hasSize(1)
@@ -312,9 +327,9 @@ class DataPortabilityFormattingTest {
             exportedAtUtcMs = 1_798_282_800_000L,
         )
 
-        // 1. Valid v3 .motbackup ZIP round-trip (default schemaVersion = 3)
-        assertThat(manifest.schemaVersion).isEqualTo(3)
-        val zipFile = tempFolder.newFile("valid_v3.motbackup")
+        // 1. Valid v4 .motbackup ZIP round-trip (default schemaVersion = 4)
+        assertThat(manifest.schemaVersion).isEqualTo(4)
+        val zipFile = tempFolder.newFile("valid_v4.motbackup")
         FileOutputStream(zipFile).use { out ->
             val stats = DataPortabilityCodec.writeMotBackupZip(fakeSqlite, manifest, out)
             assertThat(stats.rowCount).isEqualTo(42)
@@ -329,8 +344,8 @@ class DataPortabilityFormattingTest {
         assertThat(ready.manifest).isEqualTo(manifest)
         assertThat(ready.stagedSqliteFile.readBytes()).isEqualTo(dbBytes)
 
-        // 1b. Backward-compatible v1 & v2 .motbackup ZIPs are ALSO accepted cleanly!
-        for (legacyVer in listOf(1, 2)) {
+        // 1b. Backward-compatible v1, v2 & v3 .motbackup ZIPs are ALSO accepted cleanly!
+        for (legacyVer in listOf(1, 2, 3)) {
             val legacyManifest = manifest.copy(schemaVersion = legacyVer)
             val legacyZipFile = tempFolder.newFile("legacy_v$legacyVer.motbackup")
             FileOutputStream(legacyZipFile).use { out ->
