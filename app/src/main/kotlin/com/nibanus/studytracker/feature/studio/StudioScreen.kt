@@ -41,6 +41,7 @@ import com.nibanus.studytracker.core.model.TimerFaceId
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.model.theme.StarterThemes
 import com.nibanus.studytracker.core.model.theme.ThemeSpecV1
+import com.nibanus.studytracker.feature.calendar.CalendarImportScreen
 import com.nibanus.studytracker.ui.STUDIO_SIDE_BY_SIDE_BREAKPOINT_DP
 import kotlinx.coroutines.delay
 
@@ -91,6 +92,7 @@ fun StudioScreen(
     var selectedTab by rememberSaveable { mutableStateOf(StudioEditorTab.THEMES) }
     var activeSheet by rememberSaveable { mutableStateOf(StudioActiveSheet.NONE) }
     var showPortabilitySheet by rememberSaveable { mutableStateOf(false) }
+    var showCalendarImportSheet by rememberSaveable { mutableStateOf(false) }
     var showPasteDialog by rememberSaveable { mutableStateOf(false) }
     var showSaveNameDialog by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteTheme by remember { mutableStateOf<ThemeSpecV1?>(null) }
@@ -399,7 +401,17 @@ fun StudioScreen(
             onExportRawSqlite = { opener -> viewModel.exportRawSqlite(opener) },
             onRestoreBackup = { opener -> viewModel.restoreBackup(opener) },
             onClearStatus = viewModel::clearPortabilityStatus,
+            onOpenCalendarImport = {
+                showPortabilitySheet = false
+                showCalendarImportSheet = true
+            },
             onDismiss = { showPortabilitySheet = false },
+        )
+    }
+
+    if (showCalendarImportSheet) {
+        CalendarImportScreen(
+            onDismiss = { showCalendarImportSheet = false },
         )
     }
 

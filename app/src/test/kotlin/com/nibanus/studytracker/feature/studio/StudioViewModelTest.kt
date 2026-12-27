@@ -780,6 +780,7 @@ private class FakeStudioRepository(
     override fun observeTodosForDay(dayKey: StudyDayKey): Flow<List<Todo>> = flowOf(emptyList())
     override fun observeYesterdayUnfinishedTodos(yesterdayKey: StudyDayKey): Flow<List<Todo>> = flowOf(emptyList())
     override fun observeBacklogTodos(): Flow<List<Todo>> = flowOf(emptyList())
+    override suspend fun getAllActiveTodos(): List<Todo> = emptyList()
     override suspend fun upsertTodo(todo: Todo) = Unit
     override suspend fun setTodoCompleted(todoId: String, completed: Boolean, forDayKey: StudyDayKey) = Unit
     override suspend fun moveTodosToDay(todoIds: List<String>, targetDayKey: StudyDayKey) = Unit
@@ -839,6 +840,7 @@ private class FakeStudioRepository(
     override suspend fun setAutoBackupFrequencyDays(days: Int) { prefsFlow.update { it.copy(autoBackupFrequencyDays = days) } }
     override suspend fun setLastAutoBackupUtcMs(utcMs: Long) { prefsFlow.update { it.copy(lastAutoBackupUtcMs = utcMs) } }
     override suspend fun setLastStudiedSubjectId(subjectId: String?) { prefsFlow.update { it.copy(lastStudiedSubjectId = subjectId) } }
+    override suspend fun setCalendarIcalFeedUrl(url: String?) { prefsFlow.update { it.copy(calendarIcalFeedUrl = url) } }
     override fun observeActiveHabits(): Flow<List<Habit>> = flowOf(emptyList())
     override fun observeArchivedHabits(): Flow<List<Habit>> = flowOf(emptyList())
     override fun observeHabitLogsInRange(startKey: StudyDayKey, endKey: StudyDayKey): Flow<List<HabitLog>> = flowOf(emptyList())

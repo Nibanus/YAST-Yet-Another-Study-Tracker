@@ -1236,6 +1236,9 @@ private class InMemoryStudyStore(
             todos.filter { it.deletedAtUtcMs == null && !it.isRecurring && it.targetDayKey == null }
         }
 
+    override suspend fun getAllActiveTodos(): List<Todo> =
+        _todos.value.filter { it.deletedAtUtcMs == null }
+
     override suspend fun upsertTodo(todo: Todo) {
         _todos.update { current ->
             current.filterNot { it.id == todo.id } + todo
@@ -1631,6 +1634,7 @@ private class InMemoryStudyStore(
     override suspend fun setAutoBackupFrequencyDays(days: Int) { _preferences.update { it.copy(autoBackupFrequencyDays = days) } }
     override suspend fun setLastAutoBackupUtcMs(utcMs: Long) { _preferences.update { it.copy(lastAutoBackupUtcMs = utcMs) } }
     override suspend fun setLastStudiedSubjectId(subjectId: String?) { _preferences.update { it.copy(lastStudiedSubjectId = subjectId) } }
+    override suspend fun setCalendarIcalFeedUrl(url: String?) { _preferences.update { it.copy(calendarIcalFeedUrl = url) } }
 
     override fun observeActiveHabits(): Flow<List<Habit>> = MutableStateFlow(emptyList())
     override fun observeArchivedHabits(): Flow<List<Habit>> = MutableStateFlow(emptyList())

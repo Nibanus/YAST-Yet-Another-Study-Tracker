@@ -10,7 +10,7 @@ Before opening an issue or pull request, please review our **Strict Scope & Non-
 
 YAST is intentionally opinionated and minimal. Pull requests that introduce any of the following will be politely declined:
 
-- **100% Offline Forever (Zero `INTERNET` Permission):** No cloud sync, user accounts, remote servers, social study rooms, leaderboards, or web views. Every release and debug build is audited by `:app:verifyManifestPermissions` to forbid `android.permission.INTERNET`.
+- **Local-First Forever (Zero Servers, Accounts, or Background Sync):** No cloud sync, user accounts, remote servers, social study rooms, leaderboards, or web views. `android.permission.INTERNET` is restricted *strictly* to user-initiated HTTPS-only iCal URL import (`android:usesCleartextTraffic="false"`), and `READ_CALENDAR` is requested *only* on demand for Phone Calendar import. Every release and debug build is audited by `:app:verifyManifestPermissions` to permanently block all 9 invasive OS/storage permissions.
 - **Zero AI / LLM Features:** No AI study coaches, auto-planners, chat assistants, bundled ML models, or generative summaries. Every insight, trend, and schedule calculation in YAST is deterministic, auditable math.
 - **Zero Focus-Lock / App-Blocking Permissions:** No `AccessibilityService`, `PACKAGE_USAGE_STATS`, `SYSTEM_ALERT_WINDOW`, `QUERY_ALL_PACKAGES`, or "Allowed Apps" babysitting. YAST tracks your time cleanly without invasive OS surveillance.
 - **Zero Pomodoro Mode:** Active UX supports **Stopwatch**, **Flowtime (Flowmodoro)**, and **Countdown** (`TimerMode.ACTIVE_MODES`). Do not re-add Pomodoro presets or UI controls (`TimerMode.POMODORO` exists strictly for backwards-compatible deserialization of legacy Room rows).
@@ -69,7 +69,7 @@ Every rule below comes directly from real-hardware profiling and crash analysis 
 
 ## Required PR Verification Commands
 
-Every pull request must pass all 5 unit test suites (325 tests), both debug/release manifest permission audits, and the R8-minified `benchmark` APK build.
+Every pull request must pass all 5 unit test suites (352 tests), both debug/release manifest permission audits (9 declared / 9 CI-blocked invasive permissions), and the R8-minified `benchmark` APK build.
 
 ### Linux / macOS
 
@@ -107,7 +107,7 @@ Every pull request must pass all 5 unit test suites (325 tests), both debug/rele
 
 YAST follows [Conventional Commits](https://www.conventionalcommits.org/) with clear, lowercase prefixes:
 
-- `feat:` — New user-facing feature aligned with YAST's offline scope
+- `feat:` — New user-facing feature aligned with YAST's local-first scope
 - `fix:` — Bug fix or crash/data-integrity resolution
 - `perf:` — Frame-time, startup, memory, or SQLite query optimization
 - `design:` — Visual polish, typography, spacing, motion, or theme refinement

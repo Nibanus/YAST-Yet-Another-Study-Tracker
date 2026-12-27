@@ -1,5 +1,5 @@
 name: Feature Request
-description: Propose a focused, offline-first improvement that fits YAST's core philosophy.
+description: Propose a focused, local-first improvement that fits YAST's core philosophy.
 title: "[Feature]: "
 labels:
   - enhancement
@@ -8,17 +8,18 @@ body:
     attributes:
       value: >-
         Before proposing a feature, please review our **Strict Scope & Non-Goals** in
-        `CONTRIBUTING.md`. YAST is intentionally **100% offline** (zero `INTERNET` permission,
-        zero servers/accounts/cloud sync/social rooms), **zero AI/LLM**, **zero app-blocking
+        `CONTRIBUTING.md`. YAST is intentionally **local-first** (zero servers, accounts,
+        cloud sync, trackers, or background network calls — `INTERNET` is restricted strictly
+        to user-initiated HTTPS-only iCal URL import), **zero AI/LLM**, **zero app-blocking
         permissions**, **zero Pomodoro mode**, and **zero procedural/synthetic audio**.
 
   - type: checkboxes
     id: scope_alignment
     attributes:
-      label: Offline & Scope Alignment Check
+      label: Local-First & Scope Alignment Check
       description: Confirm your proposal fits YAST's permanent design constraints.
       options:
-        - label: This feature works 100% offline with zero `INTERNET` permission, zero servers, and zero cloud accounts.
+        - label: This feature stays local-first with zero servers, zero cloud accounts, zero telemetry/trackers, and zero background network activity.
           required: true
         - label: This feature introduces zero AI/LLM models, zero app-blocking/surveillance permissions, zero Pomodoro UI, and zero synthetic/procedural audio.
           required: true

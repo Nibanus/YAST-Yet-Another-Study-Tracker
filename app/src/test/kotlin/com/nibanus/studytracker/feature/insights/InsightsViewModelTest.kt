@@ -1091,6 +1091,7 @@ class InsightsViewModelTest {
         override fun observeTodosForDay(dayKey: StudyDayKey): Flow<List<Todo>> = flowOf(emptyList())
         override fun observeYesterdayUnfinishedTodos(yesterdayKey: StudyDayKey): Flow<List<Todo>> = flowOf(emptyList())
         override fun observeBacklogTodos(): Flow<List<Todo>> = flowOf(emptyList())
+        override suspend fun getAllActiveTodos(): List<Todo> = emptyList()
         override suspend fun upsertTodo(todo: Todo) = Unit
         override suspend fun setTodoCompleted(todoId: String, completed: Boolean, forDayKey: StudyDayKey) = Unit
         override suspend fun moveTodosToDay(todoIds: List<String>, targetDayKey: StudyDayKey) = Unit
@@ -1209,6 +1210,7 @@ class InsightsViewModelTest {
         override suspend fun setAutoBackupFrequencyDays(days: Int) = Unit
         override suspend fun setLastAutoBackupUtcMs(utcMs: Long) = Unit
         override suspend fun setLastStudiedSubjectId(subjectId: String?) = Unit
+        override suspend fun setCalendarIcalFeedUrl(url: String?) = Unit
         override fun observeActiveHabits(): Flow<List<Habit>> =
             habitsFlow.map { list -> list.filter { !it.isArchived && it.deletedAtUtcMs == null } }
         override fun observeArchivedHabits(): Flow<List<Habit>> =

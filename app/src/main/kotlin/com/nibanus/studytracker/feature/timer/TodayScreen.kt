@@ -93,6 +93,7 @@ import com.nibanus.studytracker.core.model.TimerMode
 import com.nibanus.studytracker.core.model.UserPreferences
 import com.nibanus.studytracker.core.timer.LiveTimerState
 import com.nibanus.studytracker.core.timer.MonotonicClock
+import com.nibanus.studytracker.feature.calendar.CalendarImportScreen
 import com.nibanus.studytracker.feature.planner.DDayGoalsSheet
 import com.nibanus.studytracker.feature.planner.NoOpTodayPlannerActions
 import com.nibanus.studytracker.feature.planner.OemBatteryReliabilitySheet
@@ -210,6 +211,7 @@ fun TodayScreen(
     var showDDayGoalsSheet by rememberSaveable { mutableStateOf(false) }
     var openDDayDirectlyToNew by rememberSaveable { mutableStateOf(false) }
     var showTimerSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var showCalendarImportSheet by rememberSaveable { mutableStateOf(false) }
     var showBatteryReliabilitySheet by rememberSaveable { mutableStateOf(false) }
     var showDailyCheckInSheet by rememberSaveable { mutableStateOf(false) }
 
@@ -1107,10 +1109,20 @@ fun TodayScreen(
             onDailyTotalGoalSecChange = onDailyTotalGoalSecChange,
             isRestDayToday = uiState.isRestDay,
             onToggleRestDay = { plannerActions.toggleTodayRestDay() },
+            onOpenCalendarImport = {
+                showTimerSettingsSheet = false
+                showCalendarImportSheet = true
+            },
             onOpenBatteryReliability = {
                 showTimerSettingsSheet = false
                 showBatteryReliabilitySheet = true
             },
+        )
+    }
+
+    if (showCalendarImportSheet) {
+        CalendarImportScreen(
+            onDismiss = { showCalendarImportSheet = false },
         )
     }
 

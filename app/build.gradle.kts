@@ -206,7 +206,6 @@ abstract class VerifyManifestPermissionsTask : DefaultTask() {
 }
 
 val forbiddenManifestPermissions = listOf(
-    "android.permission.INTERNET",
     "android.permission.BIND_ACCESSIBILITY_SERVICE",
     "android.permission.PACKAGE_USAGE_STATS",
     "android.permission.SYSTEM_ALERT_WINDOW",

@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Google Calendar Import (Phone Calendar, HTTPS iCal URL & `.ics`/`.zip`):**
+  - Full-screen Apple-calm **Import from Calendar** flow (`CalendarImportScreen` & `CalendarImportViewModel`) accessible from **Settings → System → Import from Calendar** and **Studio → Data Portability → Import from Calendar**.
+  - **Phone Calendar Import (`DeviceCalendarReader`):** Reads calendars and natively expanded recurring instances from Android `CalendarContract` on `Dispatchers.IO` using optional on-demand `READ_CALENDAR` permission, normalizing UTC-midnight all-day bounds into the user's local `ZoneId`.
+  - **HTTPS iCal Feed Import (`HttpsIcalUrlFetcher`):** Fetches Google Calendar secret iCal links (`https://` / `webcal://`) strictly on user request with `android:usesCleartextTraffic="false"`, SSRF/private-IP blocking, bounded redirect re-validation (max 3 hops), a hard `15 MB` streaming ceiling, and optional saved-feed URL persistence in DataStore.
+  - **Zero-Dependency RFC 5545 Parser & `.zip` Extractor (`IcsCalendarParser`):** Supports `.ics` and Google Calendar `.zip` exports via Android SAF (`OpenDocument`) with line unfolding, text unescaping, `X-WR-CALNAME`, `VALARM` isolation, `STATUS:CANCELLED` filtering, IANA & Windows `TZID` resolution, bounded `RRULE` (`DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY`) + `EXDATE` + `RECURRENCE-ID`, and ZIP-slip protection.
+  - **Smart Preview, Classification & Deduplication (`CalendarImportPlanner`):** Auto-classifies past timed events (`1 min–16 h`) as Study Sessions, upcoming EN/VI exam & milestone keywords as D-Day Goals, and general events as Todos; auto-matches active Subjects; deduplicates via `[gcal:<shortHash>]` session notes, ±2 min session overlap, and day+title matching; and commits atomically via Room + Glance widget refresh.
 - **Hobonichi-Style Monthly Chronicle Spread & Room v4 Sleep Clock Times:**
   - Dedicated `1–31` **Monthly Chronicle** spread in the `Insights` tab featuring `Study | Sleep` dual-axis duration bars, Bedtime & Wake clock-time dot-line curve, 1-line daily notes, and a habit/study mini-block strip.
   - Tap-any-day check-in sheet with tactile Bedtime & Wake clock pickers (`DailyCheckInSheet`) and automatic midnight-wrapping sleep duration calculation.
@@ -28,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Explicit non-destructive Room migration `MIGRATION_1_2` adding `focus_feel` to `study_sessions` plus `daily_checkins` and `custom_sounds`.
 
 ### Changed
+- **Manifest Permissions Surface (`9` Declared / `9` CI-Blocked):** Added `INTERNET` (strictly user-initiated HTTPS-only iCal feed import with `android:usesCleartextTraffic="false"`, zero telemetry/trackers/background sync) and optional on-demand `READ_CALENDAR` (Phone Calendar import), while keeping all 9 invasive OS/storage permissions permanently blocked by `:app:verifyManifestPermissions`.
 - **Apple-Calm Redesign:** Rebuilt Settings into a calm full-screen hierarchy, decluttered Theme Studio into 3 focused tabs with progressive-disclosure sheets, and refined tonal surface spacing and contrast across dark and light palettes.
 - **Real-Hardware Rendering Performance Pass (Snapdragon 680 / Adreno 610):** Eliminated Skia OpenGL stencil, blur, runtime shader, and overdraw jank by migrating surface clipping to analytic rounded corners, removing root backdrop blur on scrolling lists, and adopting single-pass root rendering (`window.setBackgroundDrawable(null)`).
 

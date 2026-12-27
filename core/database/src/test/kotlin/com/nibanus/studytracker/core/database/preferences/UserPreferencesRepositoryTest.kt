@@ -75,6 +75,7 @@ class UserPreferencesRepositoryTest {
         assertThat(prefs.autoBackupFrequencyDays).isEqualTo(0)
         assertThat(prefs.lastAutoBackupUtcMs).isEqualTo(0L)
         assertThat(prefs.lastStudiedSubjectId).isNull()
+        assertThat(prefs.calendarIcalFeedUrl).isNull()
     }
 
     @Test
@@ -116,6 +117,7 @@ class UserPreferencesRepositoryTest {
         repo.setAutoBackupFrequencyDays(7)
         repo.setLastAutoBackupUtcMs(1_798_282_800_000L)
         repo.setLastStudiedSubjectId("subj_math")
+        repo.setCalendarIcalFeedUrl("  https://calendar.google.com/calendar/ical/test/basic.ics  ")
 
         val updated = repo.preferences.first()
         assertThat(updated.dayResetMinutes).isEqualTo(240)
@@ -153,6 +155,8 @@ class UserPreferencesRepositoryTest {
         assertThat(updated.autoBackupFrequencyDays).isEqualTo(7)
         assertThat(updated.lastAutoBackupUtcMs).isEqualTo(1_798_282_800_000L)
         assertThat(updated.lastStudiedSubjectId).isEqualTo("subj_math")
+        assertThat(updated.calendarIcalFeedUrl)
+            .isEqualTo("https://calendar.google.com/calendar/ical/test/basic.ics")
 
         // Verify bounds clamping and nullable key removal
         repo.setFlowtimeBreakDivisor(99)
@@ -162,6 +166,7 @@ class UserPreferencesRepositoryTest {
         repo.setWallpaperPath("   ")
         repo.setAutoBackupTreeUri(null)
         repo.setLastStudiedSubjectId(null)
+        repo.setCalendarIcalFeedUrl("   ")
 
         val cleared = repo.preferences.first()
         assertThat(cleared.flowtimeBreakDivisor).isEqualTo(6)
@@ -171,6 +176,7 @@ class UserPreferencesRepositoryTest {
         assertThat(cleared.wallpaperPath).isNull()
         assertThat(cleared.autoBackupTreeUri).isNull()
         assertThat(cleared.lastStudiedSubjectId).isNull()
+        assertThat(cleared.calendarIcalFeedUrl).isNull()
     }
 
     @Test

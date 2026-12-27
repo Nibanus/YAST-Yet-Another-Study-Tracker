@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataObject
@@ -144,6 +145,7 @@ fun DataPortabilitySheet(
     onAutoBackupFolderSelected: (String) -> Unit = {},
     onClearAutoBackupFolder: () -> Unit = {},
     onAutoBackupFrequencyChange: (Int) -> Unit = {},
+    onOpenCalendarImport: () -> Unit = {},
 ) {
     val palette = StudyTrackerThemeTokens.palette
     val typography = StudyTrackerThemeTokens.typography
@@ -378,6 +380,19 @@ fun DataPortabilitySheet(
                         onClick = {
                             haptic.subtleTap()
                             restorePickerLauncher.launch(arrayOf("*/*"))
+                        },
+                    )
+                    HairlineDivider(startIndent = 52.dp)
+
+                    PortabilityActionRow(
+                        icon = Icons.Rounded.CalendarMonth,
+                        iconTint = palette.accent,
+                        title = "Import from Calendar",
+                        subtitle = "Phone Calendar, Google iCal URL, or .ics / .zip",
+                        enabled = !isWorking,
+                        onClick = {
+                            haptic.subtleTap()
+                            onOpenCalendarImport()
                         },
                     )
                 }

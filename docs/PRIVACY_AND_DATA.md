@@ -1,17 +1,19 @@
 # Privacy, Permissions & Open Data Portability
 
-**Yet Another Study Tracker (YAST)** (`com.nibanus.studytracker`) treats your study history as strictly private local data that belongs exclusively to you. YAST has **zero servers**, **zero accounts**, **zero telemetry**, and **zero `INTERNET` permission** — enforced automatically in CI on every commit.
+**Yet Another Study Tracker (YAST)** (`com.nibanus.studytracker`) treats your study history as strictly private local data that belongs exclusively to you. YAST is **local-first** with **zero servers**, **zero accounts**, **zero telemetry**, **zero ads**, and **zero background network activity** — with `android:usesCleartextTraffic="false"` and an automated CI manifest audit blocking all 9 invasive Android permissions on every commit.
 
 ---
 
-## 1. Zero-Network & Zero-Invasive Permissions Audit
+## 1. Local-First & Zero-Invasive Permissions Audit
 
-### All 7 Declared Permissions (`app/src/main/AndroidManifest.xml`)
+### All 9 Declared Permissions (`app/src/main/AndroidManifest.xml`)
 
-Every permission declared by YAST is minimal, auditable, and strictly tied to local study timing on your device:
+Every permission declared by YAST is minimal, auditable, and strictly tied to local study timing or explicit user-initiated calendar import on your device:
 
 | Permission | Why YAST Needs It |
 |---|---|
+| `android.permission.INTERNET` | Used **strictly** for user-initiated, on-demand HTTPS iCal feed downloads (e.g., pasting a Google Calendar *Secret address in iCal format* inside *Import from Calendar*). Never called in the background; cleartext HTTP is disabled globally (`android:usesCleartextTraffic="false"`), with zero telemetry, trackers, or cloud accounts. |
+| `android.permission.READ_CALENDAR` | Optional runtime permission requested **only** on demand when you explicitly choose **Phone Calendar** inside *Import from Calendar* to preview calendars already synced on your device. Declining never blocks the timer, habits, or `.ics`/`.zip`/URL import. |
 | `android.permission.FOREGROUND_SERVICE` | Runs `TimerForegroundService` so an active study timer is not killed by Android background restrictions while you switch apps or lock your screen. |
 | `android.permission.FOREGROUND_SERVICE_SPECIAL_USE` | Android 14+ foreground service type declaration (`specialUse`) required for a user-initiated continuous study chronometer. |
 | `android.permission.POST_NOTIFICATIONS` | Displays the live ongoing chronometer notification (with Pause/Resume/Stop controls) and post-reboot recovery notices on Android 13+. Requested contextually only when you first start a timer; declining never blocks timing. |
@@ -20,22 +22,21 @@ Every permission declared by YAST is minimal, auditable, and strictly tied to lo
 | `android.permission.VIBRATE` | Powers subtle, frame-synced tactile haptic feedback (`VibrationEffect.Composition`) for timer actions, switches, and goal milestones (toggleable in Studio). |
 | `android.permission.SCHEDULE_EXACT_ALARM` | Optional exact timing for target countdown completion alerts on Android 12+, with graceful fallback if revoked. |
 
-> **Component-level protection:** `YastQuickTimerTileService` also sets `android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"` on its `<service>` declaration — this is a standard Android safeguard restricting tile binding exclusively to Android SystemUI, not an app-requested permission. Additionally, `<application android:allowBackup="false">` prevents silent Android Auto Backup / ADB extraction of local data.
+> **Component-level & transport protections:** `YastQuickTimerTileService` sets `android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"` on its `<service>` declaration — a standard Android safeguard restricting tile binding exclusively to Android SystemUI, not an app-requested permission. `<application android:allowBackup="false" android:usesCleartextTraffic="false">` prevents silent Android Auto Backup / ADB extraction and blocks all unencrypted cleartext HTTP traffic at the OS layer.
 
-### All 10 CI-Blocked Forbidden Permissions (`app/build.gradle.kts`)
+### All 9 CI-Blocked Forbidden Permissions (`app/build.gradle.kts`)
 
-The Gradle tasks `:app:verifyDebugManifestPermissions` and `:app:verifyReleaseManifestPermissions` (aggregated by `:app:verifyManifestPermissions`) parse the **final merged** `AndroidManifest.xml` — catching any transitive library dependency as well as app manifests — and fail the build if any of these 10 permissions appear:
+The Gradle tasks `:app:verifyDebugManifestPermissions` and `:app:verifyReleaseManifestPermissions` (aggregated by `:app:verifyManifestPermissions`) parse the **final merged** `AndroidManifest.xml` — catching any transitive library dependency as well as app manifests — and fail the build if any of these 9 invasive permissions appear:
 
-1. `android.permission.INTERNET` — Permanently offline; zero network access
-2. `android.permission.BIND_ACCESSIBILITY_SERVICE` — Zero screen reading or app-blocking hooks
-3. `android.permission.PACKAGE_USAGE_STATS` — Zero app usage surveillance
-4. `android.permission.SYSTEM_ALERT_WINDOW` — Zero floating overlays over other apps
-5. `android.permission.QUERY_ALL_PACKAGES` — Zero installed-app scanning
-6. `android.permission.USE_EXACT_ALARM` — Restricted policy permission never claimed
-7. `android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` — Never nags for Doze whitelist exemptions
-8. `android.permission.READ_EXTERNAL_STORAGE` — Uses Android SAF document pickers only
-9. `android.permission.WRITE_EXTERNAL_STORAGE` — Uses Android SAF document creators only
-10. `android.permission.MANAGE_EXTERNAL_STORAGE` — Never requests broad all-files access
+1. `android.permission.BIND_ACCESSIBILITY_SERVICE` — Zero screen reading or app-blocking hooks
+2. `android.permission.PACKAGE_USAGE_STATS` — Zero app usage surveillance
+3. `android.permission.SYSTEM_ALERT_WINDOW` — Zero floating overlays over other apps
+4. `android.permission.QUERY_ALL_PACKAGES` — Zero installed-app scanning
+5. `android.permission.USE_EXACT_ALARM` — Restricted policy permission never claimed
+6. `android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` — Never nags for Doze whitelist exemptions
+7. `android.permission.READ_EXTERNAL_STORAGE` — Uses Android SAF document pickers only
+8. `android.permission.WRITE_EXTERNAL_STORAGE` — Uses Android SAF document creators only
+9. `android.permission.MANAGE_EXTERNAL_STORAGE` — Never requests broad all-files access
 
 You can run the audit locally anytime:
 
@@ -94,3 +95,15 @@ Restoring from either a `.motbackup` ZIP or a raw `.sqlite` file is designed so 
 3. **Read-Only SQLite Validation:** Before touching the live database, the staged file is opened read-only and verified via `PRAGMA quick_check` (`ok`), `PRAGMA user_version <= 4`, and presence of core tables (`subjects`, `study_sessions`, `active_timer_state`).
 4. **In-Place ACID Transaction (`ATTACH DATABASE`):** All user tables are replaced inside a single `BEGIN IMMEDIATE` (`beginTransactionNonExclusive()`) transaction without closing Room's connection pool. `PRAGMA main.foreign_key_check` runs **before** `COMMIT` — any error or referential-integrity failure triggers a full `ROLLBACK`, leaving your existing database intact.
 5. **Rollup Reconciliation & Live Refresh:** If the restored rollup metadata differs from your active `dayResetMinutes` preference, `RollupRebuilder.rebuildAll()` recalculates rollups immediately and `database.invalidationTracker.refreshVersionsAsync()` updates every open screen reactively. Staging files are always cleaned up in a `finally` block.
+
+---
+
+## 4. Google Calendar Import Security Model
+
+YAST's **Import from Calendar** workflow (accessible from **Settings → System → Import from Calendar** and **Studio → Data Portability → Import from Calendar**) is built for zero-login, one-shot local import with strict defense-in-depth (`IcsCalendarParser.kt`, `CalendarImportPlanner.kt`, `IcalUrlFetcher.kt`, `DeviceCalendarReader.kt`):
+
+- **Zero Background Sync & Zero Cloud Accounts:** YAST never runs periodic calendar sync jobs, never uploads data back to Google, and never requires Google OAuth or Google Play Services sign-in. Network requests happen **exclusively** when you manually tap *Fetch & Preview* on a calendar URL you entered.
+- **HTTPS-Only & OS-Level Cleartext Block:** `android:usesCleartextTraffic="false"` blocks cleartext HTTP globally. Before opening any socket, `IcsCalendarParser.validateAndNormalizeIcalUrl` normalizes `webcal://` to `https://` and rejects `http://`, `file://`, whitespace/control characters, and embedded URL credentials (`user@host`).
+- **SSRF & Redirect Validation:** Private, local, and loopback targets are blocked (`localhost`, `.local`, IPv4 `0.0.0.0/8`, `10.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, numeric/hex/octal IPv4 shorthands, and IPv6 `::`, `::1`, `fe80::/10`, `fc00::/7`, and IPv4-mapped private addresses). `HttpsIcalUrlFetcher` disables automatic redirects (`instanceFollowRedirects = false`), enforces `15 s` connect/read timeouts, allows at most `3` redirect hops, and **re-validates every resolved `Location` header** through `validateAndNormalizeIcalUrl` to prevent HTTPS→HTTP downgrades and SSRF redirects.
+- **Hard 15 MB Streaming Cap & ZIP-Slip Protection:** Both HTTPS responses and SAF `.ics`/`.zip` files are read via `readStreamBounded` on `Dispatchers.IO` with a hard `15 MB` (`MAX_ICAL_BYTES`) memory ceiling. Google Calendar `.zip` archives reject path traversal entries (`..`, leading `/` or `\`, `:`, null bytes), cap entry counts at `256`, and enforce the `15 MB` limit across cumulative uncompressed bytes.
+- **Bounded Recurrence & Session Safety:** RFC 5545 `RRULE` expansion is capped at `400` occurrences per event and `2,000` events total (`MAX_TOTAL_EVENTS`), while `CalendarImportViewModel` prevents all-day, zero-duration, or `>16h` events from being committed as fake study sessions. Local calendar reads (`DeviceCalendarReader`) request `READ_CALENDAR` strictly on demand and catch `SecurityException` cleanly if revoked.

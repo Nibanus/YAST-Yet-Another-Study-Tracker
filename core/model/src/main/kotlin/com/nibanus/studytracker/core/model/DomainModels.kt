@@ -323,6 +323,7 @@ data class UserPreferences(
     val autoBackupFrequencyDays: Int = 0,
     val lastAutoBackupUtcMs: Long = 0L,
     val lastStudiedSubjectId: String? = null,
+    val calendarIcalFeedUrl: String? = null,
 ) {
     /** Brief pause grace window in milliseconds for uninterrupted-block continuity. */
     val pauseMergeGraceMs: Long

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.DarkMode
@@ -160,6 +161,7 @@ fun TimerSettingsSheet(
     onDailyTotalGoalSecChange: (Int) -> Unit = {},
     isRestDayToday: Boolean = false,
     onToggleRestDay: () -> Unit = {},
+    onOpenCalendarImport: () -> Unit = {},
     onOpenBatteryReliability: () -> Unit = {},
 ) {
     val palette = StudyTrackerThemeTokens.palette
@@ -380,9 +382,17 @@ fun TimerSettingsSheet(
                         }
                     }
 
-                    // Group 4 — Reliability
+                    // Group 4 — System
                     item(key = "group_reliability") {
-                        SettingsInsetGroup(title = "Reliability") {
+                        SettingsInsetGroup(title = "System") {
+                            SettingsDrillDownRow(
+                                icon = Icons.Rounded.CalendarMonth,
+                                iconTint = palette.accent,
+                                title = "Import from Calendar",
+                                valueText = "Google · .ics",
+                                onClick = onOpenCalendarImport,
+                            )
+                            HairlineDivider(startIndent = 58.dp)
                             SettingsDrillDownRow(
                                 icon = Icons.Rounded.BatteryChargingFull,
                                 iconTint = if (isBatteryUnrestricted) palette.positive else palette.warning,

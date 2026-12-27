@@ -229,6 +229,17 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setCalendarIcalFeedUrl(url: String?) {
+        val cleaned = url?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (cleaned == null) {
+                prefs.remove(Keys.CALENDAR_ICAL_FEED_URL)
+            } else {
+                prefs[Keys.CALENDAR_ICAL_FEED_URL] = cleaned
+            }
+        }
+    }
+
     private fun Preferences.toUserPreferences(): UserPreferences = UserPreferences(
         dayResetMinutes = (this[Keys.DAY_RESET_MINUTES] ?: TimerDefaults.DEFAULT_DAY_RESET_MINUTES)
             .coerceIn(TimerDefaults.MIN_DAY_RESET_MINUTES, TimerDefaults.MAX_DAY_RESET_MINUTES),
@@ -272,6 +283,7 @@ class UserPreferencesRepository @Inject constructor(
         autoBackupFrequencyDays = (this[Keys.AUTO_BACKUP_FREQUENCY_DAYS] ?: 0).coerceAtLeast(0),
         lastAutoBackupUtcMs = (this[Keys.LAST_AUTO_BACKUP_UTC_MS] ?: 0L).coerceAtLeast(0L),
         lastStudiedSubjectId = this[Keys.LAST_STUDIED_SUBJECT_ID],
+        calendarIcalFeedUrl = this[Keys.CALENDAR_ICAL_FEED_URL],
     )
 
     private inline fun <reified E : Enum<E>> parseEnum(raw: String?, fallback: E): E =
@@ -313,6 +325,7 @@ class UserPreferencesRepository @Inject constructor(
         val AUTO_BACKUP_FREQUENCY_DAYS = intPreferencesKey("auto_backup_frequency_days")
         val LAST_AUTO_BACKUP_UTC_MS = longPreferencesKey("last_auto_backup_utc_ms")
         val LAST_STUDIED_SUBJECT_ID = stringPreferencesKey("last_studied_subject_id")
+        val CALENDAR_ICAL_FEED_URL = stringPreferencesKey("calendar_ical_feed_url")
     }
 
     companion object {

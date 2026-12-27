@@ -86,6 +86,7 @@ interface StudyTrackerRepository {
     fun observeTodosForDay(dayKey: StudyDayKey): Flow<List<Todo>>
     fun observeYesterdayUnfinishedTodos(yesterdayKey: StudyDayKey): Flow<List<Todo>>
     fun observeBacklogTodos(): Flow<List<Todo>>
+    suspend fun getAllActiveTodos(): List<Todo>
     suspend fun upsertTodo(todo: Todo)
     suspend fun setTodoCompleted(todoId: String, completed: Boolean, forDayKey: StudyDayKey)
     suspend fun moveTodosToDay(todoIds: List<String>, targetDayKey: StudyDayKey)
@@ -238,6 +239,7 @@ interface StudyTrackerRepository {
     suspend fun setAutoBackupFrequencyDays(days: Int)
     suspend fun setLastAutoBackupUtcMs(utcMs: Long)
     suspend fun setLastStudiedSubjectId(subjectId: String?)
+    suspend fun setCalendarIcalFeedUrl(url: String?)
 }
 
 @Singleton
@@ -352,6 +354,9 @@ class RoomStudyTrackerRepository @Inject constructor(
 
     override fun observeBacklogTodos(): Flow<List<Todo>> =
         todoDao.observeBacklogTodos().map { list -> list.map { it.toModel() } }
+
+    override suspend fun getAllActiveTodos(): List<Todo> =
+        todoDao.getAllActiveTodos().map { it.toModel() }
 
     override suspend fun upsertTodo(todo: Todo) {
         todoDao.upsertTodo(todo.toEntity())
@@ -926,4 +931,7 @@ class RoomStudyTrackerRepository @Inject constructor(
 
     override suspend fun setLastStudiedSubjectId(subjectId: String?) =
         userPreferencesRepository.setLastStudiedSubjectId(subjectId)
+
+    override suspend fun setCalendarIcalFeedUrl(url: String?) =
+        userPreferencesRepository.setCalendarIcalFeedUrl(url)
 }

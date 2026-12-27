@@ -4,12 +4,12 @@
 
 ---
 
-## Offline Security Posture
+## Local-First Security Posture
 
-- **Zero `INTERNET` Permission (CI-Enforced):** YAST does not declare `android.permission.INTERNET` or any network state permission. Every push and pull request runs `:app:verifyDebugManifestPermissions` and `:app:verifyReleaseManifestPermissions` against the **merged** `AndroidManifest.xml` (catching transitive library declarations as well as app declarations) and fails the build if `INTERNET` or any of 9 other invasive permissions appear.
+- **Minimal Permissions & CI-Enforced Invasive Blocklist:** YAST declares **9** auditable permissions in `app/src/main/AndroidManifest.xml` (including `INTERNET` used **strictly** for user-initiated HTTPS-only iCal URL imports and optional on-demand `READ_CALENDAR` for Phone Calendar import) and sets `android:usesCleartextTraffic="false"` to disable cleartext HTTP globally. Every push and pull request runs `:app:verifyDebugManifestPermissions` and `:app:verifyReleaseManifestPermissions` against the **merged** `AndroidManifest.xml` (catching transitive library declarations as well as app declarations) and fails the build if any of the **9** forbidden invasive OS or external-storage permissions appear.
 - **Zero Cloud Backup Extraction (`android:allowBackup="false"`):** Declared explicitly in `app/src/main/AndroidManifest.xml` so Android Auto Backup and ADB backup cannot silently copy your local SQLite database or preferences off-device.
-- **Zero Third-Party Trackers or Telemetry SDKs:** No analytics, crash-upload, ad, attribution, or billing SDKs are bundled anywhere in the dependency graph (`gradle/libs.versions.toml`).
-- **Scoped Local Storage Only:** All exports, restores, automatic backups, and custom ambient audio imports operate exclusively through Android's **Storage Access Framework (SAF)** (`OpenDocument` / `CreateDocument` / `OpenDocumentTree`) with zero broad external storage permissions.
+- **Zero Background Network Activity, Trackers, or Telemetry SDKs:** No analytics, crash-upload, ad, attribution, cloud-sync, or billing SDKs are bundled anywhere in the dependency graph (`gradle/libs.versions.toml`).
+- **Scoped Local Storage Only:** All exports, restores, automatic backups, `.ics`/`.zip` calendar imports, and custom ambient audio imports operate exclusively through Android's **Storage Access Framework (SAF)** (`OpenDocument` / `CreateDocument` / `OpenDocumentTree`) with zero broad external storage permissions.
 
 ---
 
@@ -26,6 +26,7 @@ Untrusted or corrupted files picked through Android SAF are treated as hostile i
    - Presence of required core tables (`subjects`, `study_sessions`, `active_timer_state`)
 5. **In-Place ACID `ATTACH DATABASE` Restore with Rollback Safety:** Verified data is copied into the live Room database inside a single `BEGIN IMMEDIATE` (`beginTransactionNonExclusive()`) transaction using `ATTACH DATABASE`, followed by `PRAGMA main.foreign_key_check` **before** `COMMIT`. Any SQL error or foreign-key violation rolls back the entire transaction atomically, leaving existing user data untouched and preserving Room's connection pool. Staging files are deleted in a `finally` block.
 6. **Hardened Local Audio Imports:** User-imported ambient audio files (`CustomAudioImporter`) enforce a `30 MB` streaming limit, validate real container magic bytes (`MP3`, `OGG`, `WAV`, `M4A`, `FLAC`), sanitize display names, and write strictly to UUID-named files inside app-private `filesDir/custom_sounds/`.
+7. **Hardened Google Calendar & iCal Imports:** User-initiated iCal URL downloads (`HttpsIcalUrlFetcher` + `IcsCalendarParser`) enforce `https://`-only connections (`webcal://` normalized to `https://`; `android:usesCleartextTraffic="false"`), reject embedded credentials and private/loopback/link-local IPv4/IPv6 SSRF hosts, disable automatic redirects while re-validating every redirect hop (max `3`), and enforce a hard `15 MB` streaming ceiling (`readStreamBounded`). `.zip` calendar bundles enforce ZIP-slip path checks, a `256`-entry cap, and a `15 MB` cumulative uncompressed limit, with bounded recurrence expansion (`400` occurrences/event, `2,000` events max) and zero background network calls.
 
 ---
 

@@ -1,6 +1,6 @@
 # Architecture Overview — Yet Another Study Tracker (YAST)
 
-**Yet Another Study Tracker (YAST)** (`com.nibanus.studytracker`) is a 100% offline, native Android study timer, habit tracker, and deterministic analytics instrument targeting **Android 12–16** (`minSdk = 31`, `compileSdk = 36`, `targetSdk = 36`).
+**Yet Another Study Tracker (YAST)** (`com.nibanus.studytracker`) is a local-first, native Android study timer, habit tracker, and deterministic analytics instrument targeting **Android 12–16** (`minSdk = 31`, `compileSdk = 36`, `targetSdk = 36`).
 
 This document describes the live module graph, timer state machine, SQLite WAL persistence layer, and real-hardware Jetpack Compose performance architecture.
 
@@ -12,7 +12,7 @@ YAST is organized into **6 focused Gradle modules** declared in [`settings.gradl
 
 ```mermaid
 flowchart TD
-    app[":app<br/>Android Application<br/>UI Features, Glance Widgets, QS Tile, AutoBackup"]
+    app[":app<br/>Android Application<br/>UI Features, Calendar Import, Glance Widgets, QS Tile, AutoBackup"]
     benchmark[":benchmark<br/>Android Test<br/>Macrobenchmark & BaselineProfileGenerator"]
     timer[":core:timer<br/>Android Library<br/>TimerEngine, Clocks, FGS, Boot Recovery"]
     database[":core:database<br/>Android Library<br/>Room v4 WAL (22 Tables), Migrations, Rollups, Backup/Export"]
@@ -35,17 +35,17 @@ flowchart TD
 
 ## 2. Module Responsibilities & Unit Test Coverage
 
-YAST maintains **325 JVM unit tests** across its 5 application and library modules, plus on-device Macrobenchmark and Baseline Profile instrumentation in `:benchmark`:
+YAST maintains **352 JVM unit tests** across its 5 application and library modules, plus on-device Macrobenchmark and Baseline Profile instrumentation in `:benchmark`:
 
 | Module | Plugin Type | Internal Deps | Key Responsibilities | Unit Tests |
 |---|---|---|---|---:|
-| `:core:model` | Kotlin JVM (`kotlin-jvm`) | None | Pure-JVM immutable domain models, RFC 9562 `UuidV7`, DST-safe `DayBoundarySplitter`, `StudyDayKey`, `TimelineGridCalculator`, deterministic analytics (`AnalyticsCalculator`, `MonthlyChronicleCalculator`, `ContextCorrelationCalculator`, `SessionMosaicCalculator`, `ChapterSchedulePlanner`), `HabitCalculator`, OKLCH contrast solver & `ThemeSpecV1` (`MOT1:` codec), `StudyTrackerExportV1` / `BackupManifestV1` | **98** (17 files) |
-| `:core:database` | Android Library (`room`, `hilt`, `ksp`) | `:core:model` | Room `2.8.5` SQLite WAL database (`StudyTrackerDatabase` v4, 22 tables), non-destructive migrations (`1→2→3→4`), incremental `RollupCalculator` & `RollupRebuilder`, `SessionEditorService`, `DataPortabilityCodec` / `DataPortabilityService` (CSV/JSON/SQLite/`.motbackup` + atomic restore), `UserPreferencesRepository` (DataStore) | **44** (11 files) |
-| `:core:timer` | Android Library (`hilt`, `ksp`) | `:core:model`, `:core:database` | Singleton `TimerEngine`, `MonotonicClock` (`SystemClock.elapsedRealtime()`), `BootCountProvider`, `RoomTimerPersistencePort`, `TimerForegroundService` (`specialUse`), `TimerNotificationBuilder` (API 36 Promoted Live Updates), `BootRecoveryReceiver`, 72-hour soak suite | **29** (3 files) |
-| `:core:designsystem` | Android Library (`kotlin-compose`) | None | `StudyTrackerThemeTokens`, optical `.sp` `StudyTrackerTypography` (`tnum, lnum`), hardware-fast analytic `StudyTrackerShapes` & `drawStudySquircle`, `StudyTrackerMotion` springs, `HapticEngine`, `FrostedSurface` tier resolver, `RollingTabularText`, `ConicalActivityRing`, tactile pickers | **37** (10 files) |
-| `:app` | Android Application (`kotlin-compose`, `hilt`, `ksp`) | `:core:model`, `:core:database`, `:core:timer`, `:core:designsystem` | 5-tab adaptive `MainAppShell` (`Today`, `Habits`, `Timeline`, `Insights`, `Studio`), Focus Mode + `SandMandalaCanvas`, custom Canvas visualizations, 6 Jetpack Glance widgets (`CompactTimerPill`, `TodayCommandCenter`, `HeatmapStrip`, `MonthlyCalendar`, `StudyTotalsPill`, `HabitTracker`), `YastQuickTimerTileService`, `AutoBackupWorker` & `BackupRotationPlanner`, `CustomAudioImporter`, CI manifest permission audit | **117** (12 files) |
+| `:core:model` | Kotlin JVM (`kotlin-jvm`) | None | Pure-JVM immutable domain models, RFC 9562 `UuidV7`, DST-safe `DayBoundarySplitter`, `StudyDayKey`, `TimelineGridCalculator`, deterministic analytics (`AnalyticsCalculator`, `MonthlyChronicleCalculator`, `ContextCorrelationCalculator`, `SessionMosaicCalculator`, `ChapterSchedulePlanner`), `HabitCalculator`, zero-dependency RFC 5545 `IcsCalendarParser` & `CalendarImportPlanner`, OKLCH contrast solver & `ThemeSpecV1` (`MOT1:` codec), `StudyTrackerExportV1` / `BackupManifestV1` | **116** (19 suites) |
+| `:core:database` | Android Library (`room`, `hilt`, `ksp`) | `:core:model` | Room `2.8.5` SQLite WAL database (`StudyTrackerDatabase` v4, 22 tables), non-destructive migrations (`1→2→3→4`), incremental `RollupCalculator` & `RollupRebuilder`, `SessionEditorService`, `DataPortabilityCodec` / `DataPortabilityService` (CSV/JSON/SQLite/`.motbackup` + atomic restore), `UserPreferencesRepository` (DataStore) | **44** (11 suites) |
+| `:core:timer` | Android Library (`hilt`, `ksp`) | `:core:model`, `:core:database` | Singleton `TimerEngine`, `MonotonicClock` (`SystemClock.elapsedRealtime()`), `BootCountProvider`, `RoomTimerPersistencePort`, `TimerForegroundService` (`specialUse`), `TimerNotificationBuilder` (API 36 Promoted Live Updates), `BootRecoveryReceiver`, 72-hour soak suite | **29** (2 suites) |
+| `:core:designsystem` | Android Library (`kotlin-compose`) | None | `StudyTrackerThemeTokens`, optical `.sp` `StudyTrackerTypography` (`tnum, lnum`), hardware-fast analytic `StudyTrackerShapes` & `drawStudySquircle`, `StudyTrackerMotion` springs, `HapticEngine`, `FrostedSurface` tier resolver, `RollingTabularText`, `ConicalActivityRing`, tactile pickers | **37** (10 suites) |
+| `:app` | Android Application (`kotlin-compose`, `hilt`, `ksp`) | `:core:model`, `:core:database`, `:core:timer`, `:core:designsystem` | 5-tab adaptive `MainAppShell` (`Today`, `Habits`, `Timeline`, `Insights`, `Studio`), Focus Mode + `SandMandalaCanvas`, Google Calendar Import (`DeviceCalendarReader`, `HttpsIcalUrlFetcher`, `CalendarImportViewModel`, `CalendarImportScreen`), custom Canvas visualizations, 6 Jetpack Glance widgets (`CompactTimerPill`, `TodayCommandCenter`, `HeatmapStrip`, `MonthlyCalendar`, `StudyTotalsPill`, `HabitTracker`), `YastQuickTimerTileService`, `AutoBackupWorker` & `BackupRotationPlanner`, `CustomAudioImporter`, CI manifest permission audit (9 declared / 9 CI-blocked) | **126** (13 suites) |
 | `:benchmark` | Android Test (`android-test`) | Targets `:app` | `StartupBenchmark` (TTID cold/warm startup), `ScrollAndScrubBenchmark` (120Hz frame timing), `BaselineProfileGenerator` | Instrumented |
-| **Total** | | | | **325** |
+| **Total** | | | | **352** |
 
 ---
 
@@ -86,11 +86,25 @@ YAST maintains **325 JVM unit tests** across its 5 application and library modul
 - **DST-Safe `DayBoundarySplitter`:** Splits sessions crossing configurable day-reset boundaries (`00:00` default, up to `06:00`) using `ZoneId` rules with zero millisecond loss across 23-hour spring-forward or 25-hour fall-back days, merging micro-pauses (`<= pauseMergeGraceSec`) while preserving cross-boundary continuity via `splitGroupId`.
 - **Precomputed Incremental Rollups:** Every session finalize, edit, split, or delete atomically re-aggregates only the affected `study_day_key`(s) into `daily_subject_rollups`, `hourly_activity_rollups`, `active_segments`, and `daily_duration_buckets` — enabling sub-50 ms Insights queries even at 3+ years of history (`ThreeYearScaleStressTest`).
 - **Explicit Non-Destructive Migrations:** [`DatabaseMigrations`](../core/database/src/main/kotlin/com/nibanus/studytracker/core/database/DatabaseMigrations.kt) registers `MIGRATION_1_2` (`focus_feel`, `daily_checkins`, `custom_sounds`), `MIGRATION_2_3` (`habits`, `habit_logs` + `index_habit_logs_day`), and `MIGRATION_3_4` (`bedtime_minutes`, `wake_time_minutes` on `daily_checkins`). All 4 historical Room schemas are committed under `core/database/schemas/` and verified by dedicated SQL migration tests. `fallbackToDestructiveMigration()` is never used.
-- **Preferences (`UserPreferencesRepository`):** Backed by Jetpack DataStore Preferences (`1.3.0`) with `ReplaceFileCorruptionHandler { emptyPreferences() }` for safe local settings persistence.
+- **Preferences (`UserPreferencesRepository`):** Backed by Jetpack DataStore Preferences (`1.3.0`) with `ReplaceFileCorruptionHandler { emptyPreferences() }` for safe local settings persistence (including the optional saved `calendarIcalFeedUrl` preference).
 
 ---
 
-## 5. Real-Hardware Compose Performance Architecture
+## 5. Google Calendar Import Pipeline (`:core:model` + `:app`)
+
+Calendar import keeps all RFC 5545 parsing, URL/SSRF validation, classification, and deduplication pure-JVM in `:core:model` while isolating Android I/O behind Hilt-bound interfaces in `:app` (`AppModule`) running strictly on `Dispatchers.IO`:
+
+- **Pure-JVM Core (`:core:model/.../calendar/`):**
+  - `IcsCalendarParser` — Zero-dependency RFC 5545 parser (line unfolding, text unescaping, `X-WR-CALNAME`, `VALARM` isolation, `STATUS:CANCELLED`, IANA + Windows `TZID`s, bounded `RRULE` + `EXDATE` + `RECURRENCE-ID`), `.zip` extractor with ZIP-slip & cumulative 15 MB checks, and strict HTTPS/SSRF URL validator (`validateAndNormalizeIcalUrl`).
+  - `CalendarImportPlanner` — Deterministic classifier (`1 min–16 h` past timed blocks → `STUDY_SESSION`, upcoming EN/VI exam/milestone keywords → `D_DAY_GOAL`, general events → `TODO`), longest-match Subject resolver, and multi-signal deduplicator (`[gcal:<12-hex>]` session markers, ±2 min session windows, day+title matching).
+- **Android I/O & UI (`:app/.../calendar/` & `:app/.../feature/calendar/`):**
+  - `CalendarDeviceSource` / `AndroidDeviceCalendarReader` — On-demand `READ_CALENDAR` reader over `CalendarContract.Calendars` and natively expanded `CalendarContract.Instances` with UTC-midnight-to-local all-day date normalization.
+  - `CalendarUrlSource` / `HttpsIcalUrlFetcher` — Strict `HttpsURLConnection` downloader (`instanceFollowRedirects = false`, max 3 re-validated hops, 15 MB `readStreamBounded` cap, zero background jobs).
+  - `CalendarImportViewModel` & `CalendarImportScreen` — Full-screen 3-step Apple-calm wizard (`SOURCE` → `PREVIEW` → `COMPLETE`) reachable from **Settings → System** and **Studio → Data Portability**, guarding against all-day/zero-duration/`>16h` session commits and refreshing Glance widgets after Room persistence.
+
+---
+
+## 6. Real-Hardware Compose Performance Architecture
 
 Every rendering and composition choice is tuned for locked 120Hz responsiveness (`<= 8.33 ms` frame budget) on mid-range and flagship Android GPUs:
 
@@ -108,7 +122,7 @@ Every rendering and composition choice is tuned for locked 120Hz responsiveness 
 
 ---
 
-## 6. Deep-Dive Planning Specifications
+## 7. Deep-Dive Planning Specifications
 
 Original design, architecture, analytics, craft, and physical-device QA specifications live under [`docs/plan/`](plan/):
 

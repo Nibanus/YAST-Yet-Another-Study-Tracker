@@ -8,7 +8,7 @@
 
 ### Automated Tests & Audits
 - [ ] All 5 unit test suites pass (`:core:model:test`, `:core:database:testDebugUnitTest`, `:core:designsystem:testDebugUnitTest`, `:core:timer:testDebugUnitTest`, `:app:testDebugUnitTest`)
-- [ ] `:app:verifyManifestPermissions` passes for both `debug` and `release` (zero `INTERNET` or forbidden permissions)
+- [ ] `:app:verifyManifestPermissions` passes for both `debug` and `release` (all 9 invasive permissions blocked; `android:usesCleartextTraffic="false"` preserved)
 - [ ] `:app:assembleBenchmark` completes cleanly under R8 Full Mode
 
 ### Persistence & Schema Invariants (if touching `:core:database`)

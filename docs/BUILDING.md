@@ -1,6 +1,6 @@
 # Building, Testing & Device Deployment Guide
 
-This guide covers building **Yet Another Study Tracker (YAST)** (`com.nibanus.studytracker`) from source, running all 325 unit tests and manifest audits, installing on physical Android devices, and running Macrobenchmarks / Baseline Profile generation.
+This guide covers building **Yet Another Study Tracker (YAST)** (`com.nibanus.studytracker`) from source, running all 352 unit tests and manifest audits, installing on physical Android devices, and running Macrobenchmarks / Baseline Profile generation.
 
 ---
 
@@ -30,9 +30,9 @@ Create an untracked `local.properties` file in the repository root pointing to y
 
 ---
 
-## 2. Running Unit Tests (All 325 Tests Across 5 Modules)
+## 2. Running Unit Tests (All 352 Tests Across 5 Modules)
 
-YAST runs 325 JVM unit tests across `:core:model` (98), `:core:database` (44), `:core:designsystem` (37), `:core:timer` (29), and `:app` (117).
+YAST runs 352 JVM unit tests across `:core:model` (116), `:core:database` (44), `:core:designsystem` (37), `:core:timer` (29), and `:app` (126).
 
 ### Linux / macOS
 
@@ -62,7 +62,7 @@ YAST runs 325 JVM unit tests across `:core:model` (98), `:core:database` (44), `
 
 ## 3. Running the Manifest Permission Audit
 
-Verifies both debug and release merged `AndroidManifest.xml` files against the 10-item Zero-Network & Zero-Invasive-Permissions policy (outputs reports to `app/build/reports/manifest-permissions-*.txt`):
+Verifies both debug and release merged `AndroidManifest.xml` files against the 9-item Zero-Invasive-Permissions policy (outputs reports to `app/build/reports/manifest-permissions-*.txt`):
 
 ### Linux / macOS
 
