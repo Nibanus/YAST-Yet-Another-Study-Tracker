@@ -1,0 +1,103 @@
+name: Android CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-and-audit:
+    name: Unit Tests & Manifest Permission Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Ensure Android SDK 36 & licenses
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "${SDKMANAGER}" --licenses > /dev/null || true
+          set -o pipefail
+          "${SDKMANAGER}" --install "platforms;android-36" "build-tools;36.1.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests and manifest permission audits
+        run: >-
+          ./gradlew
+          :core:model:test
+          :core:database:testDebugUnitTest
+          :core:designsystem:testDebugUnitTest
+          :core:timer:testDebugUnitTest
+          :app:testDebugUnitTest
+          :app:verifyDebugManifestPermissions
+          :app:verifyReleaseManifestPermissions
+          --stacktrace
+
+      - name: Upload manifest permission audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: manifest-permission-audit-reports
+          path: app/build/reports/manifest-permissions-*.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  build-benchmark-apk:
+    name: Build R8 Benchmark APK
+    runs-on: ubuntu-latest
+    needs: test-and-audit
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Ensure Android SDK 36 & licenses
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "${SDKMANAGER}" --licenses > /dev/null || true
+          set -o pipefail
+          "${SDKMANAGER}" --install "platforms;android-36" "build-tools;36.1.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble R8 benchmark APK
+        run: ./gradlew :app:assembleBenchmark --stacktrace
+
+      - name: Upload benchmark APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: yast-benchmark-apk
+          path: app/build/outputs/apk/benchmark/app-benchmark.apk
+          retention-days: 14
